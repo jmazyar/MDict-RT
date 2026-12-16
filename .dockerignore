@@ -1,0 +1,6 @@
+.git
+target
+src-tauri/target
+node_modules
+dist
+web/reader/target

@@ -1,0 +1,536 @@
+name: Build/Release
+
+# Started by hand from the Actions tab: pick the branch, the tag, the platforms, and
+# whether to publish a release or only build the files.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version tag, such as v0.1 or v0.1.2. Needed to publish; optional for Build only.
+        type: string
+        default: ''
+      mode:
+        description: What to do with the builds
+        type: choice
+        options:
+          - Publish release
+          - Build only
+        default: Publish release
+      windows:
+        description: Windows x64
+        type: boolean
+        default: true
+      windows-arm64:
+        description: Windows ARM64
+        type: boolean
+        default: true
+      linux:
+        description: Linux x64
+        type: boolean
+        default: true
+      linux-arm64:
+        description: Linux ARM64
+        type: boolean
+        default: true
+      macos:
+        description: macOS (Apple Silicon and Intel)
+        type: boolean
+        default: true
+      android:
+        description: Android
+        type: boolean
+        default: true
+      ios:
+        description: iOS Simulator
+        type: boolean
+        default: true
+      web:
+        description: Web
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ inputs.mode == 'Build only' && format('mdict-build-{0}', github.run_id) || 'mdict-release' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      mode: ${{ steps.plan.outputs.mode }}
+      selected: ${{ steps.plan.outputs.selected }}
+      desktop: ${{ steps.plan.outputs.desktop }}
+      head: ${{ steps.plan.outputs.head }}
+      tag-exists: ${{ steps.plan.outputs.tag-exists }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Plan the release
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          REQUESTED_TAG: ${{ inputs.tag }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+          WINDOWS: ${{ inputs.windows }}
+          WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
+          LINUX: ${{ inputs.linux }}
+          LINUX_ARM64: ${{ inputs.linux-arm64 }}
+          MACOS: ${{ inputs.macos }}
+          ANDROID: ${{ inputs.android }}
+          IOS: ${{ inputs.ios }}
+          WEB: ${{ inputs.web }}
+        shell: bash
+        run: |
+          tag="${REQUESTED_TAG// /}"
+          mode="$REQUESTED_MODE"
+          version=''
+          if [[ -n "$tag" ]]; then
+            tag="v${tag#v}"
+            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]; then
+              echo "::error::Use a numeric tag such as v0.2 or v0.2.0."
+              exit 1
+            fi
+            version="${tag#v}"
+            [[ "$version" == *.*.* ]] || version="$version.0"
+          elif [[ "$mode" != 'Build only' ]]; then
+            echo "::error::Enter a version tag, such as v0.2.0, to publish a release."
+            exit 1
+          fi
+
+          platforms=()
+          for target in windows windows-arm64 linux linux-arm64 macos android ios web; do
+            flag="${target^^}"
+            flag="${flag//-/_}"
+            if [[ "${!flag}" == 'true' ]]; then
+              platforms+=("$target")
+            fi
+          done
+          if (( ${#platforms[@]} == 0 )); then
+            echo "::error::Select at least one platform."
+            exit 1
+          fi
+          selected="$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n")[:-1]')"
+          desktop="$(jq -c '[.[] | if . == "macos" then "macos-arm64", "macos-x64"
+            elif startswith("windows") or startswith("linux") then . else empty end]' <<< "$selected")"
+
+          head="$(git rev-parse HEAD)"
+          tag_exists=false
+          if [[ "$mode" != 'Build only' ]]; then
+            refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
+            if [[ -n "$refs" ]]; then
+              tag_exists=true
+              # An annotated tag has a second, peeled ref containing the commit.
+              tagged="$(awk '/\^\{\}$/{peeled=$1} {hash=$1} END {print peeled ? peeled : hash}' <<< "$refs")"
+              if [[ "$tagged" != "$head" ]]; then
+                echo "::error::$tag points to a different commit. Choose its commit or use a new tag."
+                exit 1
+              fi
+            fi
+            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
+              echo "::error::$tag is already published. Choose a new tag or use Build only."
+              exit 1
+            fi
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "mode=$mode"
+            echo "selected=$selected"
+            echo "desktop=$desktop"
+            echo "head=$head"
+            echo "tag-exists=$tag_exists"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### $mode: ${tag:-development build}"
+            echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`. Platforms: $(jq -r 'join(", ")' <<< "$selected")."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  desktop:
+    needs: plan
+    if: needs.plan.outputs.desktop != '[]'
+    name: Build ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.desktop) }}
+    runs-on: >-
+      ${{ fromJSON('{"windows":"windows-latest","windows-arm64":"windows-11-arm","linux":"ubuntu-22.04","linux-arm64":"ubuntu-22.04-arm","macos-arm64":"macos-15","macos-x64":"macos-15"}')[matrix.platform] }}
+    env:
+      PACKAGE_ARCH: ${{ endsWith(matrix.platform, '-arm64') && 'arm64' || 'x64' }}
+      WINDOWS_TARGET: ${{ matrix.platform == 'windows-arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
+      WINDOWS_PORTABLE: ${{ matrix.platform == 'windows-arm64' && 'MDict-RT-portable-windows-arm64' || 'MDict-RT-portable-win64' }}
+      MACOS_TARGET: ${{ matrix.platform == 'macos-arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/build-version
+        with:
+          version: ${{ needs.plan.outputs.version }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev patchelf xdg-utils
+
+      - name: Install Windows Rust target
+        if: runner.os == 'Windows'
+        run: rustup target add "$env:WINDOWS_TARGET"
+
+      - name: Install macOS Rust target
+        if: runner.os == 'macOS'
+        run: rustup target add "$MACOS_TARGET"
+
+      - name: Install prebuilt Tauri CLI
+        run: npm install --global @tauri-apps/cli@2.13.0
+
+      - name: Generate the macOS bundle icon
+        if: runner.os == 'macOS'
+        run: |
+          tauri icon src-tauri/icons/icon.png --output "$RUNNER_TEMP/mdict-icons"
+          cp "$RUNNER_TEMP/mdict-icons/icon.icns" src-tauri/icons/icon.icns
+          echo '{"bundle":{"icon":["icons/icon.icns"],"macOS":{"signingIdentity":"-"}}}' > tauri.ci.conf.json
+
+      - name: Build and upload desktop packages
+        uses: tauri-apps/tauri-action@v1
+        with:
+          uploadWorkflowArtifacts: true
+          workflowArtifactNamePattern: MDict-RT-${{ matrix.platform }}-[bundle]
+          tauriScript: tauri
+          uploadUpdaterJson: false
+          uploadPlainBinary: ${{ matrix.platform == 'windows' }}
+          args: >-
+            ${{ matrix.platform == 'windows-arm64' && format('--target {0} --bundles nsis', env.WINDOWS_TARGET)
+            || runner.os == 'Windows' && format('--target {0}', env.WINDOWS_TARGET)
+            || runner.os == 'macOS' && format('--target {0} --bundles dmg --config tauri.ci.conf.json', env.MACOS_TARGET)
+            || '--bundles appimage' }}
+
+      - name: Package portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $portableDir = "dist/MDict-RT"
+          $exe = "src-tauri/target/$env:WINDOWS_TARGET/release/mdict-rt.exe"
+          $archive = "dist/$env:WINDOWS_PORTABLE.zip"
+
+          if (-not (Test-Path $exe)) {
+            throw "Build output not found: $exe"
+          }
+
+          New-Item -ItemType Directory -Force -Path $portableDir | Out-Null
+          Copy-Item $exe "$portableDir/MDict-RT.exe"
+          Compress-Archive -Path "$portableDir/*" -DestinationPath $archive -Force
+
+      - name: Upload portable build artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.WINDOWS_PORTABLE }}
+          path: dist/${{ env.WINDOWS_PORTABLE }}.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+      - name: Package lightweight Linux executable
+        if: runner.os == 'Linux'
+        run: tar -czf "MDict-RT-portable-linux-$PACKAGE_ARCH.tar.gz" -C src-tauri/target/release mdict-rt
+
+      - name: Upload lightweight Linux build artifact
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}
+          path: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  android:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.selected), 'android')
+    name: Android APKs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/build-version
+        with:
+          version: ${{ needs.plan.outputs.version }}
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK command-line tools
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools build-tools;35.0.0'
+          cmdline-tools-version: '12266719'
+      - name: Set up Android NDK and Rust targets
+        run: |
+          ndk_version=28.2.13676358
+          ndk_home="$ANDROID_HOME/ndk/$ndk_version"
+          if [[ ! -f "$ndk_home/source.properties" ]]; then
+            sdkmanager "ndk;$ndk_version"
+          fi
+          echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Install prebuilt Tauri CLI
+        run: npm install --global @tauri-apps/cli@2.13.0
+      - name: Build optimized APKs
+        run: |
+          tauri android init --ci --skip-targets-install
+          tauri icon src-tauri/icons/icon.png --output "$RUNNER_TEMP/mdict-icons"
+          android_res=src-tauri/gen/android/app/src/main/res
+          cp -R "$RUNNER_TEMP/mdict-icons/android/." "$android_res/"
+          for icon in ic_launcher ic_launcher_round; do
+            cp src-tauri/icons/android-launcher.xml "$android_res/mipmap-anydpi-v26/$icon.xml"
+          done
+          tauri android build --ci --apk --split-per-abi --target aarch64 x86_64
+      - name: Sign and verify APKs
+        env:
+          APK_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          APK_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          keystore="$RUNNER_TEMP/mdict-android.p12"
+          if [[ -n "$APK_KEYSTORE_BASE64" ]]; then
+            : "${APK_KEYSTORE_PASSWORD:?Set ANDROID_KEYSTORE_PASSWORD}"
+            printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$keystore"
+          else
+            echo "::warning::Using a temporary signing key. This build cannot update an APK signed with a different key."
+            export APK_KEYSTORE_PASSWORD=android
+            keytool -genkeypair -storetype PKCS12 -keystore "$keystore" \
+              -storepass:env APK_KEYSTORE_PASSWORD -alias mdict -keyalg RSA -keysize 2048 \
+              -validity 10000 -dname "CN=MDict-RT"
+          fi
+          while IFS= read -r -d '' apk; do
+            abi="$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $3 ~ /[.]so$/ {print $2}' | sort -u)"
+            case "$abi" in
+              arm64-v8a) output=MDict-RT-Android-arm64.apk ;;
+              x86_64) output=MDict-RT-Android-x86_64.apk ;;
+              *) continue ;;
+            esac
+            test ! -e "$output"
+            "$tools/zipalign" -P 16 -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" sign --ks "$keystore" --ks-key-alias mdict \
+              --ks-pass env:APK_KEYSTORE_PASSWORD --key-pass env:APK_KEYSTORE_PASSWORD \
+              --out "$output" "$RUNNER_TEMP/aligned.apk"
+            "$tools/apksigner" verify "$output"
+            du -h "$output"
+          done < <(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -type f -print0)
+          test -s MDict-RT-Android-arm64.apk
+          test -s MDict-RT-Android-x86_64.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-Android-arm64
+          path: MDict-RT-Android-arm64.apk
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-Android-x86_64
+          path: MDict-RT-Android-x86_64.apk
+          if-no-files-found: error
+          compression-level: 0
+
+  ios:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.selected), 'ios')
+    name: iOS simulator build
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/build-version
+        with:
+          version: ${{ needs.plan.outputs.version }}
+      - name: Set up iOS tools
+        run: |
+          brew install xcodegen
+          rustup target add aarch64-apple-ios-sim
+      - name: Install prebuilt Tauri CLI
+        run: npm install --global @tauri-apps/cli@2.13.0
+      - name: Build for the simulator
+        run: |
+          tauri ios init --ci --skip-targets-install
+          tauri icon src-tauri/icons/icon.png
+          tauri ios build --ci --no-sign --target aarch64-sim
+          app="$(find src-tauri/gen/apple -type d -name '*.app' ! -path '*.xcarchive/*' -print -quit)"
+          test -n "$app"
+          ditto -c -k --keepParent "$app" MDict-RT-iOS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-iOS-simulator
+          path: MDict-RT-iOS-simulator.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  web:
+    needs: plan
+    if: contains(fromJSON(needs.plan.outputs.selected), 'web')
+    name: Web package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build WebAssembly reader
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path web/reader/Cargo.toml
+      - name: Assemble static site
+        run: |
+          version=0.2.130
+          curl --fail --silent --show-error --location \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
+            tar -xz --strip-components=1 -C "$RUNNER_TEMP" "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen"
+          PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
+      - name: Upload the GitHub Pages site
+        if: >-
+          needs.plan.outputs.mode == 'Publish release'
+          && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs/
+      - name: Upload static site files for a manual build
+        if: needs.plan.outputs.mode == 'Build only'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-web
+          path: docs/web/
+          include-hidden-files: true
+          if-no-files-found: error
+      - name: Package the static site for the release
+        if: needs.plan.outputs.mode != 'Build only'
+        working-directory: docs/web
+        run: |
+          mkdir -p ../../dist
+          zip -q -r ../../dist/MDict-RT-web.zip .
+      - name: Upload the web release package
+        if: needs.plan.outputs.mode != 'Build only'
+        uses: actions/upload-artifact@v4
+        with:
+          name: MDict-RT-web
+          path: dist/MDict-RT-web.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  create-release:
+    needs: [plan, desktop, android, ios, web]
+    # Unselected platform jobs are skipped.
+    if: >-
+      !cancelled() && !failure() && needs.plan.result == 'success'
+      && needs.plan.outputs.mode != 'Build only'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      id: ${{ steps.release.outputs.id }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Find or create the draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_HEAD: ${{ needs.plan.outputs.head }}
+          TAG_EXISTS: ${{ needs.plan.outputs.tag-exists }}
+        run: |
+          description="$RUNNER_TEMP/release-description.md"
+          tag_notes="$(git for-each-ref \
+            --format='%(if:equals=tag)%(objecttype)%(then)%(contents:subject)%0a%0a%(contents:body)%(end)' \
+            "refs/tags/$RELEASE_TAG")"
+          {
+            if [[ -n "$tag_notes" ]]; then
+              printf '%s\n\n' "$tag_notes"
+            fi
+            cat .github/release-description.md
+          } > "$description"
+
+          if release="$(gh release view "$RELEASE_TAG" --json databaseId,isDraft,body)"; then
+            if ! jq -e '.isDraft' <<< "$release" >/dev/null; then
+              echo "::error::$RELEASE_TAG is already published."
+              exit 1
+            fi
+            if jq -e '(.body // "") | test("\\S") | not' <<< "$release" >/dev/null; then
+              gh release edit "$RELEASE_TAG" --notes-file "$description"
+            fi
+            # A draft from an earlier run may still target an older commit.
+            gh release edit "$RELEASE_TAG" --target "$RELEASE_HEAD"
+            id="$(jq -r .databaseId <<< "$release")"
+          else
+            tag_args=(--target "$RELEASE_HEAD")
+            if [[ "$TAG_EXISTS" == true ]]; then tag_args+=(--verify-tag); fi
+            gh release create "$RELEASE_TAG" "${tag_args[@]}" --draft \
+              --title "MDict-RT $RELEASE_TAG" --generate-notes --notes "$(cat "$description")"
+            id="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
+          fi
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  publish:
+    name: Upload release assets
+    needs: [plan, create-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: MDict-RT-*
+          path: dist/release
+      - name: Upload packages and publish the download guide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          mapfile -d '' packages < <(find dist/release -type f -print0)
+          test "${#packages[@]}" -gt 0
+          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]]; then
+            echo "::error::$RELEASE_TAG must be a draft before assets can be uploaded."
+            exit 1
+          fi
+          # Remove files left on the draft by an earlier run, such as platforms not selected now.
+          stale="$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq '.[].id')"
+          for asset in $stale; do
+            gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset"
+          done
+          gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
+          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
+          node .github/scripts/release-downloads.mjs "$RUNNER_TEMP/release-body.md" \
+            "$RUNNER_TEMP/release-assets.json" "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
+          # The release stays a draft while files upload, then goes public here.
+          gh release edit "$RELEASE_TAG" --title "MDict-RT $RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest
+
+  deploy-web:
+    name: Deploy web app to GitHub Pages
+    needs: [plan, publish]
+    if: >-
+      needs.plan.outputs.mode == 'Publish release' && contains(fromJSON(needs.plan.outputs.selected), 'web')
+      && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    concurrency:
+      group: mdict-github-pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Publish the site
+        id: pages
+        uses: actions/deploy-pages@v4

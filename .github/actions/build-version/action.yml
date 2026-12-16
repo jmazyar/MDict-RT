@@ -1,0 +1,28 @@
+name: Set application build version
+description: Apply a version override or keep the version in the Tauri configuration.
+inputs:
+  version:
+    description: Optional application version override
+    required: false
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUILD_VERSION: ${{ inputs.version }}
+      run: |
+        node <<'NODE'
+        const fs = require("node:fs");
+        const path = "src-tauri/tauri.conf.json";
+        const config = JSON.parse(fs.readFileSync(path, "utf8"));
+        const requested = process.env.BUILD_VERSION.trim();
+        if (requested) {
+          const version = requested.replace(/^v/, "");
+          if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) {
+            throw new Error("Use a numeric major.minor.patch build version, for example 2.1.0 or v2.1.0.");
+          }
+          config.version = version;
+          fs.writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+        }
+        console.log(`MDict-RT version ${config.version}`);
+        NODE

@@ -1,0 +1,372 @@
+const worker = new Worker(new URL("./worker.js", import.meta.url), { type: "module" });
+let requestId = 0;
+const pending = new Map();
+let workerError;
+worker.onmessage = ({ data: { id, result, error } }) => {
+  const request = pending.get(id);
+  if (!request) return;
+  pending.delete(id);
+  if (error) request.reject(new Error(error));
+  else request.resolve(result);
+};
+worker.onerror = event => {
+  workerError = new Error(event.message || "The dictionary reader could not start.");
+  for (const { reject } of pending.values()) reject(workerError);
+  pending.clear();
+};
+
+function call(command, ...args) {
+  if (workerError) return Promise.reject(workerError);
+  return new Promise((resolve, reject) => {
+    const id = ++requestId;
+    pending.set(id, { resolve, reject });
+    worker.postMessage({ id, command, args });
+  });
+}
+
+const folderInput = document.getElementById("web-folder-input");
+const filesInput = document.getElementById("web-files-input");
+const chooseButton = document.getElementById("choose-folder");
+const chooseFilesButton = document.getElementById("choose-files");
+let candidate = null;
+let current = null;
+
+if (!("webkitdirectory" in folderInput)) {
+  chooseButton.textContent = "Choose files…";
+  chooseFilesButton.hidden = true;
+}
+
+const isDictionary = file => /\.mdx$/i.test(file.name);
+
+// A page cannot read files that were not selected, so .mdd files chosen on their own
+// join the individual files that are already open.
+function selectFiles(files) {
+  if (!files.some(isDictionary)) {
+    if (!current?.picked) throw new Error("Select at least one .mdx file, together with its matching .mdd files.");
+    const merged = new Map([...current.files, ...files].map(file => [file.name.toLowerCase(), file]));
+    files = [...merged.values()];
+  }
+  return { files, folder: "Selected files", picked: true };
+}
+
+function choose(input) {
+  return new Promise((resolve, reject) => {
+    function done() {
+      input.removeEventListener("change", done);
+      input.removeEventListener("cancel", done);
+      const files = Array.from(input.files);
+      input.value = "";
+      if (!files.length) {
+        resolve(null);
+        return;
+      }
+      try {
+        const folder = files[0].webkitRelativePath.split("/")[0];
+        candidate = folder ? { files, folder } : selectFiles(files);
+        resolve(candidate.folder);
+      } catch (error) {
+        reject(error.message);
+      }
+    }
+    input.addEventListener("change", done);
+    input.addEventListener("cancel", done);
+    input.click();
+  });
+}
+
+function readOrder(folder) {
+  try {
+    return JSON.parse(localStorage.getItem(`mdict-web-order:${folder}`)) || [];
+  } catch {
+    return [];
+  }
+}
+
+async function open(folder) {
+  const selection = candidate || current;
+  candidate = null;
+  if (!selection || selection.folder !== folder) throw new Error("Select the dictionary folder again.");
+  const library = await call("open", selection.files);
+  current = selection;
+  const missing_resources = selection.picked
+    ? library.dictionaries.filter(item => !item.resource_files).map(item => item.title) : [];
+  return { ...library, dictionary_order: readOrder(folder), missing_resources };
+}
+
+const methods = {
+  choose_folder: () => choose("webkitdirectory" in folderInput ? folderInput : filesInput),
+  choose_files: () => choose(filesInput),
+  saved_folder: () => null,
+  open_folder: ({ path }) => open(path),
+  suggest_words: ({ prefix, limit }) => call("suggest", prefix, limit),
+  lookup_word: ({ word }) => call("lookup", word),
+  get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
+  save_preferences: ({ appearance, folder, files }) => {
+    if (folder) localStorage.setItem(`mdict-web-order:${folder}`, JSON.stringify(files));
+    localStorage.setItem("mdict-web-appearance", JSON.stringify(appearance));
+  },
+};
+
+function dataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
+const assetRoot = new URL("https://mdict.invalid/");
+function localPath(value, from = "") {
+  try {
+    const base = new URL(from.split("/").map(encodeURIComponent).join("/"), assetRoot);
+    const path = value.trim().replaceAll("\\", "/").replace(/^file:\/+/i, "./");
+    const url = new URL(path, base);
+    return url.origin === assetRoot.origin ? decodeURIComponent(url.pathname.slice(1)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function inlineAsset(value) {
+  return /^data:(?:image|audio|video|font)\/[a-z0-9+.-]+[;,]/i.test(value);
+}
+
+function pageAssets(id) {
+  const cache = new Map();
+  function asset(value, from = "") {
+    if (inlineAsset(value)) return Promise.resolve(value);
+    const path = localPath(value, from);
+    if (!path) return Promise.resolve("");
+    if (!cache.has(path)) {
+      cache.set(path, call("resource", id, path).then(blob => blob ? dataUrl(blob) : "").catch(() => ""));
+    }
+    return cache.get(path);
+  }
+
+  async function replaceAsync(text, expression, replacement) {
+    const matches = Array.from(text.matchAll(expression));
+    const values = await Promise.all(matches.map(replacement));
+    let offset = 0;
+    let output = "";
+    for (const [i, match] of matches.entries()) {
+      output += text.slice(offset, match.index) + values[i];
+      offset = match.index + match[0].length;
+    }
+    return output + text.slice(offset);
+  }
+
+  async function css(text, from = "", ancestors = new Set()) {
+    const imports = [];
+    const placeholder = () => `/*mdict-import-${imports.length - 1}*/`;
+    // Process imports before asset URLs so nested styles resolve their own relative paths.
+    text = text.replace(/@import\s+(?:url\(\s*["']?([^"')]+)["']?\s*\)|"([^"]+)"|'([^']+)')([^;]*);/gi,
+      (_, unquoted, double, single, conditions) => {
+        imports.push({ path: unquoted || double || single, conditions });
+        return placeholder();
+      });
+    text = await replaceAsync(text, /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/gi,
+      async ([, double, single, unquoted]) => {
+        const path = (double ?? single ?? unquoted).trim();
+        if (path.startsWith("#")) return `url(${JSON.stringify(path)})`;
+        const url = await asset(path, from);
+        return url ? `url(${JSON.stringify(url)})` : 'url("")';
+      });
+    return replaceAsync(text, /\/\*mdict-import-(\d+)\*\//g, async ([, index]) => {
+      const item = imports[index];
+      if (!item) return "";
+      const url = await stylesheet(item.path, from, ancestors);
+      return url ? `@import url(${JSON.stringify(url)})${item.conditions};` : "";
+    });
+  }
+
+  async function stylesheet(value, from = "", ancestors = new Set()) {
+    const path = localPath(value, from);
+    if (!path || ancestors.has(path) || ancestors.size >= 8) return "";
+    const blob = await call("resource", id, path).catch(() => null);
+    if (!blob) return "";
+    const text = await css(await blob.text(), path, new Set([...ancestors, path]));
+    return dataUrl(new Blob([text], { type: "text/css" }));
+  }
+  return { asset, css, stylesheet };
+}
+
+// Runs inside an entry before its own scripts. Selected files have no URLs, so when a script
+// points an element at a dictionary file, this asks the page for that file's contents.
+function entryResources() {
+  const ORIGINAL = "data-mdict-src";
+  const base = new URL("./", document.baseURI);
+  const pending = new Map();
+  const loading = new WeakSet();
+  const { getAttribute, setAttribute, removeAttribute } = Element.prototype;
+  const tags = "img, audio, video, source, script";
+  let requests = 0;
+
+  function localPath(value) {
+    const path = String(value).trim().replaceAll("\\", "/").replace(/^file:\/+/i, "");
+    if (!path) return null;
+    try {
+      const url = new URL(path.replace(/^\/(?!\/)/, ""), base);
+      if (url.origin !== base.origin) return null;
+      return url.href.startsWith(base.href) ? url.pathname.slice(base.pathname.length) : url.pathname.slice(1);
+    } catch {
+      return null;
+    }
+  }
+
+  function assign(element, value) {
+    const path = localPath(value);
+    if (!path) {
+      removeAttribute.call(element, ORIGINAL);
+      setAttribute.call(element, "src", value);
+      return;
+    }
+    setAttribute.call(element, ORIGINAL, value);
+    loading.add(element);
+    const id = ++requests;
+    pending.set(id, url => {
+      if (getAttribute.call(element, ORIGINAL) !== String(value)) return;
+      loading.delete(element);
+      setAttribute.call(element, "src", url || "data:,");
+    });
+    parent.postMessage({ type: "resource", value: { id, path } }, "*");
+  }
+
+  window.addEventListener("message", event => {
+    if (event.source !== parent || event.data?.type !== "resource") return;
+    const { id, url } = event.data.value;
+    pending.get(id)?.(url);
+    pending.delete(id);
+  });
+
+  for (const type of [HTMLImageElement, HTMLMediaElement, HTMLSourceElement, HTMLScriptElement]) {
+    const native = Object.getOwnPropertyDescriptor(type.prototype, "src");
+    Object.defineProperty(type.prototype, "src", {
+      ...native,
+      // Scripts often check the current file name, such as plus.png, before switching it.
+      get() {
+        const original = getAttribute.call(this, ORIGINAL);
+        return original === null ? native.get.call(this) : new URL(localPath(original), base).href;
+      },
+      set(value) { assign(this, value); },
+    });
+    type.prototype.getAttribute = function (name) {
+      const original = String(name).toLowerCase() === "src" ? getAttribute.call(this, ORIGINAL) : null;
+      return original ?? getAttribute.call(this, name);
+    };
+    type.prototype.setAttribute = function (name, value) {
+      if (String(name).toLowerCase() === "src") assign(this, value);
+      else setAttribute.call(this, name, value);
+    };
+  }
+  window.Audio = function (src) {
+    const audio = document.createElement("audio");
+    audio.preload = "auto";
+    if (src !== undefined) audio.src = src;
+    return audio;
+  };
+
+  // Markup added by scripts bypasses the setters above.
+  new MutationObserver(changes => {
+    for (const { addedNodes } of changes) {
+      for (const node of addedNodes) {
+        if (node.nodeType !== Node.ELEMENT_NODE) continue;
+        for (const element of [node, ...node.querySelectorAll(tags)]) {
+          const value = element.matches(tags) && getAttribute.call(element, "src");
+          if (value && localPath(value)) assign(element, value);
+        }
+      }
+    }
+  }).observe(document, { childList: true, subtree: true });
+  window.addEventListener("error", event => {
+    if (loading.has(event.target)) event.stopImmediatePropagation();
+  }, true);
+}
+
+const entryAssets = new WeakMap();
+window.addEventListener("message", async event => {
+  const asset = entryAssets.get(event.source);
+  if (!asset || event.origin !== "null" || event.data?.type !== "resource") return;
+  const { id, path } = event.data.value ?? {};
+  if (typeof path !== "string" || path.length > 8192) return;
+  const url = await asset(path);
+  event.source.postMessage({ type: "resource", value: { id, url } }, "*");
+});
+
+// Entry scripts run in a sandboxed frame with no network access. Files are inlined because
+// they have no URLs of their own.
+async function prepareEntry(html, { asset, css, stylesheet }) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  template.content.querySelectorAll("base, meta, iframe, frame, object, embed, applet, noscript").forEach(el => el.remove());
+  await Promise.all(Array.from(template.content.querySelectorAll("*"), async element => {
+    for (const { name } of Array.from(element.attributes)) {
+      if (["nonce", "srcdoc", "srcset", "ping", "action", "formaction", "target", "autofocus", "autoplay"].includes(name)) {
+        element.removeAttribute(name);
+      }
+    }
+    if (element.localName === "style") {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = await dataUrl(new Blob([await css(element.textContent)], { type: "text/css" }));
+      element.replaceWith(link);
+    } else if (element.localName === "link") {
+      const url = element.rel.toLowerCase() === "stylesheet" ? await stylesheet(element.getAttribute("href") || "") : "";
+      if (url) {
+        const link = document.createElement("link");
+        link.rel = "stylesheet";
+        link.href = url;
+        if (element.media) link.media = element.media;
+        element.replaceWith(link);
+      } else {
+        element.remove();
+      }
+    } else if (element.localName === "image") {
+      for (const name of ["href", "xlink:href"]) {
+        const value = element.getAttribute(name);
+        if (value) element.setAttribute(name, await asset(value));
+      }
+    }
+    for (const attr of ["src", "poster", "background"]) {
+      const value = element.getAttribute(attr);
+      element.removeAttribute(attr);
+      if (!value || (attr === "src" && !["img", "audio", "video", "source", "track", "script", "input"].includes(element.localName))) continue;
+      const url = await asset(value);
+      if (url) element.setAttribute(attr, url);
+      if (attr === "src") element.setAttribute("data-mdict-src", value);
+    }
+    if (element.hasAttribute("style")) element.setAttribute("style", await css(element.getAttribute("style")));
+  }));
+  return template.innerHTML;
+}
+
+let frameTemplate;
+
+async function renderEntry(frame, id, query) {
+  const word = query === "about" ? null : new URLSearchParams(query).get("entry");
+  frameTemplate ||= fetch(new URL("./entry-frame.html", import.meta.url)).then(response => {
+    if (!response.ok) throw new Error("Could not load the entry layout.");
+    return response.text();
+  });
+  const [html, template] = await Promise.all([call("page", id, word), frameTemplate]);
+  const policy = `default-src 'none'; script-src 'unsafe-inline' data:; img-src data:; media-src data:; style-src 'unsafe-inline' data:; font-src data:; base-uri 'none'; form-action 'none'`;
+  const head = template.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>(${entryResources})()</script>`)
+    .replace('<base href="./">', "");
+  const assets = pageAssets(id);
+  entryAssets.set(frame.contentWindow, assets.asset);
+  frame.srcdoc = head + await prepareEntry(html, assets) + "</body></html>";
+}
+
+window.mobileApp = Promise.resolve(matchMedia("(max-width: 700px)").matches).then(compact => {
+  document.body.classList.toggle("mobile-app", compact);
+  return compact;
+});
+
+window.mdictWeb = {
+  async invoke(command, args) { return methods[command](args); },
+  renderEntry,
+  getResource: (id, path) => call("resource", id, path),
+};
+
+// The dictionary UI expects its backend to be installed before startup.
+await import("./dictionary.js");
