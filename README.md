@@ -1,0 +1,209 @@
+# MDict-RT
+
+MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
+
+[![Latest release](https://img.shields.io/github/v/release/jmazyar/MDict-RT?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/MDict-RT/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
+[![Made with Rust](https://img.shields.io/badge/made%20with-Rust-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Made with Tauri v2](https://img.shields.io/badge/made%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+[![Web version built with WebAssembly](https://img.shields.io/badge/web%20built%20with-WebAssembly-654FF0?logo=webassembly&logoColor=white)](https://webassembly.org/)
+
+[Download the latest release](https://github.com/jmazyar/MDict-RT/releases/latest) · [Open MDict-RT in your browser](https://jmazyar.github.io/MDict-RT/)
+
+![MDict-RT desktop welcome screen before a dictionary folder is selected](docs/mdict-rt-screenshot.png)
+
+## Contents
+
+- [Using the dictionary](#using-the-dictionary)
+- [Web version](#web-version)
+- [Dictionary tools](#dictionary-tools)
+- [Build with Docker Compose](#build-with-docker-compose)
+- [GitHub releases](#github-releases)
+- [Android and iOS](#android-and-ios)
+- [Testing and maintenance](#testing-and-maintenance)
+
+## Using the dictionary
+
+1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
+2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
+3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it.
+
+Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
+
+- Links between entries (`entry://`) open the linked word; use ← / → (or Alt+Left / Alt+Right) to go back and forward.
+- Sound links (`sound://`) and audio players in entries play audio stored in the `.mdd` files (MP3, WAV, OGG, M4A). Speex pronunciations (`.spx`), common in older dictionaries, are converted to WAV on the fly, because web views cannot play Speex.
+- Click a dictionary's title bar to collapse or expand its section.
+- Select a dictionary in the right-hand **Dictionaries** list to jump to its definition for the current word.
+- Click **About dictionaries** after a folder loads to browse the About pages for all loaded dictionaries. The list on the right jumps to each page.
+- Each lookup opens the first matching dictionary. Opening another closes the previous one. **Expand all** lets sections stay open together, and **Collapse all** closes them and returns to single-section mode.
+- Use **Settings → Dictionary order** to move dictionaries up or down or sort by title, filename, folder path, or entry count. The default is folder and filename. The app remembers custom orders for each library folder and uses them for lookups and About pages.
+- Open **Settings** to switch between Light and Dark themes, adjust the reading text size, or display dictionary filenames in definition headers.
+- Right-click a single selected word for **Look up selection** or **Copy**. A selection containing spaces opens the system or browser menu. Hold **Shift** while right-clicking to open that menu for any selection.
+- Use **Always on top** to keep the window above other windows. **Hide to tray** hides the window. Click the tray icon to bring it back. The tray menu also has **Show MDict-RT** and **Quit**.
+- Entries can use inline scripts and styles, plus local dictionary resources, for controls such as expandable sections.
+
+MDict-RT reads MDX dictionaries and MDD resource archives in MDict 1.x, 2.x, and 3.0 formats. The reader supports zlib, LZO, uncompressed blocks, and built-in index and block encryption. Dictionaries that require a registration code remain unsupported. Dictionary Tools creates archives in MDict 2.0 format.
+
+The **Character Components** tab contains the built-in Chinese character component search: pick components from the on-screen keyboard, or type them, to find characters that contain them.
+
+## Web version
+
+The web app uses WebAssembly to read MDict 1.x, 2.x, and 3.0 dictionaries in a browser. Choose a folder, or select the `.mdx` files with their matching `.mdd` files and sidecar resources. A web page can only read the files you select, so it cannot find `.mdd` files for you. If you leave them out, use **Add .mdd files…** or **Choose files…** to add them to the open dictionaries. The browser reads them locally, including images, pronunciation audio, and CSS. Dictionary scripts, such as expandable sections, run in an isolated frame without network access. The desktop-only tools are unavailable in the web version. Select your files again after refreshing the page.
+
+### Publish to GitHub Pages
+
+Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. This works on the free plan for this public repository.
+
+The release workflow deploys the site after publishing a release with **Web** selected, when the run uses the default branch or an allowed tag. **Build only** provides a downloadable Web build. Ordinary branch commits leave the site as published.
+
+If GitHub rejects a tag deployment, open **Settings → Environments → github-pages → Deployment branches and tags**. Choose **Selected branches and tags**, add a **Branch** rule for the default branch and a **Tag** rule for `v*`, then rerun the failed deployment job.
+
+The Web build writes the site to `docs/web`. Pages publishes the generated files directly from the workflow artifact.
+
+To build and preview locally, install Node.js, Rust, and `wasm-bindgen-cli` 0.2.130, then run:
+
+```bash
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release --target wasm32-unknown-unknown --manifest-path web/reader/Cargo.toml
+node web/build.mjs
+python3 -m http.server 8080 --directory docs
+```
+
+Open `http://localhost:8080`.
+
+## Dictionary tools
+
+Open **Dictionary Tools** to create or extract MDX and MDD archives.
+
+- **Extract to a project** opens the result in the editor. Each project contains `project.json`, `title.txt`, `about.html`, and a matching icon when available. Icons can come from a sidecar image, a local About image, or bundled MDD resources. MDX projects contain `entries.txt`. MDD projects keep their files and subfolders under `resources/`.
+- Edit the entry and resource files in the project folder. Change the title, About HTML, sidecar icon, and archive options in the editor, then choose **Build archive**. Use **Open project…** to reopen the extracted folder or load settings edited in `project.json`.
+- To start from scratch, choose MDX with a UTF-8 text source, or choose MDD with a resource folder. Each MDX source entry starts with a headword on its own line, followed by its definition and a separate `</>` line.
+- Extract numbered companion MDD files separately and rebuild with their original names. For example, `Example.mdx`, `Example.mdd`, and `Example.1.mdd` belong in the same output folder.
+
+**Advanced settings** includes separate key and record compression, block sizes, MDX output encoding, index encryption, key flags, and additional header attributes. Projects retain supported settings and show a note when a legacy format, LZO, or an unknown block target or compression level requires a replacement. Builds use MDict 2.0. MDD resource files must be between 1 byte and 256 MiB. Choose a new output filename or extraction directory, since the tool does not overwrite existing outputs.
+
+```text
+apple
+<p>A fruit.</p>
+</>
+pear
+<p>Another fruit.</p>
+</>
+```
+
+## Build with Docker Compose
+
+Docker and the Compose plugin are the only host build requirements. The container installs Rust, Tauri CLI, and the Linux libraries needed to build; none of those build dependencies need to be installed on the host.
+
+Run the build from the repository root:
+
+```bash
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm tauri
+```
+
+Linux bundles are written to `src-tauri/target/release/bundle/`. They are built for Linux; this setup does not cross-compile Windows installers.
+
+## GitHub releases
+
+Get installers and portable packages from the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest). Each published release lists its downloads grouped by platform, with the architecture, package type, and file size of each file, and the recommended file first. [Browse all releases](https://github.com/jmazyar/MDict-RT/releases).
+
+### Run a build or release manually
+
+Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow**. Choose a branch or tag to build, enter a tag, pick a mode, then check the platforms you want. All platforms are selected by default. [Open the release workflow](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml).
+
+| Mode | Tag | Where to find the packages |
+| --- | --- | --- |
+| **Publish release** (default) | Required | A published release under **GitHub Releases** once the selected builds and uploads succeed |
+| **Build only** | Optional | **Artifacts** on the workflow run |
+
+With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref. A tag such as `v0.2` sets the native package version to `0.2.0`. For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
+
+### Add release notes with an annotated tag
+
+The workflow creates the tag on the commit it builds. To put your own notes above the download guide, create and push an annotated tag first, then run the workflow from that tag (or from the commit it points to) and enter the same tag. Both short tags such as `v0.2` and full tags such as `v0.2.0` are supported. GitHub also generates a changelog.
+
+```bash
+git tag -a v0.2.0 -m "Summarize the changes in this release"
+git push origin refs/tags/v0.2.0
+```
+
+To remove a tag, delete it locally and, if you pushed it, delete the remote tag. Manage any corresponding GitHub release separately from its release page.
+
+```bash
+git tag -d v0.2.0
+git push origin --delete refs/tags/v0.2.0
+```
+
+### Choose a download
+
+| Platform | Release downloads |
+| --- | --- |
+| Windows x64 | MSI and EXE installers, plus `MDict-RT-portable-win64.zip` |
+| Windows ARM64 | EXE installer and `MDict-RT-portable-windows-arm64.zip` |
+| Linux x64 | Lightweight executable in `MDict-RT-portable-linux-x64.tar.gz`, or AppImage |
+| Linux ARM64 | Lightweight executable in `MDict-RT-portable-linux-arm64.tar.gz`, or AppImage |
+| macOS | Separate Apple Silicon and Intel DMGs, ad-hoc signed without notarization |
+| Android | Separate optimized APKs for ARM64 phones and x86-64 devices |
+| iOS | ZIP for the Apple Silicon iOS Simulator |
+| Web | `MDict-RT-web.zip` with the prebuilt static site |
+
+On Windows, use an installer for a standard installation, or extract the portable ZIP and run `MDict-RT.exe` directly. The computer must have the Microsoft Edge WebView2 Runtime, which is already present on most current Windows systems.
+Windows packages list Javad Mazyar as publisher. The macOS and iOS app bundles include the creator credit in their metadata.
+
+The portable ZIP is also available as a downloadable artifact on the workflow run for 30 days. On Linux, use the smaller executable archive if your system already has GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator runtime. Extract it and run `./mdict-rt`. The AppImage includes additional libraries and keeps settings beside the downloaded file. On macOS, copy the app out of the mounted DMG before opening it.
+
+Run the app from a folder you can write to. It creates `mdict-data` beside the executable and stores the selected dictionary folder and dictionary order in `mdict-data/settings.json`. On Windows and Linux, the embedded browser stores its cache under `mdict-data/webview`. On macOS, the embedded browser uses an in-memory profile.
+
+If you have an `M Dict` folder next to the executable, the app opens it the first time you run it. Dictionary files are read in place.
+
+## Android and iOS
+
+The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
+
+Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Search** or **Word index** to show it again. On Android, the back gesture closes Settings or the word index, returns to the previous word, shows the search area, and then leaves the app. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
+
+Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `com.dictr.mdictrust` and omit Character Components and Dictionary Tools. The rebrand keeps the existing bundle identifiers and private dictionary storage.
+
+For a manual mobile build, select **Android** or **iOS Simulator** and **Build only** in **Build/Release**. Download **MDict-RT-Android-arm64** for most Android phones or **MDict-RT-Android-x86_64** for an x86-64 device or emulator. For a manual build, extract the downloaded artifact ZIP and install the APK inside. GitHub releases attach the APKs directly.
+
+The workflow signs APKs with a temporary key by default. To support updates over existing installs, set the repository Actions secrets `ANDROID_KEYSTORE_BASE64` (a base64-encoded PKCS#12 keystore with the alias `mdict`) and `ANDROID_KEYSTORE_PASSWORD`, then reuse that key for subsequent builds.
+
+To build locally, install the platform tools in the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and Tauri CLI 2.13.
+
+```bash
+# Android with JDK, SDK, and NDK installed
+cargo tauri android init
+cargo tauri icon src-tauri/icons/icon.png
+android_res=src-tauri/gen/android/app/src/main/res
+for icon in ic_launcher ic_launcher_round; do
+  cp src-tauri/icons/android-launcher.xml "$android_res/mipmap-anydpi-v26/$icon.xml"
+done
+cargo tauri android build --debug --apk --target aarch64 x86_64
+
+# iOS simulator on macOS with Xcode
+cargo tauri ios init
+cargo tauri icon src-tauri/icons/icon.png
+cargo tauri ios build --no-sign --target aarch64-sim
+```
+
+A physical iPhone build or App Store upload requires an Apple development team and signing. Google Play uploads require a signed Android release bundle.
+
+## Testing and maintenance
+
+To run the unit tests in the build container:
+
+```bash
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm tauri cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+To open a shell in the build container:
+
+```bash
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm --entrypoint bash tauri
+```
+
+To remove the image and cached Cargo dependencies:
+
+```bash
+docker compose down --volumes
+```

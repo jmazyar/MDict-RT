@@ -1,0 +1,10 @@
+/target/
+/dist/
+/src-tauri/target/
+/node_modules/
+/src-tauri/gen/android/
+/src-tauri/gen/apple/
+/src-tauri/mobile-folder/.tauri/
+/src-tauri/mobile-folder/android/build/
+/src-tauri/mobile-folder/ios/.build/
+/web/reader/target/

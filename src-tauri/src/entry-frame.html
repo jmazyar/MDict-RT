@@ -1,0 +1,141 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<base href="./">
+<style>
+  html, body { margin: 0; overflow-y: hidden; }
+  body {
+    box-sizing: border-box;
+    padding: 2px 4px 8px;
+    color: #1f2937;
+    font: 15px/1.55 "Segoe UI", system-ui, "Microsoft YaHei", sans-serif;
+    overflow-wrap: anywhere;
+  }
+  /* Layered important rules take precedence over legacy dictionary stylesheets. */
+  @layer reading-theme {
+    html[data-theme="dark"] {
+      color-scheme: dark;
+      background-color: #161f2d !important;
+      color: #e2e8f0 !important;
+    }
+    html[data-theme="dark"] body,
+    html[data-theme="dark"] body *,
+    html[data-theme="dark"] body::before,
+    html[data-theme="dark"] body::after,
+    html[data-theme="dark"] body *::before,
+    html[data-theme="dark"] body *::after {
+      background-color: transparent !important;
+      color: inherit !important;
+    }
+    html[data-theme="dark"] a:link { color: #93c5fd !important; }
+    html[data-theme="dark"] a:visited { color: #c4b5fd !important; }
+  }
+  img { max-width: 100%; height: auto; }
+  hr.dt-entry-separator { border: 0; border-top: 1px dashed #cbd5e1; margin: 14px 0; }
+</style>
+<script>
+  (() => {
+    const send = (type, value) => parent.postMessage({ type, value }, "*");
+    window.addEventListener("message", event => {
+      if (event.source !== parent || event.data?.type !== "appearance") return;
+      const { dark, text_size: size } = event.data.value ?? {};
+      document.documentElement.dataset.theme = dark === true ? "dark" : "light";
+      if ([13, 15, 18, 22].includes(size)) document.body.style.zoom = size / 15;
+    });
+
+    // Entry scripts can click a contents link while the document is still parsing.
+    document.addEventListener("click", event => {
+      const link = event.target.closest?.("a[href]");
+      if (!link || event.defaultPrevented) return;
+      const href = link.getAttribute("href").trim();
+      const lower = href.toLowerCase();
+      event.preventDefault();
+      // Legacy dictionaries use javascript: links for UI controls, which some browsers
+      // ignore in sandboxed frames. Run the code as an inline script instead.
+      if (lower.startsWith("javascript:")) {
+        const script = document.createElement("script");
+        script.textContent = href.slice(11);
+        try {
+          script.textContent = decodeURIComponent(href.slice(11));
+        } catch {}
+        document.head.append(script);
+        script.remove();
+        return;
+      }
+
+      if (lower.startsWith("sound://")) {
+        send("sound", href.slice(8));
+      } else if (lower.startsWith("entry://") || lower.startsWith("bword://")) {
+        const word = href.slice(8);
+        if (word.startsWith("#")) {
+          openAnchor(word.slice(1));
+        } else {
+          send("lookup", word.split("#")[0]);
+        }
+      } else if (href.startsWith("#")) {
+        openAnchor(href.slice(1));
+      }
+    });
+
+    window.addEventListener("hashchange", () => scrollToEntryAnchor(location.hash.slice(1)));
+
+    window.addEventListener("DOMContentLoaded", () => {
+      const resize = () => {
+        const body = document.body;
+        send("height", Math.ceil(Math.max(body.getBoundingClientRect().bottom, body.scrollHeight)));
+      };
+      new ResizeObserver(resize).observe(document.body);
+      document.addEventListener("load", resize, true);
+      document.fonts.ready.then(resize);
+      resize();
+
+      document.addEventListener("pointerdown", () => send("dismiss-menu"), true);
+      document.addEventListener("contextmenu", event => {
+        if (event.shiftKey) return;
+        const text = window.getSelection()?.toString();
+        if (!/^\S+$/.test(text?.trim() ?? "") || event.target.closest?.("input, textarea, [contenteditable]")) return;
+        event.preventDefault();
+        send("selection-menu", { text, x: event.clientX, y: event.clientY });
+      }, true);
+
+      for (const element of document.querySelectorAll("audio[src], video[src], source[src]")) {
+        const url = new URL(element.src, document.baseURI);
+        if (url.protocol !== "mdict:" && url.hostname !== "mdict.localhost") continue;
+        fetch(url, { cache: "no-store" })
+          .then(response => {
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            return response.blob();
+          })
+          .then(blob => {
+            element.src = URL.createObjectURL(blob);
+            const media = element.closest("audio, video");
+            if (media && media !== element) media.load();
+          })
+          .catch(() => {});
+      }
+    });
+
+    function openAnchor(name) {
+      if (!name) return;
+      const url = new URL(location.href);
+      url.hash = name;
+      // Preserve the entry query and apply CSS :target rules inside the frame.
+      if (url.hash !== location.hash) {
+        location.hash = url.hash;
+      } else {
+        scrollToEntryAnchor(name);
+      }
+    }
+
+    function scrollToEntryAnchor(name) {
+      try {
+        name = decodeURIComponent(name);
+      } catch {}
+      const target = document.getElementById(name) || document.getElementsByName(name)[0];
+      if (target) send("anchor", target.getBoundingClientRect().top + window.scrollY);
+    }
+  })();
+</script>
+</head>
+<body>

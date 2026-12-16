@@ -1,0 +1,34 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "MDict-RT",
+  "version": "2.0.0",
+  "identifier": "com.dictr.mdict-rust",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "create": false,
+        "title": "MDict-RT",
+        "width": 1180,
+        "height": 760,
+        "resizable": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; frame-src mdict: http://mdict.localhost; connect-src 'self' ipc: http://ipc.localhost mdict: http://mdict.localhost; style-src 'self' 'unsafe-inline' mdict: http://mdict.localhost; img-src 'self' data: asset: http://asset.localhost mdict: http://mdict.localhost; media-src 'self' blob: mdict: http://mdict.localhost; font-src 'self' data: mdict: http://mdict.localhost",
+      "dangerousDisableAssetCspModification": ["style-src"]
+    }
+  },
+  "bundle": {
+    "publisher": "Javad Mazyar",
+    "active": true,
+    "targets": "all",
+    "icon": [
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

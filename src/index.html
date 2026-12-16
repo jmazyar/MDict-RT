@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="author" content="Javad Mazyar" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>MDict-RT</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app">
+      <nav class="tabs">
+        <button class="tab active" data-tab="dictionary" type="button">Dictionary</button>
+        <button class="tab" data-tab="tools" type="button">Dictionary Tools</button>
+        <button class="tab" data-tab="components" type="button">Character Components</button>
+        <div class="window-controls" aria-label="Window controls">
+          <button id="window-on-top" type="button" aria-pressed="false">Always on top</button>
+          <button id="window-to-tray" type="button">Hide to tray</button>
+        </div>
+      </nav>
+      <p id="window-error" role="alert" hidden></p>
+
+      <section id="tab-dictionary" class="tab-panel dictionary active">
+        <header class="topbar">
+          <div class="history">
+            <button id="dict-back" title="Back (Alt+Left)" type="button" disabled>←</button>
+            <button id="dict-forward" title="Forward (Alt+Right)" type="button" disabled>→</button>
+          </div>
+          <form id="dict-search-form" class="search-box" role="search">
+            <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" />
+            <button id="dict-clear" title="Clear" type="button">×</button>
+            <button id="dict-search" class="primary" title="Look up" type="submit">Look up</button>
+          </form>
+          <div id="library-controls" class="library" hidden>
+            <button id="choose-folder" type="button">Choose folder…</button>
+            <button id="choose-files" type="button">Choose files…</button>
+          </div>
+        </header>
+        <div class="status-bar">
+          <span id="dict-status" class="dict-status" role="status"></span>
+          <div class="library-status">
+            <button id="expand-dictionaries" type="button" aria-pressed="false" disabled>Expand all</button>
+            <button id="collapse-dictionaries" type="button" disabled>Collapse all</button>
+            <button id="open-settings" type="button">Settings</button>
+            <button id="about-dictionaries" type="button" disabled>About dictionaries</button>
+          </div>
+        </div>
+        <div class="dict-body">
+          <div class="mobile-dictionary-nav">
+            <button id="show-mobile-search" class="mobile-search-reveal" type="button">Search</button>
+            <button id="show-word-index" type="button" aria-pressed="false">Word index</button>
+            <button id="show-mobile-definitions" type="button" aria-pressed="true">Definitions</button>
+            <select id="mobile-dictionary-jump" aria-label="Jump to dictionary" hidden></select>
+          </div>
+          <aside id="word-list" class="word-list" tabindex="-1" aria-label="Word index"></aside>
+          <div id="index-divider" class="sidebar-divider" role="separator" aria-orientation="vertical"
+            aria-label="Word index width" aria-controls="word-list" tabindex="0"></div>
+          <article id="definitions" class="definitions" tabindex="-1"></article>
+          <div id="dictionaries-divider" class="sidebar-divider" role="separator" aria-orientation="vertical"
+            aria-label="Dictionary list width" aria-controls="dictionary-jumps" tabindex="0" hidden></div>
+          <nav id="dictionary-jumps" class="dictionary-jumps" aria-label="Dictionaries" hidden>
+            <h2>Dictionaries</h2>
+            <div id="dictionary-jump-list"></div>
+          </nav>
+        </div>
+      </section>
+
+      <section id="tab-components" class="tab-panel components">
+        <header class="topbar">
+          <div class="search-box">
+            <input id="query" autocomplete="off" placeholder="Enter components or a character" />
+            <button id="clear" title="Clear" type="button">×</button>
+            <button id="backspace" title="Delete last component" type="button">⌫</button>
+            <button id="decompose" title="Decompose into basic components" type="button">↗</button>
+            <button id="search" class="primary" title="Search" type="button">Search</button>
+          </div>
+          <div class="options">
+            <label><input id="variant" type="checkbox" checked /> Include variants</label>
+            <div class="block-menu">
+              <button id="block-toggle" type="button">Unicode blocks</button>
+              <div id="block-options" class="block-options"></div>
+            </div>
+          </div>
+        </header>
+
+        <section class="results">
+          <div id="summary" class="summary">Ready</div>
+          <div id="matches" class="matches"></div>
+        </section>
+
+        <section class="keyboard-panel">
+          <aside id="categories" class="categories"></aside>
+          <div id="keyboard" class="keyboard"></div>
+        </section>
+      </section>
+      <section id="tab-tools" class="tab-panel dictionary-tools" aria-label="Dictionary tools">
+        <form id="archive-extract" class="archive-form">
+          <h2>Extract to a project</h2>
+          <p>Extract an archive to edit its files and rebuild it.</p>
+          <label>Archive (.mdx or .mdd)
+            <span class="archive-path"><input name="source" readonly /><button data-pick="archive" type="button">Browse…</button></span>
+          </label>
+          <label>Output folder
+            <span class="archive-path"><input name="destination" readonly /><button data-pick="folder" type="button">Browse…</button></span>
+          </label>
+          <button class="primary" type="submit">Extract</button>
+          <p role="status"></p>
+        </form>
+        <form id="archive-create" class="archive-form">
+          <div class="archive-heading">
+            <h2>Build an archive</h2>
+            <button id="archive-open-project" type="button">Open project…</button>
+          </div>
+          <p id="archive-project-path"></p>
+          <p id="archive-project-notes"></p>
+          <label>Format
+            <select name="format"><option value="mdx">MDX (entries)</option><option value="mdd">MDD (resources)</option></select>
+          </label>
+          <label><span id="archive-source-label">MDX source text (.txt)</span>
+            <span class="archive-path"><input name="source" readonly /><button data-pick="source" type="button">Browse…</button></span>
+          </label>
+          <label>Output folder
+            <span class="archive-path"><input name="destination" readonly /><button data-pick="folder" type="button">Browse…</button></span>
+          </label>
+          <label>Output name <input name="name" required placeholder="My Dictionary" /></label>
+          <label>Dictionary title <input name="title" /></label>
+          <label>About (plain text or HTML) <textarea name="description" rows="3"></textarea></label>
+          <label id="archive-icon">Icon (optional)
+            <span class="archive-path"><input name="icon" readonly /><button data-pick="icon" type="button">Browse…</button><button id="archive-clear-icon" type="button">Clear</button></span>
+          </label>
+          <details class="archive-advanced">
+            <summary>Advanced settings</summary>
+            <fieldset class="archive-options">
+              <label id="archive-encoding">MDX text encoding
+                <select name="encoding"><option value="utf8">UTF-8</option><option value="utf16">UTF-16LE</option></select>
+              </label>
+              <label>Record compression
+                <select name="compression">
+                <option value="store">Store (no compression)</option>
+                <option value="zlib_fast">Zlib (fast)</option>
+                <option value="zlib">Zlib (balanced)</option>
+                <option value="zlib_best">Zlib (maximum)</option>
+                </select>
+              </label>
+              <label>Key compression
+                <select name="key_compression">
+                  <option value="">Same as records</option>
+                <option value="store">Store (no compression)</option>
+                <option value="zlib_fast">Zlib (fast)</option>
+                <option value="zlib">Zlib (balanced)</option>
+                <option value="zlib_best">Zlib (maximum)</option>
+                </select>
+              </label>
+              <label>Index block size (KiB)
+                <input name="key_block_kib" type="number" min="1" max="1024" value="32" required />
+              </label>
+              <label>Record block size (KiB)
+                <input name="record_block_kib" type="number" min="0" max="1024" value="0" required />
+                <small>Use 0 for one record per block.</small>
+              </label>
+              <div class="archive-checks">
+                <label><input name="encrypt_index" type="checkbox" /> Encrypt the key index</label>
+                <label><input name="case_sensitive" type="checkbox" /> Case-sensitive keys</label>
+                <label><input name="strip_key" type="checkbox" /> Strip punctuation in keys</label>
+              </div>
+              <label class="archive-headers">Other header attributes (JSON)
+                <textarea name="headers" rows="4" spellcheck="false">{}</textarea>
+              </label>
+            </fieldset>
+          </details>
+          <button class="primary" type="submit">Build archive</button>
+          <p role="status"></p>
+        </form>
+      </section>
+    </main>
+    <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
+      <form method="dialog">
+        <h2 id="settings-heading">Settings</h2>
+        <div class="appearance-settings">
+          <label for="settings-theme">Theme</label>
+          <select id="settings-theme">
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+          <label for="settings-text-size">Reading text size</label>
+          <select id="settings-text-size">
+            <option value="13">Small</option>
+            <option value="15">Default</option>
+            <option value="18">Large</option>
+            <option value="22">Extra large</option>
+          </select>
+          <label for="settings-dictionary-name">Dictionary names in definitions</label>
+          <select id="settings-dictionary-name">
+            <option value="title">Dictionary title</option>
+            <option value="filename">Filename</option>
+          </select>
+        </div>
+        <section id="settings-library" class="settings-library" aria-label="Dictionaries" hidden>
+          <div class="settings-library-info">
+            <span>Dictionaries</span>
+            <small id="library-summary"></small>
+            <small id="folder-label" class="folder-label"></small>
+          </div>
+        </section>
+        <fieldset id="dictionary-order-settings">
+          <legend>Dictionary order</legend>
+          <select id="dictionary-order-list" aria-label="Dictionary order" size="10"></select>
+          <div class="dictionary-order-actions">
+            <button id="dictionary-order-up" type="button">Move up</button>
+            <button id="dictionary-order-down" type="button">Move down</button>
+            <select id="dictionary-order-sort" aria-label="Sort dictionaries">
+              <option value="path">Folder and filename (default)</option>
+              <option value="" disabled hidden>Current order</option>
+              <option value="title">Title (A–Z)</option>
+              <option value="title-desc">Title (Z–A)</option>
+              <option value="filename">Filename (A–Z)</option>
+              <option value="filename-desc">Filename (Z–A)</option>
+              <option value="entries">Most entries first</option>
+              <option value="entries-desc">Fewest entries first</option>
+            </select>
+          </div>
+        </fieldset>
+        <div class="dictionary-order-actions">
+          <button value="cancel">Cancel</button>
+          <button value="save" class="primary">Save settings</button>
+        </div>
+      </form>
+    </dialog>
+    <div id="definition-menu" class="definition-menu" role="menu" aria-label="Selected definition text" hidden>
+      <button id="definition-lookup" type="button" role="menuitem">Look up selection</button>
+      <button id="definition-copy" type="button" role="menuitem">Copy</button>
+    </div>
+    <script src="/app.js"></script>
+    <script src="/dictionary.js"></script>
+    <script src="/archive-tools.js"></script>
+  </body>
+</html>

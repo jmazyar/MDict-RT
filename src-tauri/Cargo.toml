@@ -1,0 +1,38 @@
+[package]
+name = "mdict-rt"
+version = "2.0.0"
+authors = ["Javad Mazyar"]
+edition = "2021"
+build = "build.rs"
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+adler2 = "2"
+xxhash-rust = { version = "0.8", features = ["xxh64"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+encoding_rs = "0.8"
+flate2 = "1"
+lzokay-native = { version = "0.2", default-features = false, features = ["decompress"] }
+ripemd = "0.2"
+regex = "1"
+oxideav-speex = "0.0.12"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tauri = { version = "2", features = ["linux-ksni"] }
+
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-mdict-folder = { path = "mobile-folder" }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[profile.release]
+strip = "symbols"
