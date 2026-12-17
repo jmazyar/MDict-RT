@@ -1,0 +1,226 @@
+"""Tests the app page (src/) in Chromium with a stand-in for the Tauri backend.
+
+Covers the folder and file buttons, About, the mobile search area and Back steps,
+"Look up with MDict-RT", the definition menu, tapping a word to look it up,
+and the spacing between dictionaries.
+"""
+import http.server
+
+from playwright.sync_api import sync_playwright
+
+from support import ROOT, Quiet, Results, serve, serve_folder
+
+FRAME = (ROOT / "src-tauri/src/entry-frame.html").read_text()
+
+
+class Entries(Quiet):
+    """Serves every dictionary entry as the real entry frame with some long text."""
+    def do_GET(self):
+        body = FRAME + ENTRY + "<p>more text</p>" * 120 + "</body></html>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(body.encode())
+
+
+ENTRY = """<p id=first>word</p><p id=tap>alpha beta</p>
+<span id=toggle onclick="this.title = 'opened'">toggle</span>
+<span id=scripted>scripted</span> <a id=link href="entry://linked">linked</a>
+<script>document.getElementById("scripted").addEventListener("click", event => event.target.title = "ran")</script>"""
+ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+
+BACKEND = """(() => {
+  const options = %s;
+  const library = { errors: [], dictionary_order: [], dictionaries: [
+    { id: 0, title: "Alpha", file: "a.mdx", entries: 10, resource_files: 0 },
+    { id: 1, title: "Beta", file: "b.mdx", entries: 20, resource_files: 1 } ] };
+  window.opened = [];
+  const commands = {
+    is_mobile_app: () => options.mobile,
+    get_appearance: () => null,
+    saved_folder: () => options.saved ? "/home/u/Dicts" : null,
+    saved_files: () => [],
+    choose_folder: () => "/home/u/New",
+    choose_files: () => ["/d/a.mdx", "/d/b.mdx"],
+    open_folder: ({ path }) => { opened.push(path); return structuredClone(library); },
+    open_files: ({ paths }) => { opened.push(paths); return structuredClone(library); },
+    suggest_words: () => ["one", "two", "three"],
+    lookup_word: ({ word }) => word === "zzz" ? [] : [{ dict_id: 0 }, { dict_id: 1 }],
+    external_word: () => options.shared ?? null,
+    focus_startup_lookup: () => true,
+    save_preferences: () => null,
+  };
+  window.__TAURI__ = { core: {
+    convertFileSrc: () => options.entries,
+    invoke: async (command, args) => command in commands ? commands[command](args || {}) : [],
+  } };
+})()"""
+
+
+def main():
+    results = Results()
+    check = results.check
+    app = serve_folder(ROOT / "src", 8301)
+    entries = serve(Entries, 8302)
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+
+        def open_page(mobile=False, saved=False, shared=None):
+            page = browser.new_page(viewport={"width": 390 if mobile else 1180, "height": 700},
+                                    user_agent=ANDROID if mobile else None)
+            options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries}
+            page.add_init_script(BACKEND % __import__("json").dumps(options))
+            page.goto(app + "index.html")
+            page.wait_for_timeout(600)
+            return page
+
+        def headword(page):
+            return page.inner_text(".headword")
+
+        def look_up(page, word):
+            page.fill("#dict-query", word)
+            page.press("#dict-query", "Enter")
+            page.wait_for_timeout(500)
+
+        # Desktop: choosing dictionaries, Settings and About.
+        page = open_page()
+        in_settings = "document.getElementById('library-controls').closest('dialog') !== null"
+        check("tabs are in order", page.locator(".tab").all_inner_texts()
+              == ["Dictionary", "Dictionary Tools", "Character Components"])
+        check("folder and file buttons start in the toolbar",
+              not page.evaluate(in_settings) and page.is_visible("#choose-files"))
+        page.click("#about-dictionaries")
+        check("About without dictionaries shows only the credit",
+              page.locator("#definitions > *").count() == 2
+              and page.inner_text(".app-credit").startswith("MDict-RT is an .mdx/.mdd dictionary tool built with Rust and Tauri v2"))
+        page.click("#choose-folder")
+        page.wait_for_timeout(300)
+        check("loading a folder shows the word prompt", "Type a word" in page.inner_text("#definitions"))
+        check("the buttons move to Settings", page.evaluate(in_settings))
+        page.click("#open-settings")
+        check("Settings shows the folder", page.inner_text("#folder-label") == "/home/u/New")
+        page.click("#choose-files")
+        page.wait_for_timeout(300)
+        check("Choose files opens the chosen files",
+              page.evaluate("opened.at(-1)") == ["/d/a.mdx", "/d/b.mdx"]
+              and not page.evaluate("document.getElementById('settings-dialog').open"))
+
+        look_up(page, "one")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame.evaluate("""() => { const range = document.createRange();
+            range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
+        frame.click("#first", button="right")
+        page.wait_for_timeout(300)
+        check("desktop shows its own menu for a selected word", page.is_visible("#definition-menu")
+              and page.locator("#definition-menu button").all_inner_texts() == ["Look up", "Copy", "Select all"])
+        page.click("#definition-select-all")
+        page.wait_for_timeout(300)
+        check("Select all selects the whole entry", frame.evaluate("getSelection().toString()").startswith("word")
+              and "more text" in frame.evaluate("getSelection().toString()"))
+        frame.evaluate("getSelection().removeAllRanges()")
+
+        def tap(selector, x=3, y=4):
+            frame.click(selector, position={"x": x, "y": y})
+            page.wait_for_timeout(400)
+            return headword(page)
+
+        check("tapping a word does nothing by default", tap("#tap") == "one")
+        page.click("#open-settings")
+        page.check("#settings-tap-lookup")
+        page.click("text=Save settings")
+        page.wait_for_timeout(300)
+        check("tapping a word looks it up", tap("#tap") == "alpha")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        width = frame.evaluate("(() => { const r = document.createRange(); r.selectNodeContents(tap); return r.getBoundingClientRect().width; })()")
+        check("tapping the second word looks it up", tap("#tap", x=width - 3) == "beta")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        check("tapping blank space does nothing", tap("#tap", x=width + 60) == "beta")
+        check("tapping an onclick control does nothing", tap("#toggle") == "beta"
+              and frame.evaluate("toggle.title") == "opened")
+        check("tapping something a script handles does nothing", tap("#scripted") == "beta"
+              and frame.evaluate("scripted.title") == "ran")
+        check("links still work", tap("#link") == "linked")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame.evaluate("document.body.style.zoom = 22 / 15")
+        width = frame.evaluate("(() => { const r = document.createRange(); r.selectNodeContents(tap); return r.getBoundingClientRect().width; })()")
+        check("tapping works with large text", tap("#tap", x=width - 3) == "beta")
+        page.click("#open-settings")
+        page.uncheck("#settings-tap-lookup")
+        page.click("text=Save settings")
+        page.wait_for_timeout(300)
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        check("turning it off stops it", tap("#tap") == "beta")
+        look_up(page, "one")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        page.keyboard.press("Escape")
+        page.click("text=Expand all")
+        page.wait_for_timeout(400)
+        gap = page.evaluate("""(() => { const [a, b] = document.querySelectorAll('.dict-result');
+            return b.getBoundingClientRect().top - a.getBoundingClientRect().bottom; })()""")
+        check(f"dictionaries are {gap}px apart", gap == 8)
+
+        # Mobile: the search area, Back, and words sent from other apps.
+        page = open_page(mobile=True, saved=True, shared="zebra")
+        hidden = lambda: page.evaluate("document.getElementById('tab-dictionary').classList.contains('reading-mode')")
+        back = lambda: (page.evaluate("window.mdictBack()"), page.wait_for_timeout(300))[0]
+        scroll = lambda y: (page.evaluate("y => document.getElementById('definitions').scrollTop = y", y),
+                            page.wait_for_timeout(200))
+
+        check("a word sent while starting is looked up", headword(page) == "zebra")
+        check("the file button is hidden in the mobile app", page.evaluate("document.getElementById('choose-files').hidden"))
+        look_up(page, "one")
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame.evaluate("""() => { const range = document.createRange();
+            range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
+        frame.click("#first", button="right")
+        page.wait_for_timeout(300)
+        check("Android leaves the menu to the system", not page.is_visible("#definition-menu"))
+        page.wait_for_timeout(200)
+        check("Look up in the Android menu looks up the selection",
+              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "word"))
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+
+        scroll(600)
+        check("scrolling down hides the search area", hidden())
+        scroll(300)
+        scroll(0)
+        check("scrolling back up keeps it hidden", hidden())
+        frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
+        page.wait_for_timeout(400)
+        check("a linked word keeps it hidden", headword(page) == "two" and hidden())
+        page.click("#show-mobile-search")
+        check("Search shows it", not hidden())
+        page.click("#show-word-index")
+        page.locator(".word", has_text="three").click()
+        page.wait_for_timeout(400)
+        check("choosing from the word index hides it again", headword(page) == "three" and hidden())
+        check("Look up with MDict-RT opens the word",
+              page.evaluate("window.mdictExternalLookup('one')") and (page.wait_for_timeout(400) or headword(page) == "one"))
+
+        page.click("#show-mobile-search")
+        page.click("#show-word-index")
+        check("Back closes the word index", back() and not page.is_visible("#word-list"))
+        page.click("#open-settings")
+        check("Back closes Settings", back() and not page.evaluate("document.getElementById('settings-dialog').open"))
+        page.click("#about-dictionaries")
+        page.wait_for_timeout(300)
+        back()
+        check("Back leaves About", headword(page) == "one")
+        back()
+        check("Back returns to the previous word", headword(page) == "three")
+        back(), back(), back(), back()
+        check("Back reaches the first word", headword(page) == "zebra")
+        scroll(600)
+        check("Back shows the search area", back() and not hidden())
+        check("and then leaves the app", back() is False)
+        look_up(page, "zzz")
+        check("a word with no entry shows the search area", not hidden())
+
+        browser.close()
+    results.finish()
+
+
+if __name__ == "__main__":
+    main()

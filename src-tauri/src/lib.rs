@@ -33,11 +33,13 @@ struct Appearance {
     dark: bool,
     text_size: u8,
     show_filenames: bool,
+    /// Tapping a word in a definition looks it up.
+    tap_lookup: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: false }
+        Self { dark: false, text_size: 15, show_filenames: false, tap_lookup: false }
     }
 }
 
@@ -163,6 +165,20 @@ async fn focus_startup_lookup(window: tauri::WebviewWindow) -> Result<(), String
     #[cfg(target_os = "ios")]
     {
         window.eval(FOCUS).map_err(|error| error.to_string())
+    }
+}
+
+/// A word chosen with "Look up with MDict-RT" in another app while MDict-RT was starting.
+#[cfg(mobile)]
+#[tauri::command]
+async fn external_word(_app: AppHandle) -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        tauri_plugin_mdict_folder::take_external_word(&_app).await.ok().flatten()
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        None
     }
 }
 
@@ -582,6 +598,8 @@ pub fn run() {
             saved_folder,
             #[cfg(mobile)]
             focus_startup_lookup,
+            #[cfg(mobile)]
+            external_word,
             choose_folder,
             open_folder,
             #[cfg(desktop)]

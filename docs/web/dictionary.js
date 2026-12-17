@@ -48,6 +48,11 @@
   const selectionMenu = document.getElementById("definition-menu");
   const lookupSelection = document.getElementById("definition-lookup");
   const copySelection = document.getElementById("definition-copy");
+  const selectAllText = document.getElementById("definition-select-all");
+  const settingsTapLookup = document.getElementById("settings-tap-lookup");
+  // Android shows its own text selection menu; MDict-RT adds "Look up" to it.
+  const android = /Android/i.test(navigator.userAgent);
+  let frameSelection = null;
   let selectedText = "";
   let menuSource = null;
 
@@ -64,14 +69,15 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: false, tap_lookup: false };
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
   const dictionaryFilename = file => filename(file).replace(/\.mdx$/i, "");
   const comparePaths = (left, right) => compareNames(left.replaceAll("\\", "/"), right.replaceAll("\\", "/"));
 
   function sendAppearance(frame) {
-    frame.contentWindow?.postMessage({ type: "appearance", value: appearance }, "*");
+    const value = { ...appearance, native_menu: mobile && !web && android };
+    frame.contentWindow?.postMessage({ type: "appearance", value }, "*");
   }
 
   function applyAppearance(value) {
@@ -79,6 +85,7 @@
       dark: value?.dark === true,
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames === true,
+      tap_lookup: value?.tap_lookup === true,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
@@ -177,6 +184,15 @@
     else if (historyIndex > 0) goHistory(-1);
     else if (dictionaryPanel.classList.contains("reading-mode")) setReadingMode(false);
     else return false;
+    return true;
+  };
+
+  // Android calls this for "Look up with MDict-RT" in a text selection menu.
+  window.mdictExternalLookup = word => {
+    if (!library?.dictionaries.length || typeof word !== "string" || !word.trim()) return false;
+    if (settingsDialog.open) settingsDialog.close();
+    closeSelectionMenu();
+    lookup(word);
     return true;
   };
 
@@ -608,6 +624,8 @@
     } else if (type === "anchor" && Number.isFinite(value)) {
       const offset = frame.getBoundingClientRect().top - definitions.getBoundingClientRect().top;
       definitions.scrollBy({ top: offset + value, behavior: "smooth" });
+    } else if (type === "selection" && typeof value === "string") {
+      if (value || frameSelection?.frame === frame) frameSelection = value ? { frame, text: value } : null;
     } else if (type === "dismiss-menu") {
       closeSelectionMenu();
     } else if (type === "selection-menu" && typeof value?.text === "string" &&
@@ -764,6 +782,22 @@
     input.focus();
     lookup(word);
   });
+  selectAllText.addEventListener("click", () => {
+    const source = menuSource;
+    closeSelectionMenu();
+    if (source?.contentWindow) {
+      source.focus({ preventScroll: true });
+      source.contentWindow.postMessage({ type: "select-all" }, "*");
+    } else if (source) {
+      getSelection()?.selectAllChildren(source);
+    }
+  });
+  // "Look up" in the Android text selection menu.
+  window.mdictLookupSelection = () => {
+    const own = getSelection()?.toString().trim();
+    const text = own || (frameSelection?.frame.isConnected ? frameSelection.text.trim() : "");
+    return Boolean(text) && window.mdictExternalLookup(text.slice(0, 200));
+  };
   copySelection.addEventListener("click", async () => {
     const text = selectedText;
     closeSelectionMenu(true);
@@ -851,6 +885,7 @@
     settingsTheme.value = appearance.dark ? "dark" : "light";
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
+    settingsTapLookup.checked = appearance.tap_lookup;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary =>
       Object.assign(new Option(dictionary.title, dictionary.file), { title: dictionary.file })));
@@ -894,6 +929,7 @@
       dark: settingsTheme.value === "dark",
       text_size: Number(settingsTextSize.value),
       show_filenames: settingsDictionaryName.value === "filename",
+      tap_lookup: settingsTapLookup.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files });
@@ -930,6 +966,8 @@
       aboutButton.disabled = false;
       showWelcome();
     }
+    const shared = mobile && !web ? await call("external_word").catch(() => null) : null;
+    if (shared && window.mdictExternalLookup(shared)) return;
     if (!mobile) input.focus();
     else if (!web && saved && library?.dictionaries.length) {
       await call("focus_startup_lookup").catch(() => {

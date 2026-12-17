@@ -8,8 +8,10 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 [![Built with Tauri v2](https://img.shields.io/badge/built%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Web version built with WebAssembly](https://img.shields.io/badge/web%20built%20with-WebAssembly-654FF0?logo=webassembly&logoColor=white)](https://webassembly.org/)
 
-[![Download](https://img.shields.io/badge/Download-2563EB?style=for-the-badge&logo=github&logoColor=white)](#download)
-[![Open in your browser](https://img.shields.io/badge/Open%20in%20your%20browser-654FF0?style=for-the-badge&logo=webassembly&logoColor=white)](https://jmazyar.github.io/MDict-RT/)
+<p align="center">
+  <a href="#download"><img alt="Download" src="https://img.shields.io/badge/Download-2563EB?style=for-the-badge&logo=github&logoColor=white"></a>
+  <a href="https://jmazyar.github.io/MDict-RT/"><img alt="Open in your browser" src="https://img.shields.io/badge/Open%20in%20your%20browser-654FF0?style=for-the-badge&logo=webassembly&logoColor=white"></a>
+</p>
 
 ![MDict-RT desktop welcome screen before a dictionary folder is selected](docs/mdict-rt-screenshot.png)
 
@@ -63,8 +65,8 @@ Your choice is remembered and reopened on the next start. Once dictionaries are 
 - Click **About dictionaries** after a folder loads to browse the About pages for all loaded dictionaries. The list on the right jumps to each page.
 - Each lookup opens the first matching dictionary. Opening another closes the previous one. **Expand all** lets sections stay open together, and **Collapse all** closes them and returns to single-section mode.
 - Use **Settings → Dictionary order** to move dictionaries up or down or sort by title, filename, folder path, or entry count. The default is folder and filename. The app remembers custom orders for each library folder and uses them for lookups and About pages.
-- Open **Settings** to switch between Light and Dark themes, adjust the reading text size, or display dictionary filenames in definition headers.
-- Right-click a single selected word for **Look up selection** or **Copy**. A selection containing spaces opens the system or browser menu. Hold **Shift** while right-clicking to open that menu for any selection.
+- Open **Settings** to switch between Light and Dark themes, adjust the reading text size, or display dictionary filenames in definition headers. Turn on **Tapping/Clicking a word in an entry looks it up** to look up a word with one tap or click. Links, buttons, and other controls in entries still work as before.
+- Right-click a single selected word for **Look up**, **Copy**, or **Select all**. A selection containing spaces opens the system or browser menu. Hold **Shift** while right-clicking to open that menu for any selection.
 - Use **Always on top** to keep the window above other windows. **Hide to tray** hides the window. Click the tray icon to bring it back. The tray menu also has **Show MDict-RT** and **Quit**.
 - Entries can use inline scripts and styles, plus local dictionary resources, for controls such as expandable sections.
 
@@ -121,10 +123,10 @@ pear
 
 Docker and the Compose plugin are the only host build requirements. The container installs Rust, Tauri CLI, and the Linux libraries needed to build; none of those build dependencies need to be installed on the host.
 
-Run the build from the repository root:
+The Docker files and browser tests are in the `dev` folder. Run the build from the repository root:
 
 ```bash
-LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm tauri
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose -f dev/compose.yaml run --build --rm tauri
 ```
 
 Linux bundles are written to `src-tauri/target/release/bundle/`. They are built for Linux; this setup does not cross-compile Windows installers.
@@ -162,7 +164,7 @@ git push origin --delete refs/tags/v0.2.0
 
 ## Android and iOS
 
-The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
+The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **Look up with MDict-RT** from the text selection menu, or share text to **Look up with MDict-RT**. Inside MDict-RT, long-press a word in a definition for **Look up**, **Copy**, and **Select all**. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
 
 Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Search** or **Word index** to show it again. On Android, the back gesture closes Settings or the word index, returns to the previous word, shows the search area, and then leaves the app. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
 
@@ -197,17 +199,25 @@ A physical iPhone build or App Store upload requires an Apple development team a
 To run the unit tests in the build container:
 
 ```bash
-LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm tauri cargo test --manifest-path src-tauri/Cargo.toml
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose -f dev/compose.yaml run --build --rm tauri cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+To test the app page and the web version in Chromium, Firefox, and WebKit:
+
+```bash
+docker compose -f dev/compose.yaml run --rm browser-tests
+```
+
+The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
 
 To open a shell in the build container:
 
 ```bash
-LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose run --build --rm --entrypoint bash tauri
+LOCAL_UID="$(id -u)" LOCAL_GID="$(id -g)" docker compose -f dev/compose.yaml run --build --rm --entrypoint bash tauri
 ```
 
 To remove the image and cached Cargo dependencies:
 
 ```bash
-docker compose down --volumes
+docker compose -f dev/compose.yaml down --volumes
 ```

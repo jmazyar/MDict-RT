@@ -43,6 +43,24 @@ pub fn copy_selected<R: Runtime>(app: &AppHandle<R>, destination: &Path) -> Resu
 }
 
 
+/// Returns a word sent with "Look up with MDict-RT" before the page was ready.
+#[cfg(target_os = "android")]
+pub async fn take_external_word<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, String> {
+    #[derive(Serialize)]
+    struct Empty {}
+    #[derive(Deserialize)]
+    struct Taken {
+        word: Option<String>,
+    }
+
+    app.state::<FolderPicker<R>>()
+        .0
+        .run_mobile_plugin_async::<Taken>("takeWord", Empty {})
+        .await
+        .map(|taken| taken.word)
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(target_os = "android")]
 pub async fn focus_lookup<R: Runtime>(app: &AppHandle<R>, script: &str) -> Result<bool, String> {
     #[derive(Serialize)]

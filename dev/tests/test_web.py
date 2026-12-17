@@ -1,0 +1,140 @@
+"""Tests the web version (docs/web) in Chromium, Firefox and WebKit with generated dictionaries.
+
+Covers adding .mdd files later, dictionary scripts and stylesheets, pictures loaded by
+scripts, javascript: links, tapping a word, and that entries cannot send anything to other sites.
+"""
+import tempfile
+from pathlib import Path
+
+from playwright.sync_api import sync_playwright
+
+from support import ROOT, Quiet, Results, mdict, png, serve, serve_folder
+
+ENTRY = b"""<link rel=stylesheet href=s.css><script src="lib.js"></script>
+<span id=more onclick="toggle()">More</span><div id=part style="display:none">hidden part</div>
+<a id=jslink href="javascript:void(document.getElementById('part').title='js')">js</a>
+<img id=plain src="/img/a.png"><img id=swap width=20 height=20 src="img/plus.png"
+ onclick="this.src = this.src.indexOf('plus.png') > 0 ? 'img/a.png' : 'img/plus.png'">
+<span id=enlarge onclick="big()">Enlarge</span><div id=box></div>
+<img id=missing src="img/a.png" onerror="this.title='failed'">
+<form><b id=inform>form text</b></form><details id=details><summary>S</summary>x</details>
+<a id=link href="entry://pear">pear</a><script>window.inline = 1</script>"""
+SCRIPT = (b"function toggle(){var m=document.getElementById('part');m.style.display=m.style.display=='none'?'block':'none'}"
+          b"function big(){document.getElementById('box').innerHTML='<img id=large src=\"img/a.png\">'}")
+
+
+class Outside(Quiet):
+    """Stands in for another website and records every request it receives."""
+    hits = []
+
+    def do_GET(self):
+        Outside.hits.append(self.path)
+        self.send_response(204)
+        self.end_headers()
+
+
+def main():
+    results = Results()
+    check = results.check
+    folder = Path(tempfile.mkdtemp())
+    (folder / "Fruit.mdx").write_bytes(mdict([("apple", ENTRY), ("pear", b"<p id=pear>apple green</p>")], title="Fruit"))
+    (folder / "Second.mdx").write_bytes(mdict([("apple", b"<p id=second>second</p>")], title="Second"))
+    (folder / "Fruit.mdd").write_bytes(mdict([("\\img\\a.png", png()), ("\\img\\plus.png", png()),
+                                              ("\\lib.js", SCRIPT), ("\\s.css", b"#more{color:rgb(1,2,3)}")], resource=True))
+    site = serve_folder(ROOT / "docs/web", 8311)
+    outside = serve(Outside, 8312)
+
+    with sync_playwright() as playwright:
+        for engine in ("chromium", "firefox", "webkit"):
+            print(f"-- {engine}")
+            browser = getattr(playwright, engine).launch()
+            page = browser.new_page(viewport={"width": 1100, "height": 800})
+            page.on("pageerror", lambda error: print("page error:", error))
+            page.goto(site)
+            page.wait_for_selector(".placeholder button")
+
+            def pick(button, files):
+                with page.expect_file_chooser() as chooser:
+                    page.click(button)
+                chooser.value.set_files(files)
+                page.wait_for_timeout(1000)
+
+            def look_up(word="apple"):
+                page.fill("#dict-query", word)
+                page.press("#dict-query", "Enter")
+                page.wait_for_timeout(1200)
+                return page.locator(".dict-frame").first.element_handle().content_frame()
+
+            loaded = lambda entry, id: entry.evaluate("id => document.getElementById(id)?.naturalWidth === 1", id)
+
+            pick(".placeholder button:has-text('Choose files')", [str(folder / "Fruit.mdd")])
+            check("an .mdd on its own is explained", "at least one .mdx" in page.inner_text(".placeholder"))
+            pick(".placeholder button:has-text('Choose files')", [str(folder / "Fruit.mdx"), str(folder / "Second.mdx")])
+            check("a missing .mdd is pointed out", "No .mdd files were selected for Fruit" in page.inner_text(".placeholder"))
+            check("pictures are missing without it", not loaded(look_up(), "plain"))
+            page.fill("#dict-query", "")
+            page.click("#open-settings")
+            pick("#choose-files", [str(folder / "Fruit.mdd")])
+            check("adding the .mdd updates the note", "selected for Second." in page.inner_text(".placeholder"))
+
+            entry = look_up()
+            check("pictures load", loaded(entry, "plain"))
+            check("inline and .mdd scripts run", entry.evaluate("window.inline === 1 && typeof toggle === 'function'"))
+            check("stylesheets apply", entry.evaluate("getComputedStyle(more).color") == "rgb(1, 2, 3)")
+            entry.click("#more")
+            check("a collapsed part opens", entry.is_visible("#part"))
+            entry.click("#more")
+            check("and closes", not entry.is_visible("#part"))
+            entry.click("#jslink")
+            page.wait_for_timeout(300)
+            check("javascript: links run", entry.evaluate("part.title") == "js")
+            check("no false load errors", entry.evaluate("missing.title") == "")
+            entry.click("#swap")
+            page.wait_for_timeout(400)
+            check("a script swaps a picture", entry.evaluate("swap.src").endswith("img/a.png") and loaded(entry, "swap"))
+            entry.click("#swap")
+            page.wait_for_timeout(400)
+            check("and swaps it back", entry.evaluate("swap.src").endswith("plus.png") and loaded(entry, "swap"))
+            entry.click("#enlarge")
+            page.wait_for_timeout(500)
+            check("a picture added by a script loads", loaded(entry, "large"))
+            entry.evaluate("() => { missing.src = 'img/none.png'; }")
+            page.wait_for_timeout(400)
+            check("a missing picture still reports an error", entry.evaluate("missing.title") == "failed")
+            check("new Image() loads from the .mdd", entry.evaluate("""new Promise(done => { const image = new Image();
+                image.onload = () => done(image.naturalWidth); image.onerror = () => done(-1); image.src = 'img/a.png'; })""") == 1)
+            check("forms and details are kept", entry.is_visible("#inform") and entry.is_visible("#details"))
+            page.click(".dict-title >> nth=1")
+            page.wait_for_timeout(800)
+            second = page.locator(".dict-frame").nth(1).element_handle().content_frame()
+            check("a second dictionary opens", second.is_visible("#second"))
+            page.click(".dict-title >> nth=0")
+            page.wait_for_timeout(300)
+            entry.click("#link")
+            page.wait_for_timeout(1000)
+            check("entry links look up the word", page.inner_text(".headword") == "pear")
+            page.click("#open-settings")
+            page.check("#settings-tap-lookup")
+            page.click("text=Save settings")
+            page.wait_for_timeout(300)
+            pear = page.locator(".dict-frame").first.element_handle().content_frame()
+            pear.click("#pear", position={"x": 4, "y": 4})
+            page.wait_for_timeout(1000)
+            check("tapping a word looks it up", page.inner_text(".headword") == "apple")
+
+            entry = page.locator(".dict-frame").first.element_handle().content_frame()
+            check("entries cannot reach the page", entry.evaluate(
+                "() => { try { parent.document.title; return false; } catch { return true; } }"))
+            Outside.hits.clear()
+            entry.evaluate(f"""() => {{ fetch('{outside}fetch').catch(() => {{}});
+                new Image().src = '{outside}image';
+                setTimeout(() => {{ location.href = '{outside}leave'; }}, 0); }}""")
+            page.wait_for_timeout(1000)
+            sent = [path for path in Outside.hits if path in ("/fetch", "/image", "/leave")]
+            check(f"entries cannot send anything to other sites {sent}", not sent)
+            browser.close()
+    results.finish()
+
+
+if __name__ == "__main__":
+    main()

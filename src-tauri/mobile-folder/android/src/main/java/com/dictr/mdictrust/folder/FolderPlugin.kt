@@ -17,6 +17,7 @@ import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.lang.ref.WeakReference
@@ -35,8 +36,43 @@ class FocusArgs {
 class FolderPlugin(private val activity: Activity) : Plugin(activity) {
     private var webView: WeakReference<WebView>? = null
 
+    companion object {
+        @Volatile private var pendingWord: String? = null
+        @Volatile private var current: WeakReference<FolderPlugin>? = null
+
+        // Kept until the page has dictionaries to look it up in.
+        fun lookUp(word: String) {
+            pendingWord = word
+            current?.get()?.offerWord()
+        }
+    }
+
+    init {
+        current = WeakReference(this)
+    }
+
+    private fun offerWord() {
+        val word = pendingWord ?: return
+        activity.runOnUiThread {
+            val view = webView?.get() ?: return@runOnUiThread
+            view.evaluateJavascript("window.mdictExternalLookup?.(${JSONObject.quote(word)}) === true") { handled ->
+                if (handled == "true" && pendingWord == word) pendingWord = null
+            }
+        }
+    }
+
+    @Command
+    fun takeWord(invoke: Invoke) {
+        val word = pendingWord
+        pendingWord = null
+        invoke.resolve(JSObject().apply { if (word != null) put("word", word) })
+    }
+
     override fun load(webView: WebView) {
         this.webView = WeakReference(webView)
+        SelectionMenu.install(activity) {
+            this.webView?.get()?.evaluateJavascript("window.mdictLookupSelection?.() === true", null)
+        }
         // The newest callback runs first, so register after Tauri has added its own.
         webView.post {
             (activity as? ComponentActivity)?.let {

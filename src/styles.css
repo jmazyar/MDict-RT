@@ -251,7 +251,7 @@ button.primary, .search-box .primary { color: white; background: #2563eb; border
 .definitions { overflow-y: auto; padding: 16px 24px 40px; background: var(--surface); }
 .headword { margin: 0 0 14px; font-size: 26px; font-weight: 600; }
 .app-credit { margin: -6px 0 16px; color: var(--secondary); font-size: 14px; }
-.dict-result { margin-bottom: 18px; border: 1px solid var(--separator); border-radius: 10px; overflow: hidden; }
+.dict-result { margin-bottom: 8px; border: 1px solid var(--separator); border-radius: 10px; overflow: hidden; }
 .dict-title {
   display: block;
   width: 100%;
@@ -496,6 +496,12 @@ body.mobile-app {
   align-items: center;
   gap: 8px 12px;
   margin-bottom: 14px;
+}
+.appearance-settings input[type="checkbox"] {
+  justify-self: start;
+  width: 18px;
+  height: 18px;
+  margin: 0;
 }
 .settings-library {
   display: flex;
