@@ -4,8 +4,8 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 
 [![Latest release](https://img.shields.io/github/v/release/jmazyar/MDict-RT?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/MDict-RT/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
-[![Made with Rust](https://img.shields.io/badge/made%20with-Rust-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
-[![Made with Tauri v2](https://img.shields.io/badge/made%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
+[![Built with Rust](https://img.shields.io/badge/built%20with-Rust-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
+[![Built with Tauri v2](https://img.shields.io/badge/built%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Web version built with WebAssembly](https://img.shields.io/badge/web%20built%20with-WebAssembly-654FF0?logo=webassembly&logoColor=white)](https://webassembly.org/)
 
 [![Download](https://img.shields.io/badge/Download-2563EB?style=for-the-badge&logo=github&logoColor=white)](#download)
