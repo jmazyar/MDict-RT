@@ -36,6 +36,7 @@ BACKEND = """(() => {
     { id: 0, title: "Alpha", file: "a.mdx", entries: 10, resource_files: 0 },
     { id: 1, title: "Beta", file: "b.mdx", entries: 20, resource_files: 1 } ] };
   window.opened = [];
+  window.reported = [];
   const commands = {
     is_mobile_app: () => options.mobile,
     get_appearance: () => null,
@@ -50,6 +51,7 @@ BACKEND = """(() => {
     lookup_word: ({ word }) => word === "zzz" ? [] : [{ dict_id: 0 }, { dict_id: 1 }],
     external_word: () => options.shared ?? null,
     focus_startup_lookup: () => true,
+    selection_changed: ({ text }) => { reported.push(text); },
     save_preferences: () => null,
   };
   window.__TAURI__ = { core: {
@@ -179,15 +181,36 @@ def main():
         page.wait_for_timeout(300)
         check("Android leaves the menu to the system", not page.is_visible("#definition-menu"))
         page.evaluate("""() => { const range = document.createRange();
-            range.selectNodeContents(document.querySelector('.headword')); getSelection().addRange(range); }""")
+            range.selectNodeContents(document.querySelector('.headword'));
+            getSelection().removeAllRanges(); getSelection().addRange(range); }""")
         page.click(".headword", button="right")
         page.wait_for_timeout(300)
         check("Android leaves the menu to the system for page text too", not page.is_visible("#definition-menu"))
         page.evaluate("getSelection().removeAllRanges()")
         page.wait_for_timeout(200)
-        check("Look up in the Android menu looks up the selection",
-              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "word"))
+        check("Look up in the Android menu looks up page text after the selection is cleared",
+              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "one"))
         frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame.evaluate("""() => { const range = document.createRange();
+            range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
+        page.wait_for_timeout(200)
+        frame.evaluate("getSelection().removeAllRanges()")
+        page.wait_for_timeout(200)
+        check("Look up in the Android menu looks up entry text after the selection is cleared",
+              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "word"))
+        check("with nothing selected since, it does nothing", page.evaluate("window.mdictLookupSelection()") is False)
+        check("selections are reported for the system menu", page.evaluate("reported").count("word") >= 1
+              and "one" in page.evaluate("reported"))
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        page.click("#dict-query")
+        check("tapping the search box shows the word index", page.is_visible("#word-list"))
+        check("the search box clears the reported selection", page.evaluate("reported.at(-1)") == "")
+        page.click("#show-mobile-definitions")
+        page.locator("#dict-query").press_sequentially("tw")
+        check("typing shows the word index", page.is_visible("#word-list"))
+        page.click("#show-mobile-definitions")
+        page.evaluate("document.activeElement.blur()")
+        page.wait_for_timeout(800)
 
         scroll(600)
         check("scrolling down hides the search area", hidden())

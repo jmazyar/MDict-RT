@@ -50,10 +50,11 @@
   const copySelection = document.getElementById("definition-copy");
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
-  // Android shows its own text selection menu; MDict-RT adds "Look up" to it.
-  const android = /Android/i.test(navigator.userAgent);
-  const systemMenu = () => mobile && !web && android;
-  let frameSelection = null;
+  // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
+  const systemMenu = () => mobile && !web;
+  // The newest selected text, here or in an entry. Android's "Look up" uses it, because
+  // the selection can already be cleared when the menu item runs.
+  let lastSelection = null;
   let selectedText = "";
   let menuSource = null;
 
@@ -640,7 +641,7 @@
       const offset = frame.getBoundingClientRect().top - definitions.getBoundingClientRect().top;
       definitions.scrollBy({ top: offset + value, behavior: "smooth" });
     } else if (type === "selection" && typeof value === "string") {
-      if (value || frameSelection?.frame === frame) frameSelection = value ? { frame, text: value } : null;
+      if (value.trim()) selectionChanged(frame, value);
     } else if (type === "dismiss-menu") {
       closeSelectionMenu();
     } else if (type === "selection-menu" && typeof value?.text === "string" &&
@@ -807,10 +808,26 @@
       getSelection()?.selectAllChildren(source);
     }
   });
-  // "Look up" in the Android text selection menu.
+  // The system menu offers "Look up" only when one word is selected, so it is told each new selection.
+  let reportedSelection = "";
+  function selectionChanged(frame, text) {
+    text = text.trim().slice(0, 200);
+    lastSelection = { frame, text };
+    if (text === reportedSelection) return;
+    reportedSelection = text;
+    call("selection_changed", { text }).catch(() => {});
+  }
+  document.addEventListener("selectionchange", () => {
+    if (document.activeElement?.matches("input, textarea")) return;
+    const text = getSelection()?.toString() ?? "";
+    if (systemMenu() && text.trim()) selectionChanged(null, text);
+  });
+  // "Look up" in the Android text selection menu, when the web view has no item of its own.
   window.mdictLookupSelection = () => {
     const own = getSelection()?.toString().trim();
-    const text = own || (frameSelection?.frame.isConnected ? frameSelection.text.trim() : "");
+    const last = !lastSelection?.frame || lastSelection.frame.isConnected ? lastSelection?.text.trim() : "";
+    const text = own || last;
+    lastSelection = null;
     return Boolean(text) && window.mdictExternalLookup(text.slice(0, 200));
   };
   copySelection.addEventListener("click", async () => {
@@ -846,11 +863,18 @@
   definitions.addEventListener("scroll", () => closeSelectionMenu());
   window.addEventListener("resize", () => closeSelectionMenu());
 
+  // On phones, typing a new word shows the word index instead of the definitions.
+  input.addEventListener("pointerdown", () => showMobileIndex(true));
   input.addEventListener("input", () => {
+    showMobileIndex(true);
     clearTimeout(suggestTimer);
     suggestTimer = setTimeout(updateSuggestions, 80);
   });
-  input.addEventListener("focus", () => input.select());
+  input.addEventListener("focus", () => {
+    input.select();
+    // Text in the search box is not a definition to look up.
+    if (systemMenu()) selectionChanged(null, "");
+  });
   input.addEventListener("click", () => {
     if (mobile && input.selectionStart === input.selectionEnd) input.select();
   });

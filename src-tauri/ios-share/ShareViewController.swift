@@ -1,0 +1,55 @@
+import UIKit
+import UniformTypeIdentifiers
+
+// "MDict-RT" in the Share menu: opens the app with the shared text's first line,
+// as mdictrt://lookup?word=…, and closes.
+class ShareViewController: UIViewController {
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .clear
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        Task { @MainActor in
+            if let word = await sharedWord(), let url = lookupURL(for: word) {
+                open(url)
+            }
+            extensionContext?.completeRequest(returningItems: nil)
+        }
+    }
+
+    private func sharedWord() async -> String? {
+        let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
+        var text = items.lazy.compactMap { $0.attributedContentText?.string }.first
+        for provider in items.flatMap({ $0.attachments ?? [] }) where text == nil {
+            if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
+                text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) as? String
+            }
+        }
+        let line = text?.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+        let word = String(line.trimmingCharacters(in: .whitespaces).prefix(200))
+        return word.isEmpty ? nil : word
+    }
+
+    private func lookupURL(for word: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "mdictrt"
+        components.host = "lookup"
+        components.queryItems = [URLQueryItem(name: "word", value: word)]
+        return components.url
+    }
+
+    // Share extensions cannot open their app directly; the application object is
+    // reached through the responder chain. Needs APPLICATION_EXTENSION_API_ONLY = NO.
+    private func open(_ url: URL) {
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let application = current as? UIApplication {
+                application.open(url, options: [:], completionHandler: nil)
+                return
+            }
+            responder = current.next
+        }
+    }
+}

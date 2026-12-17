@@ -9,6 +9,51 @@ private struct FolderArgs: Decodable {
     let destination: String
 }
 
+private struct SelectionArgs: Decodable {
+    let text: String
+}
+
+// When one word is selected, the text selection menu starts with "Look up", followed by
+// the usual items such as Copy, Select All, and Share. Longer selections keep the system menu.
+private enum SelectionMenu {
+    // The newest selection in the page, as the page reports it.
+    static var selection = ""
+    static weak var webview: WKWebView?
+    private static var installed = false
+
+    static func install(on webview: WKWebView) {
+        self.webview = webview
+        guard #available(iOS 16.0, *), !installed, let viewClass = object_getClass(webview) else { return }
+        installed = true
+        // The web view builds its menu with buildMenu(with:). Extend its class's version,
+        // as a subclass overriding it would.
+        let selector = #selector(UIResponder.buildMenu(with:))
+        typealias Build = @convention(c) (AnyObject, Selector, UIMenuBuilder) -> Void
+        let previous = class_getInstanceMethod(viewClass, selector).map(method_getImplementation)
+        let build: @convention(block) (AnyObject, UIMenuBuilder) -> Void = { view, builder in
+            if let previous { unsafeBitCast(previous, to: Build.self)(view, selector, builder) }
+            addLookUp(to: builder)
+        }
+        let implementation = imp_implementationWithBlock(build)
+        if !class_addMethod(viewClass, selector, implementation, "v@:@"),
+           let method = class_getInstanceMethod(viewClass, selector) {
+            method_setImplementation(method, implementation)
+        }
+    }
+
+    @available(iOS 16.0, *)
+    private static func addLookUp(to builder: UIMenuBuilder) {
+        let word = selection.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard builder.system == .context, !word.isEmpty,
+              word.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return }
+        let lookUp = UIAction(title: "Look up") { _ in
+            guard let data = try? JSONEncoder().encode(word), let quoted = String(data: data, encoding: .utf8) else { return }
+            webview?.evaluateJavaScript("window.mdictExternalLookup?.(\(quoted)) === true", completionHandler: nil)
+        }
+        builder.insertChild(UIMenu(title: "", options: .displayInline, children: [lookUp]), atStartOfMenu: .root)
+    }
+}
+
 class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegate {
     private var pending: (invoke: Invoke, destination: URL)?
 
@@ -18,6 +63,13 @@ class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegat
         swipe.edges = .left
         swipe.delegate = self
         webview.addGestureRecognizer(swipe)
+        SelectionMenu.install(on: webview)
+    }
+
+    @objc public func setSelection(_ invoke: Invoke) throws {
+        let args = try invoke.parseArgs(SelectionArgs.self)
+        DispatchQueue.main.async { SelectionMenu.selection = args.text }
+        invoke.resolve()
     }
 
     @objc private func edgeSwiped(_ swipe: UIScreenEdgePanGestureRecognizer) {

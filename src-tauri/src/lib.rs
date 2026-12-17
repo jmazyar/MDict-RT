@@ -168,7 +168,15 @@ async fn focus_startup_lookup(window: tauri::WebviewWindow) -> Result<(), String
     }
 }
 
-/// A word chosen with "Look up with MDict-RT" in another app while MDict-RT was starting.
+/// The text selected in the page, for the system text selection menu.
+#[cfg(mobile)]
+#[tauri::command]
+async fn selection_changed(app: AppHandle, text: String) {
+    let text: String = text.chars().take(200).collect();
+    let _ = tauri_plugin_mdict_folder::set_selection(&app, &text).await;
+}
+
+/// A word sent to MDict-RT from another app while MDict-RT was starting.
 #[cfg(mobile)]
 #[tauri::command]
 async fn external_word(_app: AppHandle) -> Option<String> {
@@ -176,9 +184,10 @@ async fn external_word(_app: AppHandle) -> Option<String> {
     {
         tauri_plugin_mdict_folder::take_external_word(&_app).await.ok().flatten()
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_os = "ios")]
     {
-        None
+        shared::PAGE_READY.store(true, std::sync::atomic::Ordering::SeqCst);
+        shared::WORD.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 }
 
@@ -545,6 +554,61 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+/// Text shared to MDict-RT on iOS. The Share extension opens the app with
+/// `mdictrt://lookup?word=…`.
+#[cfg(any(target_os = "ios", test))]
+mod shared {
+    /// The word in a `mdictrt://lookup?word=…` link. Shared text can be a whole passage,
+    /// so only its first line is used.
+    pub fn word(urls: &[tauri::Url]) -> Option<String> {
+        let text = urls
+            .iter()
+            .filter(|url| url.scheme() == "mdictrt" && url.host_str() == Some("lookup"))
+            .find_map(|url| url.query_pairs().find(|(key, _)| key == "word").map(|(_, word)| word.into_owned()))?;
+        let word: String = text.lines().next().unwrap_or("").trim().chars().take(200).collect();
+        (!word.is_empty()).then_some(word)
+    }
+
+    #[cfg(target_os = "ios")]
+    pub use ios::*;
+
+    #[cfg(target_os = "ios")]
+    mod ios {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Mutex;
+        use tauri::{AppHandle, Manager};
+
+        /// Set once the page has asked for a waiting word, so later words go straight to it.
+        pub static PAGE_READY: AtomicBool = AtomicBool::new(false);
+        /// A word shared while the page was still starting.
+        pub static WORD: Mutex<Option<String>> = Mutex::new(None);
+
+        pub fn open(app: &AppHandle, urls: &[tauri::Url]) {
+            let Some(word) = super::word(urls) else { return };
+            if PAGE_READY.load(Ordering::SeqCst) {
+                if let (Some(window), Ok(quoted)) = (app.get_webview_window("main"), serde_json::to_string(&word)) {
+                    let _ = window.eval(format!("window.mdictExternalLookup?.({quoted})"));
+                    return;
+                }
+            }
+            *WORD.lock().unwrap_or_else(|e| e.into_inner()) = Some(word);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn reads_shared_words() {
+            let url = |text: &str| vec![tauri::Url::parse(text).unwrap()];
+            assert_eq!(super::word(&url("mdictrt://lookup?word=caf%C3%A9")).as_deref(), Some("café"));
+            assert_eq!(super::word(&url("mdictrt://lookup?word=%20first%0Asecond")).as_deref(), Some("first"));
+            assert_eq!(super::word(&url("mdictrt://lookup?word=%20%20")), None);
+            assert_eq!(super::word(&url("mdictrt://other?word=x")), None);
+            assert_eq!(super::word(&url("https://lookup/?word=x")), None);
+        }
+    }
+}
+
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -607,6 +671,8 @@ pub fn run() {
             focus_startup_lookup,
             #[cfg(mobile)]
             external_word,
+            #[cfg(mobile)]
+            selection_changed,
             choose_folder,
             open_folder,
             #[cfg(desktop)]
@@ -623,6 +689,12 @@ pub fn run() {
             set_window_on_top,
             hide_to_tray
         ))
-        .run(tauri::generate_context!())
-        .expect("error while running MDict-RT");
+        .build(tauri::generate_context!())
+        .expect("error while running MDict-RT")
+        .run(|_app, _event| {
+            #[cfg(target_os = "ios")]
+            if let tauri::RunEvent::Opened { urls } = &_event {
+                shared::open(_app, urls);
+            }
+        });
 }

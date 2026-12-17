@@ -49,7 +49,12 @@
       if (event.data?.type !== "appearance") return;
       const { dark, text_size: size, native_menu, tap_lookup } = event.data.value ?? {};
       nativeMenu = native_menu === true;
-      tapLookup = tap_lookup === true;
+      if (tapLookup !== (tap_lookup === true)) {
+        tapLookup = tap_lookup === true;
+        // Changes are only watched while tapping a word looks it up.
+        if (tapLookup) changes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+        else changes.disconnect();
+      }
       document.documentElement.dataset.theme = dark === true ? "dark" : "light";
       if ([13, 15, 18, 22].includes(size)) document.body.style.zoom = size / 15;
     });
@@ -93,11 +98,11 @@
     let entryChanged = false;
     let hadSelection = false;
     const changes = new MutationObserver(() => { entryChanged = true; });
-    changes.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     window.addEventListener("pointerdown", () => {
-      hadSelection = !(getSelection()?.isCollapsed ?? true);
+      if (tapLookup) hadSelection = !(getSelection()?.isCollapsed ?? true);
     }, true);
     window.addEventListener("click", () => {
+      if (!tapLookup) return;
       changes.takeRecords();
       entryChanged = false;
     }, true);

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- The Share extension opens the app with mdictrt://lookup?word=… -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key>
+            <string>com.dictr.mdictrust.lookup</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>mdictrt</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

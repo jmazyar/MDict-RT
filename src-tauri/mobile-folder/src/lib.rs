@@ -61,6 +61,22 @@ pub async fn take_external_word<R: Runtime>(app: &AppHandle<R>) -> Result<Option
         .map_err(|error| error.to_string())
 }
 
+/// Tells the text selection menu what is selected in the page, so it offers "Look up"
+/// only for a single word.
+pub async fn set_selection<R: Runtime>(app: &AppHandle<R>, text: &str) -> Result<(), String> {
+    #[derive(Serialize)]
+    struct Selection<'a> {
+        text: &'a str,
+    }
+
+    app.state::<FolderPicker<R>>()
+        .0
+        .run_mobile_plugin_async::<serde::de::IgnoredAny>("setSelection", Selection { text })
+        .await
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 #[cfg(target_os = "android")]
 pub async fn focus_lookup<R: Runtime>(app: &AppHandle<R>, script: &str) -> Result<bool, String> {
     #[derive(Serialize)]

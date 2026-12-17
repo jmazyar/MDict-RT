@@ -365,10 +365,14 @@ jobs:
       - name: Build for the simulator
         run: |
           tauri ios init --ci --skip-targets-install
+          # Adds "MDict-RT" to the iOS Share menu.
+          ruby src-tauri/ios-share/add-share-extension.rb
+          (cd src-tauri/gen/apple && xcodegen generate)
           tauri icon src-tauri/icons/icon.png
           tauri ios build --ci --no-sign --target aarch64-sim
           app="$(find src-tauri/gen/apple -type d -name '*.app' ! -path '*.xcarchive/*' -print -quit)"
           test -n "$app"
+          test -d "$app/PlugIns/ShareExtension.appex" || { echo "::error::The Share extension is missing from the app."; exit 1; }
           ditto -c -k --keepParent "$app" MDict-RT-iOS-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
