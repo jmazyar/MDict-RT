@@ -52,6 +52,7 @@
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
   // Android shows its own text selection menu; MDict-RT adds "Look up" to it.
   const android = /Android/i.test(navigator.userAgent);
+  const systemMenu = () => mobile && !web && android;
   let frameSelection = null;
   let selectedText = "";
   let menuSource = null;
@@ -76,7 +77,7 @@
   const comparePaths = (left, right) => compareNames(left.replaceAll("\\", "/"), right.replaceAll("\\", "/"));
 
   function sendAppearance(frame) {
-    const value = { ...appearance, native_menu: mobile && !web && android };
+    const value = { ...appearance, native_menu: systemMenu() };
     frame.contentWindow?.postMessage({ type: "appearance", value }, "*");
   }
 
@@ -769,7 +770,7 @@
   }
 
   definitions.addEventListener("contextmenu", event => {
-    if (event.shiftKey) return;
+    if (event.shiftKey || systemMenu()) return;
     const selection = window.getSelection();
     const text = selection?.toString();
     if (!/^\S+$/.test(text?.trim() ?? "") || !definitions.contains(selection.anchorNode)) return;

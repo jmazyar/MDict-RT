@@ -177,6 +177,12 @@ def main():
         frame.click("#first", button="right")
         page.wait_for_timeout(300)
         check("Android leaves the menu to the system", not page.is_visible("#definition-menu"))
+        page.evaluate("""() => { const range = document.createRange();
+            range.selectNodeContents(document.querySelector('.headword')); getSelection().addRange(range); }""")
+        page.click(".headword", button="right")
+        page.wait_for_timeout(300)
+        check("Android leaves the menu to the system for page text too", not page.is_visible("#definition-menu"))
+        page.evaluate("getSelection().removeAllRanges()")
         page.wait_for_timeout(200)
         check("Look up in the Android menu looks up the selection",
               page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "word"))
