@@ -482,7 +482,7 @@
     if (query === "about") {
       const credit = document.createElement("p");
       credit.className = "app-credit";
-      credit.textContent = `MDict-RT is an .mdx/.mdd dictionary tool made with Rust and ${web ? "WebAssembly" : "Tauri v2"} by Javad Mazyar.`;
+      credit.textContent = `MDict-RT is an .mdx/.mdd dictionary tool built with Rust and ${web ? "WebAssembly" : "Tauri v2"} by Javad Mazyar.`;
       definitions.appendChild(credit);
     }
 
