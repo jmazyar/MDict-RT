@@ -336,6 +336,13 @@ async fn suggest_words(prefix: String, limit: Option<usize>) -> Vec<String> {
 }
 
 #[tauri::command]
+async fn similar_words(word: String, limit: Option<usize>) -> Vec<String> {
+    library()
+        .map(|lib| lib.similar(&word, limit.unwrap_or(8).min(50)))
+        .unwrap_or_default()
+}
+
+#[tauri::command]
 async fn lookup_word(word: String) -> Vec<Definition> {
     library().map(|lib| lib.lookup(&word)).unwrap_or_default()
 }
@@ -611,6 +618,7 @@ pub fn run() {
             get_appearance,
             save_preferences,
             suggest_words,
+            similar_words,
             lookup_word,
             set_window_on_top,
             hide_to_tray

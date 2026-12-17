@@ -436,6 +436,44 @@ impl Library {
             .collect()
     }
 
+    /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
+    /// two missing, extra, or wrong letters or swapped neighbours (one for short words).
+    /// Closer spellings come first, then words found in more dictionaries.
+    pub fn similar(&self, word: &str, limit: usize) -> Vec<String> {
+        let query: Vec<char> = normalize_word(word).chars().collect();
+        if query.is_empty() || query.len() > 48 {
+            return Vec::new();
+        }
+        let max = if query.len() <= 4 { 1 } else { 2 };
+        let mut distance = SpellingDistance::default();
+        let mut found: HashMap<&str, (usize, usize, &str)> = HashMap::new();
+        for dictionary in &self.dictionaries {
+            let mut previous: Option<&str> = None;
+            for (key, i) in &dictionary.index {
+                if previous == Some(key.as_str()) {
+                    continue;
+                }
+                previous = Some(key.as_str());
+                let Some(edits) = distance.within(&query, key, max) else { continue };
+                if edits == 0 {
+                    continue;
+                }
+                let text = dictionary.mdx.keys[*i as usize].text.trim();
+                found.entry(key.as_str()).or_insert((edits, 0, text)).1 += 1;
+            }
+        }
+        let mut words: Vec<_> = found.into_iter().collect();
+        words.sort_by(|(a_key, (a_edits, a_count, _)), (b_key, (b_edits, b_count, _))| {
+            let same_start = |key: &str| key.chars().next() != query.first().copied();
+            a_edits
+                .cmp(b_edits)
+                .then(b_count.cmp(a_count))
+                .then(same_start(a_key).cmp(&same_start(b_key)))
+                .then(a_key.cmp(b_key))
+        });
+        words.into_iter().take(limit).map(|(_, (_, _, text))| text.to_string()).collect()
+    }
+
     /// Definitions of `word` from every dictionary that contains it.
     pub fn lookup(&self, word: &str) -> Vec<Definition> {
         self.dictionaries
@@ -471,6 +509,60 @@ impl Library {
             dictionary.mdx.keys.len(),
             dictionary.mdds.len()
         ))
+    }
+}
+
+/// Counts the edits between two spellings, reusing its rows between words.
+#[derive(Default)]
+struct SpellingDistance {
+    word: Vec<char>,
+    before: Vec<usize>,
+    previous: Vec<usize>,
+    row: Vec<usize>,
+}
+
+impl SpellingDistance {
+    /// Insertions, deletions, substitutions, and swaps of neighbouring letters needed to turn
+    /// `query` into `key`, or `None` when more than `max` are needed.
+    fn within(&mut self, query: &[char], key: &str, max: usize) -> Option<usize> {
+        // Each character takes at least one byte and at most four.
+        if key.len() + max < query.len() || key.len() > (query.len() + max) * 4 {
+            return None;
+        }
+        self.word.clear();
+        self.word.extend(key.chars());
+        let (a, b) = (query, &self.word);
+        if a.len().abs_diff(b.len()) > max {
+            return None;
+        }
+        let n = b.len();
+        self.before.clear();
+        self.before.resize(n + 1, 0);
+        self.previous.clear();
+        self.previous.extend(0..=n);
+        self.row.clear();
+        self.row.resize(n + 1, 0);
+        for i in 1..=a.len() {
+            self.row[0] = i;
+            let mut best = i;
+            for j in 1..=n {
+                let cost = usize::from(a[i - 1] != b[j - 1]);
+                let mut edits = (self.previous[j] + 1)
+                    .min(self.row[j - 1] + 1)
+                    .min(self.previous[j - 1] + cost);
+                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                    edits = edits.min(self.before[j - 2] + 1);
+                }
+                self.row[j] = edits;
+                best = best.min(edits);
+            }
+            if best > max {
+                return None;
+            }
+            std::mem::swap(&mut self.before, &mut self.previous);
+            std::mem::swap(&mut self.previous, &mut self.row);
+        }
+        (self.previous[n] <= max).then_some(self.previous[n])
     }
 }
 
@@ -518,6 +610,11 @@ mod tests {
         assert!(found[0].html.contains("A fruit"));
         assert!(library.lookup("apples")[0].html.contains("A fruit"));
         assert!(library.lookup("durian").is_empty());
+        assert_eq!(library.similar("aple", 8), ["Apple"]);
+        assert_eq!(library.similar("appels", 8), ["apples", "Apple"]);
+        assert_eq!(library.similar("bananna", 8), ["Banana"]);
+        assert_eq!(library.similar("cehrry", 8), ["cherry"]);
+        assert!(library.similar("durian", 8).is_empty());
         let banana = crate::serve_resource(Some(&library), "/0/", Some("entry=Banana"));
         let banana = String::from_utf8(banana.into_body()).unwrap();
         assert!(banana.contains("<img src=./img/a.png>"));

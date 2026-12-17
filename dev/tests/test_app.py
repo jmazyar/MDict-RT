@@ -45,7 +45,8 @@ BACKEND = """(() => {
     choose_files: () => ["/d/a.mdx", "/d/b.mdx"],
     open_folder: ({ path }) => { opened.push(path); return structuredClone(library); },
     open_files: ({ paths }) => { opened.push(paths); return structuredClone(library); },
-    suggest_words: () => ["one", "two", "three"],
+    suggest_words: ({ prefix }) => prefix === "zzz" ? [] : ["one", "two", "three"],
+    similar_words: ({ word }) => word === "zzz" ? ["zoo", "zap"] : [],
     lookup_word: ({ word }) => word === "zzz" ? [] : [{ dict_id: 0 }, { dict_id: 1 }],
     external_word: () => options.shared ?? null,
     focus_startup_lookup: () => true,
@@ -223,6 +224,11 @@ def main():
         check("and then leaves the app", back() is False)
         look_up(page, "zzz")
         check("a word with no entry shows the search area", not hidden())
+        check("a word with no entry offers similar words",
+              page.locator(".spelling-suggestions button").all_inner_texts() == ["zoo", "zap"])
+        page.click(".spelling-suggestions >> text=zap")
+        page.wait_for_timeout(400)
+        check("choosing a similar word looks it up", headword(page) == "zap")
 
         browser.close()
     results.finish()
