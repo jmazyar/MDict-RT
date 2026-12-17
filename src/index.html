@@ -194,6 +194,8 @@
             <option value="title">Dictionary title</option>
             <option value="filename">Filename</option>
           </select>
+          <label for="settings-tap-lookup">Tapping/Clicking a word in an entry looks it up</label>
+          <input id="settings-tap-lookup" type="checkbox" />
         </div>
         <section id="settings-library" class="settings-library" aria-label="Dictionaries" hidden>
           <div class="settings-library-info">
@@ -227,8 +229,9 @@
       </form>
     </dialog>
     <div id="definition-menu" class="definition-menu" role="menu" aria-label="Selected definition text" hidden>
-      <button id="definition-lookup" type="button" role="menuitem">Look up selection</button>
+      <button id="definition-lookup" type="button" role="menuitem">Look up</button>
       <button id="definition-copy" type="button" role="menuitem">Copy</button>
+      <button id="definition-select-all" type="button" role="menuitem">Select all</button>
     </div>
     <script src="/app.js"></script>
     <script src="/dictionary.js"></script>

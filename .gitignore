@@ -8,3 +8,4 @@
 /src-tauri/mobile-folder/android/build/
 /src-tauri/mobile-folder/ios/.build/
 /web/reader/target/
+__pycache__/
