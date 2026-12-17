@@ -6,74 +6,122 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.Window
 
-// Starts the text selection menu with Look up, Copy and Select all, followed by the
-// usual system items such as Share and other apps' actions.
-// Menus for editable text, such as the search box, are left as they are.
+// When one word is selected, the text selection menu starts with Look up, Copy and
+// Select all, followed by the usual system items such as Share and other apps' actions.
+// Longer selections, and menus for editable text such as the search box, keep the
+// system menu as it is.
+//
+// The three items are copies of the web view's own items, with the same group, id and
+// intent, so the web view handles them as usual: "Look up" is its "Look up with MDict-RT"
+// item, which passes the selected text to LookupActivity.
 class SelectionMenu private constructor(
     private val activity: Activity,
     private val original: Window.Callback,
-    private val lookUp: () -> Unit,
+    private val lookUp: (done: () -> Unit) -> Unit,
 ) : Window.Callback by original {
 
     companion object {
         private const val LOOK_UP = 0x4d444c55
-        private const val COPY = 0x4d444c56
-        private const val SELECT_ALL = 0x4d444c57
 
-        fun install(activity: Activity, lookUp: () -> Unit) {
-            val window = activity.window ?: return
-            val callback = window.callback ?: return
-            if (callback !is SelectionMenu) window.callback = SelectionMenu(activity, callback, lookUp)
+        fun install(activity: Activity, lookUp: (done: () -> Unit) -> Unit): SelectionMenu? {
+            val window = activity.window ?: return null
+            val callback = window.callback ?: return null
+            if (callback is SelectionMenu) return callback
+            return SelectionMenu(activity, callback, lookUp).also { window.callback = it }
+        }
+
+        fun isWord(text: String) = text.isNotBlank() && text.trim().none { it.isWhitespace() }
+    }
+
+    // The newest selection in the page, as the page reports it.
+    private var selection = ""
+    private var mode: ActionMode? = null
+    // Items hidden and added for the current menu, so a longer selection can restore it.
+    private val hidden = mutableListOf<MenuItem>()
+    private val added = mutableListOf<MenuItem>()
+
+    fun selectionChanged(text: String) {
+        selection = text
+        val current = mode ?: return
+        runCatching {
+            if (!isWord(text)) restore(current) else if (added.isEmpty()) arrange(current)
         }
     }
 
     override fun onActionModeStarted(mode: ActionMode?) {
         original.onActionModeStarted(mode)
-        if (mode?.type == ActionMode.TYPE_FLOATING) runCatching { arrange(mode) }
+        if (mode?.type != ActionMode.TYPE_FLOATING) return
+        this.mode = mode
+        hidden.clear()
+        added.clear()
+        if (isWord(selection)) runCatching { arrange(mode) }
+    }
+
+    override fun onActionModeFinished(mode: ActionMode?) {
+        if (mode === this.mode) {
+            this.mode = null
+            hidden.clear()
+            added.clear()
+        }
+        original.onActionModeFinished(mode)
     }
 
     private fun arrange(mode: ActionMode) {
         val menu = mode.menu
-        if (menu.findItem(LOOK_UP) != null) return
         val items = (0 until menu.size()).map { menu.getItem(it) }
-        val name = { item: MenuItem ->
-            runCatching { activity.resources.getResourceEntryName(item.itemId) }.getOrDefault("")
+        val names = items.associateWith {
+            runCatching { activity.resources.getResourceEntryName(it.itemId) }.getOrDefault("")
         }
+        val name = { item: MenuItem -> names[item] ?: "" }
         val editable = items.any {
             it.itemId == android.R.id.paste || it.itemId == android.R.id.cut ||
                 name(it).contains("paste") || name(it).endsWith("cut")
         }
         if (editable) return
 
-        // "Look up with MDict-RT" from this app would repeat "Look up".
-        for (item in items) {
-            if (item.intent?.component?.packageName == activity.packageName) item.isVisible = false
-        }
-        menu.add(Menu.NONE, LOOK_UP, 0, "Look up").apply {
-            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-            setOnMenuItemClickListener {
-                lookUp()
-                mode.finish()
-                true
-            }
-        }
-        // Copy and Select all move up next to Look up. The originals stay in the menu,
-        // hidden, and still do the work, so the web view handles them as usual.
+        val ownLookUp = items.firstOrNull { it.intent?.component?.packageName == activity.packageName }
         val copy = items.firstOrNull { it.itemId == android.R.id.copy || name(it).endsWith("_copy") }
         val selectAll = items.firstOrNull {
             it.itemId == android.R.id.selectAll || name(it).endsWith("select_all")
         }
-        for ((id, item) in listOf(COPY to copy, SELECT_ALL to selectAll)) {
-            if (item == null || !item.isVisible) continue
-            val originalId = item.itemId
-            item.isVisible = false
-            menu.add(Menu.NONE, id, 0, item.title).apply {
-                icon = item.icon
+
+        if (ownLookUp != null) {
+            moveToFront(menu, ownLookUp, "Look up")
+        } else {
+            // Without the web view's own item, look up the selection from the page instead.
+            added += menu.add(Menu.NONE, LOOK_UP, 0, "Look up").apply {
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-                setOnMenuItemClickListener { menu.performIdentifierAction(originalId, 0) }
+                setOnMenuItemClickListener {
+                    lookUp { mode.finish() }
+                    true
+                }
             }
         }
+        if (copy?.isVisible == true) moveToFront(menu, copy, copy.title)
+        if (selectAll?.isVisible == true) moveToFront(menu, selectAll, selectAll.title)
         // Redraws the toolbar from the changed menu without rebuilding the menu.
         mode.invalidateContentRect()
+    }
+
+    private fun restore(mode: ActionMode) {
+        if (added.isEmpty() && hidden.isEmpty()) return
+        // The copies are hidden rather than removed: they share ids with the originals.
+        for (item in added) item.isVisible = false
+        for (item in hidden) item.isVisible = true
+        hidden.clear()
+        added.clear()
+        mode.invalidateContentRect()
+    }
+
+    // Menu items cannot be reordered, so the item is hidden and an identical copy is
+    // added after the ones already moved to the front.
+    private fun moveToFront(menu: Menu, item: MenuItem, title: CharSequence?) {
+        item.isVisible = false
+        hidden += item
+        added += menu.add(item.groupId, item.itemId, 0, title ?: "").apply {
+            intent = item.intent
+            icon = item.icon
+            setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+        }
     }
 }

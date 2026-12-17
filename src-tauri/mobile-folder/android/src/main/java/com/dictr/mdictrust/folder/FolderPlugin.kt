@@ -32,6 +32,11 @@ class FocusArgs {
     lateinit var script: String
 }
 
+@InvokeArg
+class SelectionArgs {
+    var text: String = ""
+}
+
 @TauriPlugin
 class FolderPlugin(private val activity: Activity) : Plugin(activity) {
     private var webView: WeakReference<WebView>? = null
@@ -61,6 +66,15 @@ class FolderPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private var selectionMenu: SelectionMenu? = null
+
+    @Command
+    fun setSelection(invoke: Invoke) {
+        val text = invoke.parseArgs(SelectionArgs::class.java).text
+        activity.runOnUiThread { selectionMenu?.selectionChanged(text) }
+        invoke.resolve()
+    }
+
     @Command
     fun takeWord(invoke: Invoke) {
         val word = pendingWord
@@ -70,8 +84,10 @@ class FolderPlugin(private val activity: Activity) : Plugin(activity) {
 
     override fun load(webView: WebView) {
         this.webView = WeakReference(webView)
-        SelectionMenu.install(activity) {
-            this.webView?.get()?.evaluateJavascript("window.mdictLookupSelection?.() === true", null)
+        selectionMenu = SelectionMenu.install(activity) { done ->
+            val view = this.webView?.get()
+            if (view == null) done()
+            else view.evaluateJavascript("window.mdictLookupSelection?.() === true") { done() }
         }
         // The newest callback runs first, so register after Tauri has added its own.
         webView.post {
