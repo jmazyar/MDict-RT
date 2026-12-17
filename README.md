@@ -8,12 +8,14 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 [![Made with Tauri v2](https://img.shields.io/badge/made%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
 [![Web version built with WebAssembly](https://img.shields.io/badge/web%20built%20with-WebAssembly-654FF0?logo=webassembly&logoColor=white)](https://webassembly.org/)
 
-[Download the latest release](https://github.com/jmazyar/MDict-RT/releases/latest) · [Open MDict-RT in your browser](https://jmazyar.github.io/MDict-RT/)
+[![Download](https://img.shields.io/badge/Download-2563EB?style=for-the-badge&logo=github&logoColor=white)](#download)
+[![Open in your browser](https://img.shields.io/badge/Open%20in%20your%20browser-654FF0?style=for-the-badge&logo=webassembly&logoColor=white)](https://jmazyar.github.io/MDict-RT/)
 
 ![MDict-RT desktop welcome screen before a dictionary folder is selected](docs/mdict-rt-screenshot.png)
 
 ## Contents
 
+- [Download](#download)
 - [Using the dictionary](#using-the-dictionary)
 - [Web version](#web-version)
 - [Dictionary tools](#dictionary-tools)
@@ -21,6 +23,30 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 - [GitHub releases](#github-releases)
 - [Android and iOS](#android-and-ios)
 - [Testing and maintenance](#testing-and-maintenance)
+
+## Download
+
+| Platform | Installer or app | Portable, no installation |
+| --- | --- | --- |
+| **Windows** | [x64 or ARM64 installer](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-win64.zip) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-windows-arm64.zip) |
+| **Linux** | [x64 or ARM64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
+| **macOS** | [Apple Silicon or Intel DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
+| **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
+| **iOS** | [Simulator build only](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
+| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Static site ZIP](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
+
+Direct links always download the newest version. For installers, AppImages, and DMGs, pick the file for your computer on the latest release page.
+
+### Installation notes
+
+On Windows, use an installer for a standard installation, or extract the portable ZIP and run `MDict-RT.exe` directly. The computer must have the Microsoft Edge WebView2 Runtime, which is already present on most current Windows systems.
+Windows packages list Javad Mazyar as publisher. The macOS and iOS app bundles include the creator credit in their metadata.
+
+The portable ZIP is also available as a downloadable artifact on the workflow run for 30 days. On Linux, use the smaller executable archive if your system already has GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator runtime. Extract it and run `./mdict-rt`. The AppImage includes additional libraries and keeps settings beside the downloaded file. On macOS, copy the app out of the mounted DMG before opening it.
+
+Run the app from a folder you can write to. It creates `mdict-data` beside the executable and stores the selected dictionary folder and dictionary order in `mdict-data/settings.json`. On Windows and Linux, the embedded browser stores its cache under `mdict-data/webview`. On macOS, the embedded browser uses an in-memory profile.
+
+If you have an `M Dict` folder next to the executable, the app opens it the first time you run it. Dictionary files are read in place.
 
 ## Using the dictionary
 
@@ -133,28 +159,6 @@ To remove a tag, delete it locally and, if you pushed it, delete the remote tag.
 git tag -d v0.2.0
 git push origin --delete refs/tags/v0.2.0
 ```
-
-### Choose a download
-
-| Platform | Release downloads |
-| --- | --- |
-| Windows x64 | MSI and EXE installers, plus `MDict-RT-portable-win64.zip` |
-| Windows ARM64 | EXE installer and `MDict-RT-portable-windows-arm64.zip` |
-| Linux x64 | Lightweight executable in `MDict-RT-portable-linux-x64.tar.gz`, or AppImage |
-| Linux ARM64 | Lightweight executable in `MDict-RT-portable-linux-arm64.tar.gz`, or AppImage |
-| macOS | Separate Apple Silicon and Intel DMGs, ad-hoc signed without notarization |
-| Android | Separate optimized APKs for ARM64 phones and x86-64 devices |
-| iOS | ZIP for the Apple Silicon iOS Simulator |
-| Web | `MDict-RT-web.zip` with the prebuilt static site |
-
-On Windows, use an installer for a standard installation, or extract the portable ZIP and run `MDict-RT.exe` directly. The computer must have the Microsoft Edge WebView2 Runtime, which is already present on most current Windows systems.
-Windows packages list Javad Mazyar as publisher. The macOS and iOS app bundles include the creator credit in their metadata.
-
-The portable ZIP is also available as a downloadable artifact on the workflow run for 30 days. On Linux, use the smaller executable archive if your system already has GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator runtime. Extract it and run `./mdict-rt`. The AppImage includes additional libraries and keeps settings beside the downloaded file. On macOS, copy the app out of the mounted DMG before opening it.
-
-Run the app from a folder you can write to. It creates `mdict-data` beside the executable and stores the selected dictionary folder and dictionary order in `mdict-data/settings.json`. On Windows and Linux, the embedded browser stores its cache under `mdict-data/webview`. On macOS, the embedded browser uses an in-memory profile.
-
-If you have an `M Dict` folder next to the executable, the app opens it the first time you run it. Dictionary files are read in place.
 
 ## Android and iOS
 
