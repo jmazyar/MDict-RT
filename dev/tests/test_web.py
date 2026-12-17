@@ -1,8 +1,9 @@
 """Tests the web version (docs/web) in Chromium, Firefox and WebKit with generated dictionaries.
 
 Covers adding .mdd files later, dictionary scripts and stylesheets, pictures loaded by
-scripts, javascript: links, tapping a word, and that entries cannot send anything to other sites.
+scripts, embedded fonts, javascript: links, tapping a word, and that entries cannot send anything to other sites.
 """
+import base64
 import tempfile
 from pathlib import Path
 
@@ -39,8 +40,12 @@ def main():
     folder = Path(tempfile.mkdtemp())
     (folder / "Fruit.mdx").write_bytes(mdict([("apple", ENTRY), ("pear", b"<p id=pear>apple green</p>")], title="Fruit"))
     (folder / "Second.mdx").write_bytes(mdict([("apple", b"<p id=second>second</p>")], title="Second"))
+    # Fonts embedded in a stylesheet often use an application/x-font-* type.
+    font = base64.b64encode(next(Path("/usr/share/fonts").rglob("*.ttf")).read_bytes())
+    style = (b"#more{color:rgb(1,2,3)} @font-face{font-family:Embedded;"
+             b"src:url(data:application/x-font-ttf;charset=utf-8;base64," + font + b") format('truetype')}")
     (folder / "Fruit.mdd").write_bytes(mdict([("\\img\\a.png", png()), ("\\img\\plus.png", png()),
-                                              ("\\lib.js", SCRIPT), ("\\s.css", b"#more{color:rgb(1,2,3)}")], resource=True))
+                                              ("\\lib.js", SCRIPT), ("\\s.css", style)], resource=True))
     site = serve_folder(ROOT / "docs/web", 8311)
     outside = serve(Outside, 8312)
 
@@ -81,6 +86,8 @@ def main():
             check("pictures load", loaded(entry, "plain"))
             check("inline and .mdd scripts run", entry.evaluate("window.inline === 1 && typeof toggle === 'function'"))
             check("stylesheets apply", entry.evaluate("getComputedStyle(more).color") == "rgb(1, 2, 3)")
+            check("embedded fonts load", entry.evaluate(
+                "document.fonts.load('16px Embedded').then(fonts => fonts.some(font => font.status === 'loaded'))"))
             entry.click("#more")
             check("a collapsed part opens", entry.is_visible("#part"))
             entry.click("#more")
@@ -113,6 +120,15 @@ def main():
             entry.click("#link")
             page.wait_for_timeout(1000)
             check("entry links look up the word", page.inner_text(".headword") == "pear")
+            page.fill("#dict-query", "aple")
+            page.press("#dict-query", "Enter")
+            page.wait_for_timeout(1200)
+            check("a misspelled word offers similar words",
+                  page.locator(".spelling-suggestions button").all_inner_texts() == ["apple"])
+            page.click(".spelling-suggestions >> text=apple")
+            page.wait_for_timeout(1000)
+            check("choosing a similar word looks it up", page.inner_text(".headword") == "apple")
+            look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")
             page.click("text=Save settings")

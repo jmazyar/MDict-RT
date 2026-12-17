@@ -99,6 +99,7 @@ const methods = {
   saved_folder: () => null,
   open_folder: ({ path }) => open(path),
   suggest_words: ({ prefix, limit }) => call("suggest", prefix, limit),
+  similar_words: ({ word, limit }) => call("similar", word, limit ?? 8),
   lookup_word: ({ word }) => call("lookup", word),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
   save_preferences: ({ appearance, folder, files }) => {
@@ -128,8 +129,10 @@ function localPath(value, from = "") {
   }
 }
 
+// Embedded data is kept whatever its type: dictionaries often embed fonts as
+// application/x-font-woff or similar. The entry frame's policy decides what it may load.
 function inlineAsset(value) {
-  return /^data:(?:image|audio|video|font)\/[a-z0-9+.-]+[;,]/i.test(value);
+  return /^data:[a-z0-9+.-]+\/[a-z0-9+.-]+[;,]/i.test(value.trim());
 }
 
 function pageAssets(id) {

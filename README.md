@@ -60,6 +60,7 @@ Your choice is remembered and reopened on the next start. Once dictionaries are 
 
 - Links between entries (`entry://`) open the linked word; use ← / → (or Alt+Left / Alt+Right) to go back and forward.
 - Sound links (`sound://`) and audio players in entries play audio stored in the `.mdd` files (MP3, WAV, OGG, M4A). Speex pronunciations (`.spx`), common in older dictionaries, are converted to WAV on the fly, because web views cannot play Speex.
+- If a word has no entry, **Did you mean** lists words with a similar spelling from the loaded dictionaries.
 - Click a dictionary's title bar to collapse or expand its section.
 - Select a dictionary in the right-hand **Dictionaries** list to jump to its definition for the current word.
 - Click **About dictionaries** after a folder loads to browse the About pages for all loaded dictionaries. The list on the right jumps to each page.

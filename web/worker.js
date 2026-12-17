@@ -121,6 +121,53 @@ function suggest(prefix, limit) {
   return [...words].sort(([a], [b]) => order(a, b)).slice(0, limit).map(([, word]) => word);
 }
 
+// Words spelled like `word`, for a word with no entry. Matches the app's Library::similar:
+// at most two missing, extra, or wrong letters or swapped neighbours (one for short words).
+function similar(word, limit) {
+  const query = Array.from(normalize(word));
+  if (!query.length || query.length > 48) return [];
+  const max = query.length <= 4 ? 1 : 2;
+  const found = new Map();
+  for (const { index } of dictionaries) {
+    let previous = null;
+    for (const entry of index) {
+      if (entry.key === previous) continue;
+      previous = entry.key;
+      // Each character takes one or two UTF-16 units.
+      if (entry.key.length + max < query.length || entry.key.length > (query.length + max) * 2) continue;
+      const edits = spellingDistance(query, Array.from(entry.key), max);
+      if (!edits) continue;
+      const match = found.get(entry.key);
+      if (match) match.count++;
+      else found.set(entry.key, { edits, count: 1, word: entry.word.trim() });
+    }
+  }
+  const otherStart = key => Number(Array.from(key)[0] !== query[0]);
+  return [...found].sort(([a, x], [b, y]) =>
+    x.edits - y.edits || y.count - x.count || otherStart(a) - otherStart(b) || (a < b ? -1 : a > b ? 1 : 0))
+    .slice(0, limit).map(([, { word }]) => word);
+}
+
+function spellingDistance(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return null;
+  let before = new Array(b.length + 1).fill(0);
+  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
+  let row = new Array(b.length + 1);
+  for (let i = 1; i <= a.length; i++) {
+    row[0] = i;
+    let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      let edits = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) edits = Math.min(edits, before[j - 2] + 1);
+      row[j] = edits;
+      if (edits < best) best = edits;
+    }
+    if (best > max) return null;
+    [before, previous, row] = [previous, row, before];
+  }
+  return previous[b.length] <= max ? previous[b.length] : null;
+}
+
 function definition(dictionary, word, seen = new Set(), depth = 0) {
   const key = normalize(word);
   const { archive, index } = dictionary;
@@ -170,6 +217,7 @@ async function readResource(id, path) {
 const commands = {
   open: openLibrary,
   suggest,
+  similar,
   lookup: word => {
     const key = normalize(word);
     return dictionaries.filter(({ index }) => index[lowerBound(index, key)]?.key === key)

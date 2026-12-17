@@ -475,7 +475,21 @@
 
   function renderDefinitions(word, results) {
     if (!results.length) {
-      showMessage(`No entry for “${word}”`, "Check the spelling or pick a word from the list.");
+      const box = showMessage(`No entry for “${word}”`, "Check the spelling or pick a word from the list.");
+      call("similar_words", { word, limit: 8 }).then(words => {
+        if (!box.isConnected || !Array.isArray(words) || !words.length) return;
+        box.querySelector("p").textContent = "Did you mean:";
+        const list = document.createElement("div");
+        list.className = "spelling-suggestions";
+        for (const suggestion of words) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = suggestion;
+          button.addEventListener("click", () => lookup(suggestion));
+          list.append(button);
+        }
+        box.append(list);
+      }).catch(() => {});
       return;
     }
     renderPages(word, results, `entry=${encodeURIComponent(word)}`);
