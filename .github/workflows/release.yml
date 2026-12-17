@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Version tag, such as v0.1 or v0.1.2. Needed to publish; optional for Build only.
+        description: Version tag, such as v0.0.1 or v0.2.0. Leave empty to publish the next patch version (v0.0.1 for the first release).
         type: string
         default: ''
       mode:
@@ -90,17 +90,26 @@ jobs:
           tag="${REQUESTED_TAG// /}"
           mode="$REQUESTED_MODE"
           version=''
+          if [[ -z "$tag" && "$mode" != 'Build only' ]]; then
+            # Next patch version after the newest published release, or v0.0.1 for the first one.
+            releases="$(gh release list --exclude-drafts --limit 200 --json tagName --jq '.[].tagName')"
+            latest="$(grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' <<< "$releases" | sort -V | tail -n 1 || true)"
+            if [[ -z "$latest" ]]; then
+              tag=v0.0.1
+            else
+              IFS=. read -r major minor patch <<< "${latest#v}"
+              tag="v$major.$minor.$(( ${patch:-0} + 1 ))"
+            fi
+            echo "No tag entered: publishing $tag."
+          fi
           if [[ -n "$tag" ]]; then
             tag="v${tag#v}"
             if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]; then
-              echo "::error::Use a numeric tag such as v0.2 or v0.2.0."
+              echo "::error::Use a numeric tag such as v0.0.1 or v0.2.0."
               exit 1
             fi
             version="${tag#v}"
             [[ "$version" == *.*.* ]] || version="$version.0"
-          elif [[ "$mode" != 'Build only' ]]; then
-            echo "::error::Enter a version tag, such as v0.2.0, to publish a release."
-            exit 1
           fi
 
           platforms=()

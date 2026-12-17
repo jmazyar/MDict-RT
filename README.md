@@ -137,14 +137,14 @@ Get installers and portable packages from the [latest release](https://github.co
 
 ### Run a build or release manually
 
-Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow**. Choose a branch or tag to build, enter a tag, pick a mode, then check the platforms you want. All platforms are selected by default. [Open the release workflow](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml).
+Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow**. Choose a branch or tag to build, enter a tag or leave it empty, pick a mode, then check the platforms you want. All platforms are selected by default. [Open the release workflow](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml).
 
 | Mode | Tag | Where to find the packages |
 | --- | --- | --- |
-| **Publish release** (default) | Required | A published release under **GitHub Releases** once the selected builds and uploads succeed |
+| **Publish release** (default) | Optional: empty publishes the next patch version, starting at `v0.0.1` | A published release under **GitHub Releases** once the selected builds and uploads succeed |
 | **Build only** | Optional | **Artifacts** on the workflow run |
 
-With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref. A tag such as `v0.2` sets the native package version to `0.2.0`. For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
+With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref. With a blank tag, **Publish release** takes the newest published release and adds one to its last number, so `v0.0.1` is followed by `v0.0.2`. A tag such as `v0.2` sets the native package version to `0.2.0`. For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
 
 ### Add release notes with an annotated tag
 
