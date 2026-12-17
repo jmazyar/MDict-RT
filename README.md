@@ -1,4 +1,4 @@
-# MDict-RT
+# <img src="src-tauri/icons/icon.png" width="36" height="36" alt="" align="top"> MDict-RT
 
 MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
 
