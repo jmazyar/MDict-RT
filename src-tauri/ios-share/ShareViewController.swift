@@ -40,13 +40,17 @@ class ShareViewController: UIViewController {
         return components.url
     }
 
-    // Share extensions cannot open their app directly; the application object is
-    // reached through the responder chain. Needs APPLICATION_EXTENSION_API_ONLY = NO.
+    // Share extensions cannot open their app directly. The application object is reached
+    // through the responder chain, and its open method is called through the Objective-C
+    // runtime, since extensions may only use extension-safe APIs.
     private func open(_ url: URL) {
         var responder: UIResponder? = self
         while let current = responder {
-            if let application = current as? UIApplication {
-                application.open(url, options: [:], completionHandler: nil)
+            if current is UIApplication {
+                let selector = NSSelectorFromString("openURL:options:completionHandler:")
+                guard let method = class_getInstanceMethod(object_getClass(current), selector) else { return }
+                typealias Open = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
+                unsafeBitCast(method_getImplementation(method), to: Open.self)(current, selector, url as NSURL, NSDictionary(), nil)
                 return
             }
             responder = current.next

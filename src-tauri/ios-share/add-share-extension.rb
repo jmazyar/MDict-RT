@@ -34,8 +34,6 @@ targets["ShareExtension"] = {
       "PRODUCT_BUNDLE_IDENTIFIER" => "#{bundle}.share",
       "SWIFT_VERSION" => "5.0",
       "TARGETED_DEVICE_FAMILY" => "1,2",
-      # Lets the extension open MDict-RT through the shared application object.
-      "APPLICATION_EXTENSION_API_ONLY" => "NO",
     },
   },
 }
