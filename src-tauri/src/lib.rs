@@ -553,7 +553,6 @@ fn create_tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 /// Text shared to MDict-RT on iOS. The Share extension opens the app with
 /// `mdictrt://lookup?word=…`.
 #[cfg(any(target_os = "ios", test))]
@@ -609,6 +608,7 @@ mod shared {
     }
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
