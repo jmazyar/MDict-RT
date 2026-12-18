@@ -204,7 +204,7 @@
     else call("focus_startup_lookup", { always: true }).then(focused, focused);
   }
 
-  // Android calls this for "Look up with MDict-RT" in a text selection menu.
+  // Android calls this for "MDict-RT" in a text selection menu or the Share menu.
   window.mdictExternalLookup = word => {
     if (!library?.dictionaries.length || typeof word !== "string" || !word.trim()) return false;
     if (settingsDialog.open) settingsDialog.close();
@@ -382,8 +382,37 @@
     const item = document.createElement("button");
     item.type = "button";
     item.className = "word";
-    item.textContent = word;
+    // The inner span shortens long words with "…"; the button itself must not clip,
+    // so that a letter heading can sit above it.
+    const text = document.createElement("span");
+    text.textContent = word;
+    item.append(text);
     return item;
+  }
+
+  // Groups the word index under letter headings: "A", "B", … and "#" for words starting
+  // with a digit or symbol. Accents are ignored, so "Éclair" is under "E".
+  function letterOf(word) {
+    const [first = ""] = word.trim().normalize("NFD");
+    return /\p{L}/u.test(first) ? first.toLocaleUpperCase() : "#";
+  }
+
+  function markLetters() {
+    let previous = null;
+    for (const item of wordList.children) {
+      const letter = letterOf(item.textContent);
+      if (letter !== previous) item.dataset.letter = letter;
+      else delete item.dataset.letter;
+      previous = letter;
+    }
+  }
+
+  // Changes the list without moving the words on screen: the anchor word stays where it is.
+  function keepInPlace(anchor, change) {
+    const before = anchor?.getBoundingClientRect().top;
+    change();
+    markLetters();
+    if (anchor?.isConnected) wordList.scrollTop += anchor.getBoundingClientRect().top - before;
   }
 
   function renderSuggestions(words, prefix = "") {
@@ -396,6 +425,7 @@
     canGoBack = Boolean(prefix);
     indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
     wordList.replaceChildren(...words.map(wordButton));
+    markLetters();
     wordList.scrollTop = 0;
     watchIndexEdges();
   }
@@ -451,13 +481,14 @@
     if (forward) {
       suggestions.push(...words);
       wordList.append(...words.map(wordButton));
+      markLetters();
       trimIndex(true);
     } else if (words.length) {
       // Keep the words on screen in place while earlier ones are added above them.
-      const height = wordList.scrollHeight;
-      suggestions.unshift(...words);
-      wordList.prepend(...words.map(wordButton));
-      wordList.scrollTop += wordList.scrollHeight - height;
+      keepInPlace(wordList.firstElementChild, () => {
+        suggestions.unshift(...words);
+        wordList.prepend(...words.map(wordButton));
+      });
       firstMatch += words.length;
       if (selectedIndex >= 0) selectedIndex += words.length;
       trimIndex(false);
@@ -471,16 +502,16 @@
     const excess = wordList.children.length - INDEX_MAX;
     if (excess <= 0) return;
     if (fromStart) {
-      const items = wordList.children;
-      const removed = items[excess].offsetTop - items[0].offsetTop;
-      for (let i = 0; i < excess; i++) wordList.firstElementChild.remove();
-      wordList.scrollTop -= removed;
+      keepInPlace(wordList.children[excess], () => {
+        for (let i = 0; i < excess; i++) wordList.firstElementChild.remove();
+      });
       suggestions.splice(0, excess);
       firstMatch -= excess;
       selectedIndex = selectedIndex >= excess ? selectedIndex - excess : -1;
       indexStart = false;
     } else {
       for (let i = 0; i < excess; i++) wordList.lastElementChild.remove();
+      markLetters();
       suggestions.length = INDEX_MAX;
       if (selectedIndex >= INDEX_MAX) selectedIndex = -1;
       indexEnd = false;

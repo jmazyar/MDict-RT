@@ -18,7 +18,6 @@
   --accent-border: #93c5fd;
   --focus-ring: rgba(37,99,235,.14);
   --control: #eef2f6;
-  --tab-hover: rgba(255,255,255,.5);
   --shadow: rgba(35,55,75,.08);
   --popup-shadow: rgba(30,41,59,.16);
   --danger: #991b1b;
@@ -46,23 +45,40 @@ button:disabled { opacity: .45; cursor: default; }
   background: linear-gradient(135deg, var(--panel), var(--canvas));
 }
 
+/* Desktop tabs: plain labels on the header, the open one underlined in the accent colour. */
 .tabs {
   display: flex;
-  gap: 4px;
-  padding: 8px 20px 0;
-  background: var(--raised);
-  border-bottom: 1px solid var(--border);
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--separator);
 }
 .tab {
-  padding: 7px 16px;
-  border: 1px solid transparent;
-  border-bottom: 0;
-  border-radius: 8px 8px 0 0;
+  position: relative;
+  padding: 11px 12px 10px;
+  border: 0;
   background: transparent;
+  color: var(--secondary);
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
 }
-.tab:hover { background: var(--tab-hover); }
-.tab.active { background: var(--surface); border-color: var(--border); margin-bottom: -1px; }
+.tab::after {
+  content: "";
+  position: absolute;
+  right: 8px;
+  bottom: -1px;
+  left: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: transparent;
+}
+.tab:hover { color: var(--text); }
+.tab:hover::after { background: var(--separator); }
+.tab.active { color: var(--accent); }
+.tab.active::after { background: var(--accent); }
+.tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; border-radius: 8px; }
 
 .tab-panel { display: none; flex: 1; min-height: 0; }
 .tab-panel.active { display: grid; }
@@ -209,16 +225,24 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dict-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .dict-status:empty { display: none; }
-.library-status { display: flex; align-items: center; gap: 12px; flex-shrink: 0; margin-left: auto; }
+/* Expand all, Collapse all, Settings and About dictionaries: small rounded text buttons. */
+.library-status { display: flex; align-items: center; gap: 4px; flex-shrink: 0; margin-left: auto; }
 .library-status button {
-  padding: 0;
-  border: 0;
+  padding: 3px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
   background: transparent;
-  color: var(--link);
+  color: var(--muted);
+  font-size: 13px;
   white-space: nowrap;
   cursor: pointer;
 }
-.library-status button:not(:disabled):hover { text-decoration: underline; }
+.library-status button:not(:disabled):hover { background: var(--raised); color: var(--text); }
+.library-status button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  border-color: var(--accent-border);
+}
 
 .dict-body {
   display: grid;
@@ -242,11 +266,14 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .dict-body.resizing-sidebars iframe { pointer-events: none; }
 .word-list {
   overflow-y: auto;
+  /* The page keeps the visible words in place itself when words are added or removed. */
+  overflow-anchor: none;
   padding: 6px;
   background: var(--sidebar);
 }
 .word {
   font-size: calc(var(--reading-text-size, 15px) + 1px);
+  position: relative;
   display: block;
   width: 100%;
   padding: 5px 10px;
@@ -255,9 +282,23 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   border-radius: 6px;
   background: transparent;
   cursor: pointer;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+.word > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The first word of each letter has the letter above it, or # for digits and symbols. */
+.word[data-letter] { margin-top: 30px; }
+.word[data-letter]::before {
+  content: attr(data-letter);
+  position: absolute;
+  top: -25px;
+  right: 2px;
+  left: 2px;
+  padding: 0 8px 2px;
+  border-bottom: 1px solid var(--separator);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 18px;
+  pointer-events: none;
 }
 .word:hover { background: var(--raised); }
 .word.selected { color: white; background: var(--accent); }
@@ -311,15 +352,50 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .dictionary .library button { min-width: 30px; height: 30px; padding: 0 8px; font-size: 13px; border-radius: 5px; }
 .dictionary .status-bar { gap: 8px; padding: 4px 12px; }
 
-.window-controls { display: flex; gap: 6px; margin: 0 0 5px auto; }
+/* The dictionary search bar: one rounded field holding Back and Forward, a search icon,
+   the word, and a Clear button shown once there is text. Enter looks the word up. */
+.dictionary .dict-search {
+  gap: 2px;
+  height: 38px;
+  padding: 0 4px;
+  border-radius: 19px;
+  background: var(--subtle);
+  border: 1px solid var(--separator);
+}
+.dictionary .dict-search:focus-within { background: var(--surface); border-color: var(--accent); }
+.dict-search .history { gap: 0; padding-right: 4px; margin-right: 2px; border-right: 1px solid var(--separator); }
+.dictionary .dict-search button {
+  flex: none;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+.dictionary .dict-search button:not(:disabled):hover { background: var(--raised); color: var(--text); border-color: transparent; }
+.dict-search .search-icon { display: flex; flex: none; padding: 0 2px 0 6px; color: var(--secondary); cursor: text; }
+.dict-search .search-icon svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.dictionary .dict-search input { height: 34px; padding: 0 6px; }
+.dictionary .dict-search #dict-clear { width: 26px; min-width: 26px; height: 26px; margin-right: 2px; background: var(--raised); font-size: 15px; }
+.dict-search input:placeholder-shown ~ #dict-clear { visibility: hidden; }
+
+.window-controls { display: flex; align-items: center; gap: 6px; margin-left: auto; }
 .window-controls button {
-  padding: 4px 10px;
+  padding: 4px 12px;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: 999px;
   background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
   cursor: pointer;
 }
-.window-controls button:hover { background: var(--hover); }
+.window-controls button:hover { background: var(--subtle); color: var(--text); }
 .window-controls button[aria-pressed="true"] { color: var(--accent-soft-text); background: var(--accent-soft); border-color: var(--accent-border); }
 #window-error { margin: 0; padding: 6px 20px; color: var(--danger); background: var(--danger-bg); }
 
@@ -573,13 +649,16 @@ body.mobile-app {
 }
 .mobile-app .dictionary .topbar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   padding: 6px;
 }
 .mobile-app .dictionary .search-box input { width: 100%; font-size: 16px; }
 .mobile-app .dictionary .library { grid-column: 1 / -1; }
 .mobile-app .dictionary .topbar button { min-height: 36px; }
+.mobile-app .dictionary .dict-search { height: 44px; border-radius: 22px; }
+.mobile-app .dictionary .dict-search button { width: 36px; min-width: 36px; height: 36px; min-height: 0; }
+.mobile-app .dictionary .dict-search #dict-clear { width: 30px; min-width: 30px; height: 30px; }
 .mobile-app .status-bar { align-items: flex-start; flex-direction: column; }
 .mobile-app .dict-status { max-width: 100%; white-space: normal; }
 .mobile-app .library-status { max-width: 100%; margin-left: 0; flex-wrap: wrap; gap: 4px 10px; }
@@ -647,7 +726,6 @@ body.mobile-app {
   --accent-border: #4f7fc9;
   --focus-ring: rgba(96,145,255,.25);
   --control: #2f343c;
-  --tab-hover: #2c3138;
   --shadow: rgba(0,0,0,.3);
   --popup-shadow: rgba(0,0,0,.5);
   --danger: #fca5a5;

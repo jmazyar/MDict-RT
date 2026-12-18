@@ -17,14 +17,16 @@
 
       <section id="tab-dictionary" class="tab-panel dictionary active">
         <header class="topbar">
-          <div class="history">
-            <button id="dict-back" title="Back (Alt+Left)" type="button" disabled>←</button>
-            <button id="dict-forward" title="Forward (Alt+Right)" type="button" disabled>→</button>
-          </div>
-          <form id="dict-search-form" class="search-box" role="search">
-            <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" />
-            <button id="dict-clear" title="Clear" type="button">×</button>
-            <button id="dict-search" class="primary" title="Look up" type="submit">Look up</button>
+          <form id="dict-search-form" class="search-box dict-search" role="search">
+            <div class="history">
+              <button id="dict-back" title="Back (Alt+Left)" aria-label="Back" type="button" disabled>←</button>
+              <button id="dict-forward" title="Forward (Alt+Right)" aria-label="Forward" type="button" disabled>→</button>
+            </div>
+            <label class="search-icon" for="dict-query" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+            </label>
+            <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" aria-label="Look up a word" />
+            <button id="dict-clear" title="Clear" aria-label="Clear" type="button">×</button>
           </form>
           <div id="library-controls" class="library" hidden>
             <button id="choose-folder" type="button">Choose folder…</button>

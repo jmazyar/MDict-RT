@@ -10,10 +10,10 @@ import android.view.Window
 // When one word is selected, the text selection menu starts with Look up, Copy and
 // Select all, followed by the usual system items such as Share and other apps' actions.
 // Longer selections, and menus for editable text such as the search box, keep the
-// system menu as it is, without this app's own "Look up with MDict-RT".
+// system menu as it is, without this app's own "MDict-RT" item.
 //
 // The three items are copies of the web view's own items, with the same group, id and
-// intent, so the web view handles them as usual: "Look up" is its "Look up with MDict-RT"
+// intent, so the web view handles them as usual: "Look up" is its "MDict-RT"
 // item, which passes the selected text to LookupActivity.
 class SelectionMenu private constructor(
     private val activity: Activity,
