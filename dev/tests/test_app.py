@@ -251,13 +251,16 @@ def main():
         check("All goes back to the top", groups() == ["#", "O", "T", "W"] and not page.is_visible("#index-path"))
         choose("#")
         check("# holds the words that start with a digit or symbol", groups() == ["-", "1"])
-        page.select_option("#index-dictionary", label="Beta")
+        # By default the dictionaries are named by their files: b.mdx is "b".
+        check("Words from lists the dictionaries",
+              page.locator("#index-dictionary option").all_inner_texts() == ["All dictionaries", "a", "b"])
+        page.select_option("#index-dictionary", value="1")
         page.wait_for_timeout(400)
         check("Words from shows the groups of one dictionary", groups() == ["T"] and not page.is_visible("#index-path"))
         page.fill("#dict-query", "t")
         page.wait_for_timeout(400)
         check("typing shows the word list again", page.is_visible("#word-list") and not page.is_visible("#index-groups"))
-        page.select_option("#index-dictionary", label="All dictionaries")
+        page.select_option("#index-dictionary", value="")
         page.fill("#dict-query", "")
         page.wait_for_timeout(400)
 
