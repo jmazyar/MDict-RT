@@ -69,7 +69,7 @@ If you have an `M Dict` folder next to the executable, the app opens it the firs
 
 1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
 2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
-3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The list is the whole word index, grouped under letter headings (# for words that start with a digit or symbol): scroll down for the words that follow, or up for the ones before. With an empty search box, the index shows groups instead: # for words that start with a digit or symbol, then one for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …) until a group is small enough to list its words; the path above the groups, such as All › A › Ab, goes back up. While a word is open or typed, the path shows the groups it is in; choose one of them to see that group, without closing the word. Typing or following a link goes back to the list. When more than one dictionary is loaded, **Words from** above the index limits it to one dictionary, to go through that dictionary's entries; its definitions are then shown first. The ← and → buttons at the left of the search box go back and forward through the words you looked up; the blue search button at the right looks up the word, like Enter.
+3. Type a word. Matching headwords appear in the word index on the left; press Enter or the blue search button, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The ← and → buttons at the left of the search box go back and forward through the words you looked up.
 
 Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
 
@@ -89,6 +89,13 @@ Your choice is remembered and reopened on the next start. Once dictionaries are 
 MDict-RT reads MDX dictionaries and MDD resource archives in MDict 1.x, 2.x, and 3.0 formats. The reader supports zlib, LZO, uncompressed blocks, and built-in index and block encryption. Dictionaries that require a registration code remain unsupported. Dictionary Tools creates archives in MDict 2.0 format.
 
 The **Character Components** tab contains the built-in Chinese character component search: pick components from the on-screen keyboard, or type them, to find characters that contain them.
+
+### Word index
+
+- **Word groups:** with an empty search box, the index shows groups instead of a list: **#** for words that start with a digit or symbol, then one group for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …). A group with 60 words or fewer lists its words. An index with more than 80 first letters, as in Chinese, stays a plain list.
+- **Path:** the path above the index, such as **All › A › Ab**, shows the groups you chose; choose a step to go back up. While a word is open or typed, the path shows the groups that word is in. Choose a step to see that group without closing the word. Typing or following a link goes back to the list.
+- **Word list:** the list is a window on the whole index. **▲ Earlier words** above it and **▼ Later words** below it add the 100 words before or after, as do the Up and Down keys past either end. The list keeps at most 300 words.
+- **Words from:** when more than one dictionary is loaded, this menu above the index limits the groups and the list to one dictionary, to go through its entries one by one. That dictionary's definition is then shown first.
 
 ## Web version
 
