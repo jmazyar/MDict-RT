@@ -2,7 +2,8 @@
 
 use crate::mdict::MdictFile;
 use serde::Serialize;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -488,7 +489,7 @@ impl Library {
     /// A headword equal to `prefix` is its own group, named `prefix`.
     pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
         let prefix = normalize_word(prefix);
-        let mut ranges: Vec<&[(String, u32)]> = self
+        let ranges: Vec<&[(String, u32)]> = self
             .searched(dictionary)
             .map(|d| {
                 let index = &d.index;
@@ -497,26 +498,27 @@ impl Library {
                 &index[start..start + len]
             })
             .collect();
-        let mut groups: Vec<(String, usize)> = Vec::new();
-        // Merges the dictionaries' sorted ranges, counting each headword once.
-        while let Some(next) = ranges
+        // Merges the dictionaries' sorted ranges, smallest key first, counting each headword once.
+        let mut next = vec![0usize; ranges.len()];
+        let mut heap: BinaryHeap<Reverse<(&str, usize)>> = ranges
             .iter()
-            .copied()
-            .filter_map(|range| range.first())
-            .map(|(key, _)| key.as_str())
-            .min()
-        {
-            for range in ranges.iter_mut() {
-                let rest: &[(String, u32)] = *range;
-                let same = rest.iter().take_while(|(key, _)| key.as_str() == next).count();
-                *range = &rest[same..];
+            .enumerate()
+            .filter_map(|(at, range)| range.first().map(|(key, _)| Reverse((key.as_str(), at))))
+            .collect();
+        let mut groups: Vec<(String, usize)> = Vec::new();
+        let mut previous: Option<&str> = None;
+        while let Some(Reverse((key, at))) = heap.pop() {
+            next[at] += 1;
+            if let Some((following, _)) = ranges[at].get(next[at]) {
+                heap.push(Reverse((following.as_str(), at)));
             }
-            if next.is_empty() {
+            if key.is_empty() || previous == Some(key) {
                 continue;
             }
-            let group = match next[prefix.len()..].chars().next() {
-                Some(ch) => &next[..prefix.len() + ch.len_utf8()],
-                None => next,
+            previous = Some(key);
+            let group = match key[prefix.len()..].chars().next() {
+                Some(ch) => &key[..prefix.len() + ch.len_utf8()],
+                None => key,
             };
             match groups.last_mut() {
                 Some((last, count)) if last.as_str() == group => *count += 1,
@@ -673,6 +675,27 @@ impl SpellingDistance {
 mod tests {
     use super::*;
     use crate::mdict::test_writer::{build, Options};
+
+    #[test]
+    fn merges_the_word_index_of_several_dictionaries() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-groups-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for (title, words) in [("First", ["apple", "apricot", "banana"]), ("Second", ["Apple", "avocado", "cherry"])] {
+            let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title };
+            let entries: Vec<(&str, &[u8])> = words.iter().map(|word| (*word, &b"<p>x</p>"[..])).collect();
+            std::fs::write(dir.join(format!("{title}.mdx")), build(&entries, &options)).unwrap();
+        }
+        let library = Library::load(&dir).unwrap();
+        let second = library.info().dictionaries.iter().find(|d| d.title == "Second").unwrap().id;
+        let group = |prefix: &str, count: usize| (prefix.to_string(), count);
+        // "apple" is in both dictionaries and is counted once.
+        assert_eq!(library.groups("", None), vec![group("a", 3), group("b", 1), group("c", 1)]);
+        assert_eq!(library.groups("a", None), vec![group("ap", 2), group("av", 1)]);
+        assert_eq!(library.groups("a", Some(second)), vec![group("ap", 1), group("av", 1)]);
+        assert_eq!(library.suggest("a", 10, None).len(), 3);
+        assert_eq!(library.browse("apricot", true, 10, Some(second)), vec!["avocado", "cherry"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn looks_up_words_and_resources() {

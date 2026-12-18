@@ -307,11 +307,12 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   padding: 8px 6px;
 }
 .index-groups[hidden], .word-list[hidden] { display: none; }
-/* ▲ Earlier words above the word list and ▼ Later words below it. */
+/* ▲ above the word list for the words before it, ▼ below it for the words after. */
 .index-more {
   flex: none;
   margin: 6px 6px 0;
-  padding: 5px 8px;
+  padding: 2px 8px;
+  line-height: 1.2;
   border: 1px solid var(--separator);
   border-radius: 8px;
   background: var(--surface);
@@ -323,7 +324,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .word-list + .index-more { margin: 0 6px 6px; }
 .index-more:hover:not(:disabled) { background: var(--hover); }
 .index-more[hidden] { display: none; }
-.mobile-app .index-more { min-height: 40px; font-size: 15px; }
+.mobile-app .index-more { min-height: 36px; font-size: 15px; }
 .index-group {
   display: flex;
   flex-direction: column;
@@ -344,8 +345,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* The page keeps the visible words in place itself when words are added or removed. */
-  overflow-anchor: none;
   padding: 6px;
 }
 .word {

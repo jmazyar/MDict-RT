@@ -193,47 +193,59 @@ def main():
         page.wait_for_timeout(500)
         check("the search button looks up the word", headword(page) == "two")
 
-        # The word index goes through the whole index both ways with ▲ Earlier words and ▼ Later words.
+        # The word list shows 50 words at a time; ▲ and ▼ turn to the words before and after.
         page.fill("#dict-query", "w05")
         page.wait_for_timeout(600)
         words = lambda: page.locator(".word").all_inner_texts()
-        at = lambda edge: page.evaluate("""edge => { const box = document.getElementById('word-list').getBoundingClientRect();
-            return document.elementFromPoint(box.left + 20, edge === 'top' ? box.top + 15 : box.bottom - 15)?.textContent; }""", edge)
+        selected = lambda: page.inner_text(".word.selected")
         def more(button):
             page.click(button)
             page.wait_for_timeout(400)
-        check("a search starts the word index at the first match", words()[0] == "w0500" and len(words()) == 100)
-        check("with ▲ and ▼ for the words around it", page.is_visible("#index-earlier") and page.is_visible("#index-later"))
-        page.focus("#dict-query")
+        check("typing lists the words that start with it", words()[0] == "w0500" and len(words()) == 50)
+        check("while typing there is no path", not page.is_visible("#index-path"))
+        check("with ▲ and ▼ for the words around it", page.inner_text("#index-earlier") == "▲"
+              and page.inner_text("#index-later") == "▼")
         page.keyboard.press("ArrowDown")
-        check("Down picks the first match", page.inner_text(".word.selected") == "w0500")
+        check("Down picks the first match and puts it in the search box, selected",
+              selected() == "w0500" and page.evaluate("""(() => { const input = document.getElementById('dict-query');
+                  return input.value === 'w0500' && input.selectionStart === 0 && input.selectionEnd === 5; })()"""))
+        more("#index-later")
+        check("▼ shows the next 50 words", words()[0] == "w0550" and words()[-1] == "w0599")
         more("#index-earlier")
-        check("▲ adds the words before", words()[0] == "w0400" and len(words()) == 200)
-        check("and shows them above the first word", at("bottom") == "w0500"
-              and page.inner_text(".word.selected") == "w0500")
-        more("#index-later")
-        check("▼ adds the words after", words()[-1] == "w0699" and len(words()) == 300)
-        check("and shows them below the last word", at("top") == "w0599")
-        more("#index-later")
-        check("the word index stays small", words()[0] == "w0500" and words()[-1] == "w0799" and at("top") == "w0699")
-        for _ in range(10):
+        more("#index-earlier")
+        check("▲ shows the 50 before", words()[0] == "w0450" and words()[-1] == "w0499")
+        for _ in range(15):
             if not page.is_visible("#index-later"):
                 break
             more("#index-later")
-        check(f"▼ goes to the end of the index ({len(words())} words)",
-              len(words()) <= 300 and words()[-1] == "w0999" and not page.is_visible("#index-later"))
-        for _ in range(15):
+        check("▼ goes to the end of the index", words()[-1] == "w0999" and len(words()) == 50
+              and not page.is_visible("#index-later"))
+        for _ in range(25):
             if not page.is_visible("#index-earlier"):
                 break
             more("#index-earlier")
-        check("and ▲ to its start", len(words()) <= 300 and words()[0] == "w0000"
-              and not page.is_visible("#index-earlier") and page.is_visible("#index-later"))
+        check("and ▲ to its start", words()[0] == "w0000" and not page.is_visible("#index-earlier")
+              and page.is_visible("#index-later"))
         page.fill("#dict-query", "w05")
         page.wait_for_timeout(600)
         page.keyboard.press("ArrowDown")
         page.keyboard.press("ArrowUp")
         page.wait_for_timeout(400)
-        check("Up from the first word adds the earlier words", page.inner_text(".word.selected") == "w0499")
+        check("Up from the first word shows the page before", selected() == "w0499" and words()[0] == "w0450")
+        page.wait_for_timeout(300)
+        check("and the path of the word looked up", page.locator("#index-path button").all_inner_texts()
+              == ["All", "W0", "W04", "W049"])
+        page.fill("#dict-query", "w03")
+        page.wait_for_timeout(600)
+        page.locator(".word", has_text="w0302").click()
+        page.wait_for_timeout(400)
+        check("choosing a word puts it in the search box, selected, ready for a new word",
+              headword(page) == "w0302" and page.evaluate("""(() => { const input = document.getElementById('dict-query');
+                  return document.activeElement === input && input.value === 'w0302'
+                    && input.selectionStart === 0 && input.selectionEnd === 5; })()"""))
+        page.click("#dict-query")
+        check("clicking into the search box edits it normally", page.evaluate("""(() => {
+            const input = document.getElementById('dict-query'); return input.selectionStart === input.selectionEnd; })()"""))
         page.fill("#dict-query", "")
         page.wait_for_timeout(600)
 
@@ -285,7 +297,7 @@ def main():
               headword(page) == "w0512" and page.input_value("#dict-query") == "w0512" and page.is_visible("#word-list"))
         page.fill("#dict-query", "w07")
         page.wait_for_timeout(400)
-        check("typing leaves the groups", words()[0] == "w0700" and path() == ["All", "W0", "W07"])
+        check("typing leaves the groups", words()[0] == "w0700" and not page.is_visible("#index-path"))
         page.fill("#dict-query", "")
         page.wait_for_timeout(400)
 
@@ -333,7 +345,10 @@ def main():
         page.click("#show-mobile-definitions")
         page.locator("#dict-query").press_sequentially("tw")
         check("typing shows the word index", page.is_visible("#word-index"))
+        page.press("#dict-query", "Enter")
         page.wait_for_timeout(400)
+        page.click("#show-word-index")
+        page.wait_for_timeout(300)
         check("the phone shows the path too",
               page.locator("#index-path button").all_inner_texts() == ["All", "T"])
         page.click("#show-mobile-definitions")

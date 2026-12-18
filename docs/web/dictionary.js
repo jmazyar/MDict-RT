@@ -44,13 +44,14 @@
   const moveUpButton = document.getElementById("dictionary-order-up");
   const moveDownButton = document.getElementById("dictionary-order-down");
 
-  const SUGGESTION_LIMIT = 100;
-  // Words added to the word index by ▲ Earlier words or ▼ Later words.
-  const INDEX_PAGE = 100;
+  // The word list shows this many words at a time; ▲ and ▼ turn to the next ones.
+  const SUGGESTION_LIMIT = 50;
+  const INDEX_PAGE = SUGGESTION_LIMIT;
   // A word group with at most this many words lists them instead of smaller groups.
-  const GROUP_WORDS = 60;
-  // More first letters than this, as in Chinese, and the index stays a plain list.
-  const MAX_LETTER_GROUPS = 80;
+  const GROUP_WORDS = SUGGESTION_LIMIT;
+  // More first letters than this, as in Chinese, and the index stays a plain list. Several
+  // dictionaries together can start words with a few hundred letters: accented, Greek, IPA, ….
+  const MAX_LETTER_GROUPS = 400;
   const dictionaryJumps = document.getElementById("dictionary-jumps");
   const dictionaryBody = document.querySelector(".dict-body");
   const indexDivider = document.getElementById("index-divider");
@@ -83,6 +84,8 @@
   let groupPath = [];
   // True while the groups chosen from the path are shown, though the search box has a word.
   let browseGroups = false;
+  // The word whose definitions are shown. The path shows its groups, but not while typing.
+  let openWord = "";
   let pathRequest = 0;
   // The path of each word shown, by dictionary filter and word.
   const wordPaths = new Map();
@@ -434,7 +437,7 @@
     const fetch = () => call("index_groups", { prefix, dictionary: indexFilter });
     if (prefix) return fetch().catch(() => []);
     if (!topGroups.has(indexFilter)) {
-      topGroups.set(indexFilter, fetch().catch(error => {
+      topGroups.set(indexFilter, fetch().catch(() => {
         topGroups.delete(indexFilter);
         return [];
       }));
@@ -502,7 +505,7 @@
         button.textContent = prefix;
         button.addEventListener("click", () => {
           if (mobile) setReadingMode(true);
-          if (browseGroups) input.value = prefix;
+          showInSearch(prefix);
           lookup(prefix, { keepInput: true });
         });
         return button;
@@ -525,11 +528,13 @@
   }
 
   // A path above the index shows the chosen groups, All › A › Ab, to go back up. With a word
-  // in the search box, it shows the groups the word is in instead.
+  // open, it shows the groups the word is in instead.
   async function renderIndexPath() {
     const request = ++pathRequest;
     const groups = showingGroups();
-    const steps = groups ? (groupPath.length ? groupPath : null) : await wordPath(input.value.trim());
+    const word = input.value.trim();
+    const steps = groups ? (groupPath.length ? groupPath : null)
+      : word.toLowerCase() === openWord.toLowerCase() ? await wordPath(word) : null;
     if (request !== pathRequest) return;
     indexPath.hidden = !steps;
     indexTools.hidden = indexDictionary.hidden && indexPath.hidden;
@@ -598,13 +603,6 @@
     return item;
   }
 
-  // Changes the list without moving the words on screen: the anchor word stays where it is.
-  function keepInPlace(anchor, change) {
-    const before = anchor?.getBoundingClientRect().top;
-    change();
-    if (anchor?.isConnected) wordList.scrollTop += anchor.getBoundingClientRect().top - before;
-  }
-
   function renderSuggestions(words, prefix = "") {
     suggestions = words;
     selectedIndex = -1;
@@ -620,15 +618,13 @@
     updateIndexButtons();
   }
 
-  // The word index is a window on the whole index: ▲ Earlier words and ▼ Later words add
-  // the neighbouring words, like turning the pages of a printed dictionary. Words at the
-  // other end are removed again, so the list stays small.
-  const INDEX_MAX = 300;
+  // The word list shows one page of the whole index at a time: ▲ and ▼ turn to the words
+  // before and after, like the pages of a printed dictionary.
   let indexStart = true;
   let indexEnd = true;
-  // The search whose words are being added, if any.
+  // The search whose page is being turned, if any.
   let indexLoading = 0;
-  // Position of the first search match, after words added before it.
+  // Position of the first search match in the list.
   let firstMatch = 0;
 
   function updateIndexButtons() {
@@ -637,20 +633,13 @@
     laterWords.hidden = !list || indexEnd;
     earlierWords.disabled = laterWords.disabled = indexLoading !== 0;
   }
-  earlierWords.addEventListener("click", () => extendIndex(false));
-  laterWords.addEventListener("click", () => extendIndex(true));
+  earlierWords.addEventListener("click", () => turnPage(false));
+  laterWords.addEventListener("click", () => turnPage(true));
 
-  // Scrolls the list so that `word` is at its top or bottom edge.
-  function scrollToEdge(word, top) {
-    if (!word?.isConnected) return;
-    const box = wordList.getBoundingClientRect();
-    const item = word.getBoundingClientRect();
-    wordList.scrollTop += top ? item.top - box.top - 6 : item.bottom - box.bottom + 6;
-  }
-
-  async function extendIndex(forward) {
+  // Shows the words after the list, or before it. False when there are none.
+  async function turnPage(forward) {
     const request = suggestRequest;
-    if (indexLoading === request || !suggestions.length) return;
+    if (indexLoading === request || !suggestions.length) return false;
     indexLoading = request;
     updateIndexButtons();
     const from = forward ? suggestions[suggestions.length - 1] : suggestions[0];
@@ -659,50 +648,22 @@
     if (indexLoading === request) indexLoading = 0;
     if (request !== suggestRequest || !words) {
       updateIndexButtons();
-      return;
+      return false;
     }
-    if (words.length < INDEX_PAGE) {
-      if (forward) indexEnd = true;
-      else indexStart = true;
-    }
-    if (forward) {
-      // The new words follow the last one shown, which moves to the top.
-      const last = wordList.lastElementChild;
-      suggestions.push(...words);
-      wordList.append(...words.map(wordButton));
-      trimIndex(true);
-      if (words.length) scrollToEdge(last, true);
-    } else if (words.length) {
-      // The new words come before the first one shown, which moves to the bottom.
-      const first = wordList.firstElementChild;
-      suggestions.unshift(...words);
-      wordList.prepend(...words.map(wordButton));
-      firstMatch += words.length;
-      if (selectedIndex >= 0) selectedIndex += words.length;
-      trimIndex(false);
-      scrollToEdge(first, false);
+    if (forward) indexEnd = words.length < INDEX_PAGE;
+    else indexStart = words.length < INDEX_PAGE;
+    if (words.length) {
+      if (forward) indexStart = false;
+      else indexEnd = false;
+      suggestions = words;
+      selectedIndex = -1;
+      firstMatch = 0;
+      wordList.replaceChildren(...words.map(wordButton));
+      // Going back, the words nearest the last page are at the bottom.
+      wordList.scrollTop = forward ? 0 : wordList.scrollHeight;
     }
     updateIndexButtons();
-  }
-
-  // Removes words beyond INDEX_MAX from the end away from the one just extended.
-  function trimIndex(fromStart) {
-    const excess = wordList.children.length - INDEX_MAX;
-    if (excess <= 0) return;
-    if (fromStart) {
-      keepInPlace(wordList.children[excess], () => {
-        for (let i = 0; i < excess; i++) wordList.firstElementChild.remove();
-      });
-      suggestions.splice(0, excess);
-      firstMatch -= excess;
-      selectedIndex = selectedIndex >= excess ? selectedIndex - excess : -1;
-      indexStart = false;
-    } else {
-      for (let i = 0; i < excess; i++) wordList.lastElementChild.remove();
-      suggestions.length = INDEX_MAX;
-      if (selectedIndex >= INDEX_MAX) selectedIndex = -1;
-      indexEnd = false;
-    }
+    return words.length > 0;
   }
 
   wordList.addEventListener("click", event => {
@@ -711,8 +672,7 @@
     if (index < 0) return;
     select(index);
     if (mobile) setReadingMode(true);
-    // While groups from the path are shown, the search box follows the chosen word.
-    if (browseGroups) input.value = suggestions[index];
+    showInSearch(suggestions[index]);
     lookup(suggestions[index], { keepInput: true });
   });
 
@@ -728,18 +688,36 @@
 
   // Holding an arrow key moves through the list at once and looks up where it stops.
   let moveTimer;
+  // Counts arrow moves and edits of the search box, so that a move waiting for a page of
+  // words gives way to typing.
+  let moveRequest = 0;
   async function moveSelection(delta) {
     if (!suggestions.length) return;
-    // Moving past either end adds the next words, as ▲ and ▼ do.
-    if (selectedIndex === 0 && delta < 0 && !indexStart) await extendIndex(false);
-    else if (selectedIndex === suggestions.length - 1 && delta > 0 && !indexEnd) await extendIndex(true);
-    const last = suggestions.length - 1;
-    const next = selectedIndex < 0 ? Math.max(0, Math.min(last, firstMatch))
-      : Math.max(0, Math.min(last, selectedIndex + delta));
+    const request = ++moveRequest;
+    let next;
+    // Moving past either end turns the page, as ▲ and ▼ do.
+    if (selectedIndex === 0 && delta < 0 && !indexStart && await turnPage(false)) next = suggestions.length - 1;
+    else if (selectedIndex === suggestions.length - 1 && delta > 0 && !indexEnd && await turnPage(true)) next = 0;
+    else {
+      const last = suggestions.length - 1;
+      next = selectedIndex < 0 ? Math.max(0, Math.min(last, firstMatch))
+        : Math.max(0, Math.min(last, selectedIndex + delta));
+    }
+    if (request !== moveRequest) return;
     select(next);
     const word = suggestions[next];
+    showInSearch(word);
     clearTimeout(moveTimer);
     moveTimer = setTimeout(() => lookup(word, { keepInput: true }), 120);
+  }
+
+  // A word chosen from the word index goes into the search box, selected, so that typing
+  // replaces it. On the desktop the search box takes the keys again; a phone keeps its
+  // keyboard closed while reading.
+  function showInSearch(word) {
+    input.value = word;
+    if (!mobile && document.activeElement !== input) input.focus({ preventScroll: true });
+    if (document.activeElement === input) input.select();
   }
 
   // ----------------------------------------------------------------- lookup
@@ -759,6 +737,8 @@
       input.value = word;
       updateSuggestions();
     }
+    openWord = word;
+    renderIndexPath();
     if (record) {
       history.splice(historyIndex + 1);
       if (history[history.length - 1] !== word) history.push(word);
@@ -1239,18 +1219,17 @@
   // On phones, typing a new word shows the word index instead of the definitions.
   input.addEventListener("pointerdown", () => showMobileIndex(true));
   input.addEventListener("input", () => {
+    // Typing replaces any word still waiting to be looked up from the arrow keys.
+    clearTimeout(moveTimer);
+    ++moveRequest;
     browseGroups = false;
     showMobileIndex(true);
     clearTimeout(suggestTimer);
     suggestTimer = setTimeout(updateSuggestions, 80);
   });
   input.addEventListener("focus", () => {
-    input.select();
     // Text in the search box is not a definition to look up.
     if (systemMenu()) selectionChanged(null, "");
-  });
-  input.addEventListener("click", () => {
-    if (mobile && input.selectionStart === input.selectionEnd) input.select();
   });
   input.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;

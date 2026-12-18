@@ -147,22 +147,61 @@ function browse(from, forward, limit, dictionary) {
 
 // The groups of the word index under `prefix`, with the number of different headwords in
 // each: one per character that follows it. A headword equal to `prefix` is its own group.
-// Matches Library::groups.
+// Matches Library::groups: the dictionaries' sorted headwords are merged, smallest first,
+// so each headword is counted once without remembering the ones already seen.
 function groups(prefix, dictionary) {
   const key = normalize(prefix);
-  const counts = new Map();
-  const seen = new Set();
-  for (const { index } of searched(dictionary)) {
-    for (let i = lowerBound(index, key); i < index.length && index[i].key.startsWith(key); i++) {
-      const word = index[i].key;
-      if (!word || seen.has(word)) continue;
-      seen.add(word);
-      const [next] = word.slice(key.length);
-      const group = next === undefined ? word : key + next;
-      counts.set(group, (counts.get(group) ?? 0) + 1);
+  const inRange = range => range.at < range.index.length && range.index[range.at].key.startsWith(key);
+  const word = range => range.index[range.at].key;
+  // A min-heap of the dictionaries, by their next headword.
+  const heap = [];
+  const swap = (i, j) => ([heap[i], heap[j]] = [heap[j], heap[i]]);
+  const push = range => {
+    heap.push(range);
+    for (let i = heap.length - 1; i > 0;) {
+      const parent = (i - 1) >> 1;
+      if (word(heap[parent]) <= word(heap[i])) break;
+      swap(i, parent);
+      i = parent;
     }
+  };
+  const pop = () => {
+    const top = heap[0];
+    const last = heap.pop();
+    if (heap.length) {
+      heap[0] = last;
+      for (let i = 0; ;) {
+        const left = 2 * i + 1;
+        let least = i;
+        if (left < heap.length && word(heap[left]) < word(heap[least])) least = left;
+        if (left + 1 < heap.length && word(heap[left + 1]) < word(heap[least])) least = left + 1;
+        if (least === i) break;
+        swap(i, least);
+        i = least;
+      }
+    }
+    return top;
+  };
+  for (const { index } of searched(dictionary)) {
+    const range = { index, at: lowerBound(index, key) };
+    if (inRange(range)) push(range);
   }
-  return [...counts].sort(([a], [b]) => order(a, b));
+  const counts = [];
+  let previous = null;
+  while (heap.length) {
+    const range = pop();
+    const headword = word(range);
+    range.at++;
+    if (inRange(range)) push(range);
+    if (!headword || headword === previous) continue;
+    previous = headword;
+    const [next] = headword.slice(key.length);
+    const group = next === undefined ? headword : key + next;
+    const last = counts.at(-1);
+    if (last?.[0] === group) last[1]++;
+    else counts.push([group, 1]);
+  }
+  return counts;
 }
 
 // Words spelled like `word`, for a word with no entry. Matches the app's Library::similar:
