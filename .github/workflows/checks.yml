@@ -1,6 +1,7 @@
 # Runs the MDict-RT checks on GitHub, not on your computer. Start it from the Actions tab:
 # "Checks" -> "Run workflow". Tick "Update README screenshots" to also commit fresh screenshots
 # to docs/screenshots, in the name of the person who started the run.
+# Build/Release also runs these checks before it creates a release, without the screenshots.
 name: Checks
 
 on:
@@ -10,22 +11,28 @@ on:
         description: Update README screenshots
         type: boolean
         default: false
+  workflow_call:
 
 permissions:
-  contents: write
+  contents: read
 
+# github.workflow is the caller's name when Build/Release runs these checks, so a release
+# and a manual run of Checks never cancel each other.
 concurrency:
-  group: checks-${{ github.ref }}
+  group: checks-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   checks:
+    name: Tests
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
 
       - name: Install Linux libraries for the app
         run: |
@@ -78,13 +85,14 @@ jobs:
           done
           exit "$status"
 
+      # Only when Checks itself is run, not when Build/Release calls it.
       - name: Take the README screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.workflow == 'Checks' }}
         working-directory: dev/tests
         run: python screenshots.py "$RUNNER_TEMP/screenshots"
 
       - name: Keep the screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.workflow == 'Checks' }}
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
@@ -92,14 +100,25 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-      - name: Commit README screenshots
-        if: inputs.update_screenshots
+  # The only job that may push. It runs once every check has passed.
+  commit-screenshots:
+    name: Commit README screenshots
+    needs: checks
+    if: inputs.update_screenshots
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshots
+      - name: Commit the screenshots
         env:
           ACTOR: ${{ github.actor }}
           ACTOR_ID: ${{ github.actor_id }}
         run: |
-          mkdir -p docs/screenshots
-          cp "$RUNNER_TEMP"/screenshots/*.png docs/screenshots/
           git add docs/screenshots
           if git diff --cached --quiet; then echo "Screenshots unchanged."; exit 0; fi
           # Committed in the name of whoever started the run, so the history has no bot author.

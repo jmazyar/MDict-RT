@@ -160,27 +160,13 @@ jobs:
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`. Platforms: $(jq -r 'join(", ")' <<< "$selected")."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Rust unit tests and browser tests. A release is only created when they pass.
+  # The same checks as the Checks workflow. A release is only created when they pass.
   test:
-    name: Tests
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - name: Install Linux dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-      - name: Rust tests
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
-      - name: Browser tests
-        run: >-
-          docker run --rm --ipc host -v "$PWD:/workspace:ro" -w /workspace
-          mcr.microsoft.com/playwright/python:v1.49.1-noble bash dev/tests/run.sh
+    uses: ./.github/workflows/checks.yml
+    # Checks contains a job that commits screenshots, so the call must allow writing.
+    # That job only runs when Checks is started by hand; the tests themselves only read.
+    permissions:
+      contents: write
 
   desktop:
     needs: plan
