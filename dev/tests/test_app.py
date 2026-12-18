@@ -360,6 +360,8 @@ def main():
         scroll(300)
         scroll(0)
         check("scrolling back up keeps it hidden", hidden())
+        # Looking up "tw" above replaced the entry frames.
+        frame = page.locator(".dict-frame").first.element_handle().content_frame()
         frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
         page.wait_for_timeout(400)
         check("a linked word keeps it hidden", headword(page) == "two" and hidden())
