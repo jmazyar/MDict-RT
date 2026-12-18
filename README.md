@@ -227,7 +227,7 @@ To test the app page and the web version in Chromium, Firefox, and WebKit:
 docker compose -f dev/compose.yaml run --rm browser-tests
 ```
 
-The release workflow runs both test sets before a release is created. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
+Build/Release runs the same checks as the Checks workflow below before it creates a release. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
 
 To run every check on GitHub instead, open **Actions → Checks → Run workflow**. It runs the Rust unit tests, builds the web version from the current code, runs the browser tests, and takes the README screenshots with sample dictionaries (`dev/tests/screenshots.py`). The screenshots are kept with the run as **screenshots**. Tick **Update README screenshots** to also commit them to `docs/screenshots`, in your name; they are only committed when every check passes.
 
