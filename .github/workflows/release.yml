@@ -1,7 +1,8 @@
 name: Build/Release
 
-# Started by hand from the Actions tab: pick the branch, the tag, the platforms, and
-# whether to publish a release or only build the files.
+# Started by hand from the Actions tab: pick the branch, the tag, whether to publish a release
+# or only build the files, and what to run: the tests, the README screenshots, and the platforms.
+# With "Build only" and no platform ticked, it only runs the tests and screenshots.
 on:
   workflow_dispatch:
     inputs:
@@ -16,6 +17,14 @@ on:
           - Publish release
           - Build only
         default: Publish release
+      checks:
+        description: Run the tests (always on when publishing)
+        type: boolean
+        default: true
+      screenshots:
+        description: Update README screenshots (runs the tests too; committed only when they pass)
+        type: boolean
+        default: true
       windows:
         description: Windows x64
         type: boolean
@@ -65,6 +74,8 @@ jobs:
       selected: ${{ steps.plan.outputs.selected }}
       desktop: ${{ steps.plan.outputs.desktop }}
       head: ${{ steps.plan.outputs.head }}
+      checks: ${{ steps.plan.outputs.checks }}
+      screenshots: ${{ steps.plan.outputs.screenshots }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -76,6 +87,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
           REQUESTED_TAG: ${{ inputs.tag }}
           REQUESTED_MODE: ${{ inputs.mode }}
+          CHECKS: ${{ inputs.checks }}
+          SCREENSHOTS: ${{ inputs.screenshots }}
           WINDOWS: ${{ inputs.windows }}
           WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
           LINUX: ${{ inputs.linux }}
@@ -119,8 +132,17 @@ jobs:
               platforms+=("$target")
             fi
           done
-          if (( ${#platforms[@]} == 0 )); then
-            echo "::error::Select at least one platform."
+          # The screenshots are taken by the test job, and a release is only made when the tests pass.
+          checks="$CHECKS"
+          if [[ "$SCREENSHOTS" == true || "$mode" != 'Build only' ]]; then
+            checks=true
+          fi
+          if (( ${#platforms[@]} == 0 )) && [[ "$mode" != 'Build only' ]]; then
+            echo "::error::Select at least one platform to publish a release."
+            exit 1
+          fi
+          if (( ${#platforms[@]} == 0 )) && [[ "$checks" != true ]]; then
+            echo "::error::Nothing to do: tick the tests, the screenshots, or a platform."
             exit 1
           fi
           selected="$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n")[:-1]')"
@@ -150,21 +172,133 @@ jobs:
             echo "selected=$selected"
             echo "desktop=$desktop"
             echo "head=$head"
+            echo "checks=$checks"
+            echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### $mode: ${tag:-development build}"
-            echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`. Platforms: $(jq -r 'join(", ")' <<< "$selected")."
+            echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
+            echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
+            echo "Tests: $checks. README screenshots: $SCREENSHOTS."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # The same checks as the Checks workflow. A release is only created when they pass.
-  test:
-    uses: ./.github/workflows/checks.yml
-    with:
-      # The README pictures then show the version being published.
-      update_screenshots: ${{ inputs.mode == 'Publish release' }}
-    # Committing the screenshots needs write access; the tests themselves only read.
+  # Rust unit tests, the browser tests of the app page and the web version, and the README
+  # screenshots taken with sample dictionaries. A release is only created when they pass.
+  checks:
+    name: Tests
+    needs: plan
+    if: needs.plan.outputs.checks == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install Linux libraries for the app
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+
+      - name: Add the WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            src-tauri
+            web/reader
+
+      - name: Rust unit tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # The web tests then check the web version built from this commit, not the copy in docs/web.
+      - name: Build the web version
+        run: |
+          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path web/reader/Cargo.toml
+          version=0.2.130
+          curl --fail --silent --show-error --location \
+            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
+            tar -xz --strip-components=1 -C "$RUNNER_TEMP" "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen"
+          PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # The browsers are downloaded once per Playwright version; their system libraries are
+      # still installed on every run.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1.49.1-${{ runner.os }}
+
+      - name: Install the browsers
+        run: |
+          pip install playwright==1.49.1
+          python -m playwright install --with-deps chromium firefox webkit
+
+      - name: Browser tests
+        working-directory: dev/tests
+        run: |
+          status=0
+          for test in test_app.py test_web.py; do
+            echo "::group::$test"
+            python "$test" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+      - name: Take the README screenshots
+        if: ${{ !cancelled() }}
+        working-directory: dev/tests
+        run: python screenshots.py "$RUNNER_TEMP/screenshots"
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screenshots
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The only job that pushes to the branch. It runs once every check has passed.
+  commit-screenshots:
+    name: Commit README screenshots
+    needs: [plan, checks]
+    if: needs.plan.outputs.screenshots == 'true' && github.ref_type == 'branch'
+    # During a release, a failed push of the pictures must not stop the release.
+    continue-on-error: ${{ needs.plan.outputs.mode == 'Publish release' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: screenshots
+          path: docs/screenshots
+      - name: Commit the screenshots
+        env:
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+        run: |
+          # Committed in the name of whoever started the run, so the history has no bot author.
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
+          git add docs/screenshots
+          if git diff --cached --quiet; then echo "Screenshots unchanged."; exit 0; fi
+          git commit -m "Update screenshots"
+          # The branch may have moved on while the checks ran.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
 
   desktop:
     needs: plan
@@ -457,10 +591,10 @@ jobs:
           compression-level: 0
 
   create-release:
-    needs: [plan, test, desktop, android, ios, web]
+    needs: [plan, checks, desktop, android, ios, web]
     # Unselected platform jobs are skipped.
     if: >-
-      !cancelled() && !failure() && needs.plan.result == 'success' && needs.test.result == 'success'
+      !cancelled() && !failure() && needs.plan.result == 'success' && needs.checks.result == 'success'
       && needs.plan.outputs.mode != 'Build only'
     runs-on: ubuntu-latest
     permissions:
