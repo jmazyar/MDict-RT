@@ -261,15 +261,22 @@ fn order_key(folder: &str) -> String {
     if cfg!(mobile) { "Imported folder".into() } else { folder.into() }
 }
 
+/// Headwords starting with `prefix`, from every dictionary or only `dictionary`.
 #[tauri::command]
-async fn suggest_words(prefix: String, limit: Option<usize>) -> Vec<String> {
-    in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000))).await
+async fn suggest_words(prefix: String, limit: Option<usize>, dictionary: Option<usize>) -> Vec<String> {
+    in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000), dictionary)).await
 }
 
 /// Words before or after `from` in the word index, for scrolling it.
 #[tauri::command]
-async fn browse_words(from: String, forward: bool, limit: Option<usize>) -> Vec<String> {
-    in_background(move |lib| lib.browse(&from, forward, limit.unwrap_or(100).min(500))).await
+async fn browse_words(from: String, forward: bool, limit: Option<usize>, dictionary: Option<usize>) -> Vec<String> {
+    in_background(move |lib| lib.browse(&from, forward, limit.unwrap_or(100).min(500), dictionary)).await
+}
+
+/// The groups of the word index under `prefix`, with the number of words in each.
+#[tauri::command]
+async fn index_groups(prefix: String, dictionary: Option<usize>) -> Vec<(String, usize)> {
+    in_background(move |lib| lib.groups(&prefix, dictionary)).await
 }
 
 #[tauri::command]
@@ -488,6 +495,7 @@ pub fn run() {
             save_preferences,
             suggest_words,
             browse_words,
+            index_groups,
             similar_words,
             lookup_word,
             set_window_on_top,

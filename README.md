@@ -17,6 +17,7 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 
 <p align="center">
   <img src="docs/screenshots/phone.png" width="200" alt="A definition on a phone">
+  <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
   <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
 </p>
 
@@ -68,7 +69,7 @@ If you have an `M Dict` folder next to the executable, the app opens it the firs
 
 1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
 2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
-3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The list is the whole word index, grouped under letter headings (# for words that start with a digit or symbol): scroll down for the words that follow, or up for the ones before. With an empty search box it starts at the first word. The ← and → buttons at the left of the search box go back and forward through the words you looked up.
+3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The list is the whole word index, grouped under letter headings (# for words that start with a digit or symbol): scroll down for the words that follow, or up for the ones before. With an empty search box, the index shows groups instead: # for words that start with a digit or symbol, then one for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …) until a group is small enough to list its words; on the desktop the path above the groups, such as All › A › Ab, goes back up. When more than one dictionary is loaded, **Words from** above the index limits it to one dictionary, to go through that dictionary's entries; its definitions are then shown first. The ← and → buttons at the left of the search box go back and forward through the words you looked up; the blue search button at the right looks up the word, like Enter.
 
 Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
 
@@ -229,7 +230,7 @@ docker compose -f dev/compose.yaml run --rm browser-tests
 
 Build/Release runs the same checks as the Checks workflow below before it creates a release. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
 
-To run every check on GitHub instead, open **Actions → Checks → Run workflow**. It runs the Rust unit tests, builds the web version from the current code, runs the browser tests, and takes the README screenshots with sample dictionaries (`dev/tests/screenshots.py`). The screenshots are kept with the run as **screenshots**. Tick **Update README screenshots** to also commit them to `docs/screenshots`, in your name; they are only committed when every check passes.
+To run every check on GitHub instead, open **Actions → Checks → Run workflow**. It runs the Rust unit tests, builds the web version from the current code, runs the browser tests, and takes the README screenshots with sample dictionaries (`dev/tests/screenshots.py`). The screenshots are kept with the run as **screenshots**. Tick **Update README screenshots** to also commit them to `docs/screenshots`, in your name; they are only committed when every check passes. **Publish release** in Build/Release does the same, so the README pictures show the newest release.
 
 To open a shell in the build container:
 

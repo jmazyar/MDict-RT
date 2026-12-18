@@ -56,6 +56,16 @@ BACKEND = """(() => {
       const at = index.indexOf(from);
       return forward ? index.slice(at + 1, at + 1 + limit) : index.slice(Math.max(0, at - limit), at);
     },
+    // Word groups: the next letter after the prefix, as the real index_groups gives them.
+    index_groups: ({ prefix, dictionary }) => {
+      const words = dictionary === 1 ? ["three", "two"] : ["-ism", "1st", "one", "three", "two", ...index];
+      const counts = new Map();
+      for (const word of words.filter(word => word.startsWith(prefix))) {
+        const group = word.slice(0, prefix.length + 1);
+        counts.set(group, (counts.get(group) ?? 0) + 1);
+      }
+      return [...counts].sort(([a], [b]) => a < b ? -1 : 1);
+    },
     similar_words: ({ word }) => word === "zzz" ? ["zoo", "zap"] : [],
     lookup_word: ({ word }) => word === "zzz" ? [] : [{ dict_id: 0 }, { dict_id: 1 }],
     external_word: () => options.shared ?? null,
@@ -178,6 +188,11 @@ def main():
             return b.getBoundingClientRect().top - a.getBoundingClientRect().bottom; })()""")
         check(f"dictionaries are {gap}px apart", gap == 8)
 
+        page.fill("#dict-query", "two")
+        page.click("#dict-search")
+        page.wait_for_timeout(500)
+        check("the search button looks up the word", headword(page) == "two")
+
         # The word index scrolls through the whole index in both directions.
         page.fill("#dict-query", "w05")
         page.wait_for_timeout(600)
@@ -212,6 +227,36 @@ def main():
         check("and words removed earlier come back", len(words()) <= 600 and words()[0] == "w0000")
         page.fill("#dict-query", "")
         page.wait_for_timeout(600)
+
+        # With an empty search box, the word index is groups to choose, deeper and deeper.
+        groups = lambda: page.locator(".index-group span").all_inner_texts()
+        path = lambda: page.locator("#index-path button").all_inner_texts()
+        def choose(label):
+            page.locator(".index-group", has=page.locator(f"span:text-is('{label}')")).click()
+            page.wait_for_timeout(400)
+        check("an empty search shows # and the first letters",
+              page.is_visible("#index-groups") and not page.is_visible("#word-list") and groups() == ["#", "O", "T", "W"])
+        check("the path is hidden at the top", not page.is_visible("#index-path"))
+        choose("W")
+        check("a group with one group under it opens that one", groups()[:2] == ["W00", "W01"] and path() == ["All", "W0"])
+        choose("W05")
+        choose("W050")
+        check("a small group lists its words", page.is_visible("#word-list") and words()[0] == "w0500"
+              and path() == ["All", "W0", "W05", "W050"])
+        page.locator("#index-path button", has_text="W0").first.click()
+        page.wait_for_timeout(400)
+        check("the path goes back up", groups()[0] == "W00" and path() == ["All", "W0"])
+        choose("#")
+        check("# holds the words that start with a digit or symbol", groups() == ["-", "1"])
+        page.select_option("#index-dictionary", label="Beta")
+        page.wait_for_timeout(400)
+        check("Words from shows the groups of one dictionary", groups() == ["T"] and not page.is_visible("#index-path"))
+        page.fill("#dict-query", "t")
+        page.wait_for_timeout(400)
+        check("typing shows the word list again", page.is_visible("#word-list") and not page.is_visible("#index-groups"))
+        page.select_option("#index-dictionary", label="All dictionaries")
+        page.fill("#dict-query", "")
+        page.wait_for_timeout(400)
 
         # Mobile: the search area, Back, and words sent from other apps.
         page = open_page(mobile=True, saved=True, shared="zebra")
@@ -252,11 +297,11 @@ def main():
               and "one" in page.evaluate("reported"))
         frame = page.locator(".dict-frame").first.element_handle().content_frame()
         page.click("#dict-query")
-        check("tapping the search box shows the word index", page.is_visible("#word-list"))
+        check("tapping the search box shows the word index", page.is_visible("#word-index"))
         check("the search box clears the reported selection", page.evaluate("reported.at(-1)") == "")
         page.click("#show-mobile-definitions")
         page.locator("#dict-query").press_sequentially("tw")
-        check("typing shows the word index", page.is_visible("#word-list"))
+        check("typing shows the word index", page.is_visible("#word-index"))
         page.click("#show-mobile-definitions")
         page.evaluate("document.activeElement.blur()")
         page.wait_for_timeout(800)
@@ -280,7 +325,7 @@ def main():
 
         page.click("#show-mobile-search")
         page.click("#show-word-index")
-        check("Back from the word index leaves the app", back() is False and page.is_visible("#word-list"))
+        check("Back from the word index leaves the app", back() is False and page.is_visible("#word-index"))
         page.click("#show-mobile-definitions")
         page.click("#open-settings")
         check("Back closes Settings", back() and not page.evaluate("document.getElementById('settings-dialog').open"))
@@ -290,7 +335,7 @@ def main():
         check("Back leaves About", headword(page) == "one")
         scroll(600)
         check("Back from a definition goes to the word search",
-              back() and page.is_visible("#word-list") and not hidden())
+              back() and page.is_visible("#word-index") and not hidden())
         page.wait_for_timeout(200)
         check("ready to type", page.evaluate("document.activeElement.id") == "dict-query")
         check("and then leaves the app", back() is False)

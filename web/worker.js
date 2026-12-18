@@ -104,10 +104,13 @@ function openLibrary(files) {
   };
 }
 
-function suggest(prefix, limit) {
+// The dictionaries a word index search covers: all of them, or only the one with this id.
+const searched = dictionary => dictionary == null ? dictionaries : dictionaries.filter(({ id }) => id === dictionary);
+
+function suggest(prefix, limit, dictionary) {
   const key = normalize(prefix);
   const words = new Map();
-  for (const { index } of dictionaries) {
+  for (const { index } of searched(dictionary)) {
     let taken = 0;
     for (let i = lowerBound(index, key); i < index.length && taken < limit; i++) {
       const entry = index[i];
@@ -122,10 +125,10 @@ function suggest(prefix, limit) {
 }
 
 // Words before or after `from` in the merged index, in index order. Matches Library::browse.
-function browse(from, forward, limit) {
+function browse(from, forward, limit, dictionary) {
   const key = normalize(from);
   const words = new Map();
-  for (const { index } of dictionaries) {
+  for (const { index } of searched(dictionary)) {
     let taken = 0;
     let i = lowerBound(index, key);
     if (forward) while (i < index.length && index[i].key === key) i++;
@@ -140,6 +143,26 @@ function browse(from, forward, limit) {
   }
   const sorted = [...words].sort(([a], [b]) => order(a, b)).map(([, word]) => word);
   return forward ? sorted.slice(0, limit) : sorted.slice(-limit);
+}
+
+// The groups of the word index under `prefix`, with the number of different headwords in
+// each: one per character that follows it. A headword equal to `prefix` is its own group.
+// Matches Library::groups.
+function groups(prefix, dictionary) {
+  const key = normalize(prefix);
+  const counts = new Map();
+  const seen = new Set();
+  for (const { index } of searched(dictionary)) {
+    for (let i = lowerBound(index, key); i < index.length && index[i].key.startsWith(key); i++) {
+      const word = index[i].key;
+      if (!word || seen.has(word)) continue;
+      seen.add(word);
+      const [next] = word.slice(key.length);
+      const group = next === undefined ? word : key + next;
+      counts.set(group, (counts.get(group) ?? 0) + 1);
+    }
+  }
+  return [...counts].sort(([a], [b]) => order(a, b));
 }
 
 // Words spelled like `word`, for a word with no entry. Matches the app's Library::similar:
@@ -239,6 +262,7 @@ const commands = {
   open: openLibrary,
   suggest,
   browse,
+  groups,
   similar,
   lookup: word => {
     const key = normalize(word);

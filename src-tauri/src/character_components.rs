@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::OnceLock};
+use std::{collections::HashMap, io::Read, sync::OnceLock};
 
-const DT_JSON: &str = include_str!("../resources/dt.json");
+// resources/dt.json, compressed by build.rs.
+const DT_JSON_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dt.json.z"));
 const VT_JSON: &str = include_str!("../resources/vt.json");
 const KT_JSON: &str = include_str!("../resources/kt.json");
 
@@ -34,14 +35,20 @@ struct Record {
 
 struct Dataset {
     records: Vec<Record>,
-    by_word: HashMap<String, String>,
+    /// Position in `records` of each character's last record.
+    by_word: HashMap<String, usize>,
     variants: HashMap<String, String>,
     keyboard: Vec<KeyboardCategory>,
 }
 
 impl Dataset {
     fn load() -> Self {
-        let dt: Vec<String> = serde_json::from_str(DT_JSON).expect("invalid dt.json");
+        let mut dt_json = String::new();
+        flate2::read::ZlibDecoder::new(DT_JSON_Z)
+            .read_to_string(&mut dt_json)
+            .expect("invalid dt.json");
+        let dt: Vec<String> = serde_json::from_str(&dt_json).expect("invalid dt.json");
+        drop(dt_json);
         let variants: HashMap<String, String> =
             serde_json::from_str(VT_JSON).expect("invalid vt.json");
         let kt: Vec<String> = serde_json::from_str(KT_JSON).expect("invalid kt.json");
@@ -57,7 +64,7 @@ impl Dataset {
             if word.is_empty() {
                 continue;
             }
-            by_word.insert(word.to_string(), components.to_string());
+            by_word.insert(word.to_string(), records.len());
             records.push(Record {
                 word: word.to_string(),
                 components: components.to_string(),
@@ -103,8 +110,8 @@ impl Dataset {
             return result.clone();
         }
         let mut result = String::new();
-        if let Some(components) = self.by_word.get(word) {
-            for ch in components.chars() {
+        if let Some(&at) = self.by_word.get(word) {
+            for ch in self.records[at].components.chars() {
                 let component = ch.to_string();
                 if self.by_word.contains_key(&component) {
                     result.push_str(&self.minimum_recursive(&component, cache));

@@ -132,6 +132,9 @@ def main():
                 "([from, forward]) => mdictWeb.invoke('browse_words', { from, forward, limit: 5 })", [word, forward])
             check("the word index scrolls both ways",
                   browse("apple", True) == ["pear"] and browse("pear", False) == ["apple"] and browse("pear", True) == [])
+            groups = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('index_groups', { prefix, dictionary: null })", prefix)
+            check("the word index has groups", groups("") == [["a", 1], ["p", 1]] and groups("APP") == [["appl", 1]]
+                  and groups("apple") == [["apple", 1]])
             look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")
