@@ -1,9 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
-        <!-- Adds "Look up with MDict-RT" to the text selection menu and the Share menu of other apps. -->
+        <!-- Adds "MDict-RT" to the text selection menu and the Share menu of other apps. -->
         <activity
             android:name="com.dictr.mdictrust.folder.LookupActivity"
-            android:label="Look up with MDict-RT"
+            android:label="MDict-RT"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
@@ -14,8 +14,7 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
-            <!-- The Share menu shows the app's name. -->
-            <intent-filter android:label="MDict-RT">
+            <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

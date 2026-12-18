@@ -1,7 +1,7 @@
 """Tests the app page (src/) in Chromium with a stand-in for the Tauri backend.
 
 Covers the folder and file buttons, About, the mobile search area and Back steps,
-"Look up with MDict-RT", the definition menu, tapping a word to look it up,
+"MDict-RT" from other apps, the definition menu, tapping a word to look it up,
 and the spacing between dictionaries.
 """
 import http.server
@@ -184,8 +184,11 @@ def main():
         words = lambda: page.locator(".word").all_inner_texts()
         top = lambda: page.evaluate("""(() => { const list = document.getElementById('word-list');
             const box = list.getBoundingClientRect();
-            return document.elementFromPoint(box.left + 20, box.top + 12)?.textContent; })()""")
+            return document.elementFromPoint(box.left + 20, box.top + 45)?.textContent; })()""")
         check("a search starts the word index at the first match", words()[0] == "w0500")
+        check("the first word has its letter above it",
+              page.eval_on_selector(".word", "item => item.dataset.letter") == "W"
+              and page.eval_on_selector_all(".word[data-letter]", "items => items.length") == 1)
         page.dispatch_event("#word-list", "wheel")
         page.wait_for_timeout(600)
         check("touching the list adds the words before the matches", words()[0] == "w0400" and len(words()) == 200)
@@ -272,7 +275,7 @@ def main():
         page.locator(".word", has_text="three").click()
         page.wait_for_timeout(400)
         check("choosing from the word index hides it again", headword(page) == "three" and hidden())
-        check("Look up with MDict-RT opens the word",
+        check("MDict-RT from another app opens the word",
               page.evaluate("window.mdictExternalLookup('one')") and (page.wait_for_timeout(400) or headword(page) == "one"))
 
         page.click("#show-mobile-search")

@@ -43,7 +43,7 @@ pub fn copy_selected<R: Runtime>(app: &AppHandle<R>, destination: &Path) -> Resu
 }
 
 
-/// Returns a word sent with "Look up with MDict-RT" before the page was ready.
+/// Returns a word sent with "MDict-RT" in another app before the page was ready.
 #[cfg(target_os = "android")]
 pub async fn take_external_word<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, String> {
     #[derive(Serialize)]

@@ -13,7 +13,21 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
   <a href="https://jmazyar.github.io/MDict-RT/"><img alt="Open in your browser" src="https://img.shields.io/badge/Open%20in%20your%20browser-654FF0?style=for-the-badge&logo=webassembly&logoColor=white"></a>
 </p>
 
-![MDict-RT desktop welcome screen before a dictionary folder is selected](docs/mdict-rt-screenshot.png)
+![MDict-RT on the desktop, showing a word from three dictionaries](docs/screenshots/desktop.png)
+
+<p align="center">
+  <img src="docs/screenshots/phone.png" width="200" alt="A definition on a phone">
+  <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
+</p>
+
+<details>
+<summary>More screenshots</summary>
+
+![The dark theme on the desktop](docs/screenshots/desktop-dark.png)
+
+![Settings](docs/screenshots/settings.png)
+
+</details>
 
 ## Contents
 
@@ -54,7 +68,7 @@ If you have an `M Dict` folder next to the executable, the app opens it the firs
 
 1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
 2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
-3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The list is the whole word index: scroll down for the words that follow, or up for the ones before. With an empty search box it starts at the first word.
+3. Type a word. Matching headwords appear in the list on the left; press Enter, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The list is the whole word index, grouped under letter headings (# for words that start with a digit or symbol): scroll down for the words that follow, or up for the ones before. With an empty search box it starts at the first word. The ← and → buttons at the left of the search box go back and forward through the words you looked up.
 
 Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
 
@@ -169,7 +183,7 @@ git push origin --delete refs/tags/v0.2.0
 
 ## Android and iOS
 
-The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **Look up with MDict-RT** from the text selection menu, or share text to **MDict-RT**. On iOS, share text to **MDict-RT** from the Share menu. Inside MDict-RT, long-press a word: on Android the menu starts with **Look up**, **Copy**, and **Select all**, followed by the usual items such as **Share**; on iOS 16 and later it starts with **Look up**. When more than one word is selected, the menu is the usual system menu, without MDict-RT's own item. Tapping the search box opens the word index. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
+The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **MDict-RT** from the text selection menu, or share text to **MDict-RT**. On iOS, share text to **MDict-RT** from the Share menu. Inside MDict-RT, long-press a word: on Android the menu starts with **Look up**, **Copy**, and **Select all**, followed by the usual items such as **Share**; on iOS 16 and later it starts with **Look up**. When more than one word is selected, the menu is the usual system menu, without MDict-RT's own item. Tapping the search box opens the word index. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
 
 Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Search** or **Word index** to show it again. On Android, the back gesture closes Settings or About, goes from a definition to the word search with the keyboard open, and then leaves the app. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
 
@@ -214,6 +228,8 @@ docker compose -f dev/compose.yaml run --rm browser-tests
 ```
 
 The release workflow runs both test sets before a release is created. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
+
+To run every check on GitHub instead, open **Actions → Checks → Run workflow**. It runs the Rust unit tests, builds the web version from the current code, runs the browser tests, and takes the README screenshots with sample dictionaries (`dev/tests/screenshots.py`). The screenshots are kept with the run as **screenshots**. Tick **Update README screenshots** to also commit them to `docs/screenshots`, in your name; they are only committed when every check passes.
 
 To open a shell in the build container:
 

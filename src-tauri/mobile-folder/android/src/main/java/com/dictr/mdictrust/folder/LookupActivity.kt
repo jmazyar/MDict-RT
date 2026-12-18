@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
 
-// Receives text from "Look up with MDict-RT" in a text selection menu or the Share menu
+// Receives text from "MDict-RT" in a text selection menu or the Share menu
 // and passes it to the main window.
 class LookupActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
