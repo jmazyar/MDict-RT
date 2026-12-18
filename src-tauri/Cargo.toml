@@ -33,6 +33,14 @@ tauri-plugin-mdict-folder = { path = "mobile-folder" }
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+# Compresses the character table in build.rs.
+flate2 = "1"
 
+# A smaller app: optimised for size, one code unit for better inlining across crates, and
+# thin link-time optimisation, which costs far less build time than full LTO. Panics stay
+# unwinding: audio.rs recovers from a panic in the Speex decoder.
 [profile.release]
+codegen-units = 1
+lto = "thin"
+opt-level = "s"
 strip = "symbols"

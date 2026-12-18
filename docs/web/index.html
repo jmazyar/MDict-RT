@@ -22,11 +22,11 @@
               <button id="dict-back" title="Back (Alt+Left)" aria-label="Back" type="button" disabled>←</button>
               <button id="dict-forward" title="Forward (Alt+Right)" aria-label="Forward" type="button" disabled>→</button>
             </div>
-            <label class="search-icon" for="dict-query" aria-hidden="true">
-              <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
-            </label>
             <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" aria-label="Look up a word" />
             <button id="dict-clear" title="Clear" aria-label="Clear" type="button">×</button>
+            <button id="dict-search" class="search-submit" title="Look up" aria-label="Look up" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+            </button>
           </form>
           <div id="library-controls" class="library" hidden>
             <button id="choose-folder" type="button">Choose folder…</button>
@@ -51,9 +51,16 @@
             <button id="show-mobile-definitions" type="button" aria-pressed="true">Definitions</button>
             <select id="mobile-dictionary-jump" aria-label="Jump to dictionary" hidden></select>
           </div>
-          <aside id="word-list" class="word-list" tabindex="-1" aria-label="Word index"></aside>
+          <div id="word-index" class="word-index">
+            <div id="index-tools" class="index-tools" hidden>
+              <select id="index-dictionary" aria-label="Words from" hidden></select>
+              <nav id="index-path" class="index-path" aria-label="Word groups" hidden></nav>
+            </div>
+            <div id="index-groups" class="index-groups" aria-label="Word groups" hidden></div>
+            <aside id="word-list" class="word-list" tabindex="-1" aria-label="Word index"></aside>
+          </div>
           <div id="index-divider" class="sidebar-divider" role="separator" aria-orientation="vertical"
-            aria-label="Word index width" aria-controls="word-list" tabindex="0"></div>
+            aria-label="Word index width" aria-controls="word-index" tabindex="0"></div>
           <article id="definitions" class="definitions" tabindex="-1"></article>
           <div id="dictionaries-divider" class="sidebar-divider" role="separator" aria-orientation="vertical"
             aria-label="Dictionary list width" aria-controls="dictionary-jumps" tabindex="0" hidden></div>

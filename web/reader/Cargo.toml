@@ -25,6 +25,9 @@ xxhash-rust = { version = "0.8", features = ["xxh64"] }
 # The shared reader marks desktop-only code with Tauri's `desktop` cfg.
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(desktop)'] }
 
+# A smaller download for the web version, as in the app.
 [profile.release]
+codegen-units = 1
 lto = "thin"
+opt-level = "s"
 strip = "debuginfo"

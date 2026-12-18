@@ -1,7 +1,8 @@
 # Runs the MDict-RT checks on GitHub, not on your computer. Start it from the Actions tab:
 # "Checks" -> "Run workflow". Tick "Update README screenshots" to also commit fresh screenshots
 # to docs/screenshots, in the name of the person who started the run.
-# Build/Release also runs these checks before it creates a release, without the screenshots.
+# Build/Release also runs these checks before it creates a release, and when it publishes one
+# it commits the screenshots too.
 name: Checks
 
 on:
@@ -12,6 +13,10 @@ on:
         type: boolean
         default: false
   workflow_call:
+    inputs:
+      update_screenshots:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -92,14 +97,13 @@ jobs:
           done
           exit "$status"
 
-      # Only when Checks itself is run, not when Build/Release calls it.
       - name: Take the README screenshots
-        if: ${{ !cancelled() && github.workflow == 'Checks' }}
+        if: ${{ !cancelled() }}
         working-directory: dev/tests
         run: python screenshots.py "$RUNNER_TEMP/screenshots"
 
       - name: Keep the screenshots
-        if: ${{ !cancelled() && github.workflow == 'Checks' }}
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
@@ -111,7 +115,9 @@ jobs:
   commit-screenshots:
     name: Commit README screenshots
     needs: checks
-    if: inputs.update_screenshots
+    if: inputs.update_screenshots && github.ref_type == 'branch'
+    # During a release, a failed push of the pictures must not stop the release.
+    continue-on-error: ${{ github.workflow != 'Checks' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -126,9 +132,12 @@ jobs:
           ACTOR: ${{ github.actor }}
           ACTOR_ID: ${{ github.actor_id }}
         run: |
+          # Committed in the name of whoever started the run, so the history has no bot author.
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
           git add docs/screenshots
           if git diff --cached --quiet; then echo "Screenshots unchanged."; exit 0; fi
-          # Committed in the name of whoever started the run, so the history has no bot author.
-          git -c user.name="$ACTOR" -c user.email="$ACTOR_ID+$ACTOR@users.noreply.github.com" \
-            commit -m "Update screenshots"
-          git push
+          git commit -m "Update screenshots"
+          # The branch may have moved on while the checks ran.
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

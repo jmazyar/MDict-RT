@@ -159,8 +159,10 @@ jobs:
   # The same checks as the Checks workflow. A release is only created when they pass.
   test:
     uses: ./.github/workflows/checks.yml
-    # Checks contains a job that commits screenshots, so the call must allow writing.
-    # That job only runs when Checks is started by hand; the tests themselves only read.
+    with:
+      # The README pictures then show the version being published.
+      update_screenshots: ${{ inputs.mode == 'Publish release' }}
+    # Committing the screenshots needs write access; the tests themselves only read.
     permissions:
       contents: write
 

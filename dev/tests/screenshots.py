@@ -88,6 +88,14 @@ BACKEND = """(() => {
       if (at < 0) return [];
       return forward ? words.slice(at + 1, at + 1 + limit) : words.slice(Math.max(0, at - limit), at);
     },
+    index_groups: ({ prefix }) => {
+      const counts = new Map();
+      for (const word of words.filter(word => word.startsWith(prefix))) {
+        const group = word.slice(0, prefix.length + 1);
+        counts.set(group, (counts.get(group) ?? 0) + 1);
+      }
+      return [...counts].sort(([a], [b]) => a < b ? -1 : 1);
+    },
     similar_words: () => [],
     lookup_word: ({ word }) => words.includes(word.toLowerCase()) ? options.dictionaries.map(({ id }) => ({ dict_id: id })) : [],
     external_word: () => null,
@@ -155,6 +163,12 @@ def main():
         page.fill("#dict-query", "se")
         page.wait_for_timeout(800)
         save(page, "phone-index-dark.png")
+        page.close()
+
+        page = open_page(mobile=True)
+        page.click("#dict-query")
+        page.wait_for_timeout(800)
+        save(page, "phone-groups.png")
         page.close()
 
         browser.close()

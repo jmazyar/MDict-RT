@@ -9,6 +9,11 @@
   const searchForm = document.getElementById("dict-search-form");
   const dictionaryPanel = document.getElementById("tab-dictionary");
   const wordList = document.getElementById("word-list");
+  const wordIndex = document.getElementById("word-index");
+  const indexTools = document.getElementById("index-tools");
+  const indexDictionary = document.getElementById("index-dictionary");
+  const indexPath = document.getElementById("index-path");
+  const indexGroups = document.getElementById("index-groups");
   const definitions = document.getElementById("definitions");
   const folderLabel = document.getElementById("folder-label");
   const statusElement = document.getElementById("dict-status");
@@ -40,6 +45,10 @@
   const SUGGESTION_LIMIT = 200;
   // Words added to the word index each time it is scrolled near either end.
   const INDEX_PAGE = 100;
+  // A word group with at most this many words lists them instead of smaller groups.
+  const GROUP_WORDS = 60;
+  // More first letters than this, as in Chinese, and the index stays a plain list.
+  const MAX_LETTER_GROUPS = 80;
   const dictionaryJumps = document.getElementById("dictionary-jumps");
   const dictionaryBody = document.querySelector(".dict-body");
   const indexDivider = document.getElementById("index-divider");
@@ -66,6 +75,10 @@
   let showingAbout = false;
   let currentFolder = null;
   let suggestions = [];
+  // The dictionary the word index lists ("Words from"), or null for all of them.
+  let indexFilter = null;
+  // The chosen word groups, from the top: { prefix, words }, where words means it lists its words.
+  let groupPath = [];
   let selectedIndex = -1;
   let suggestTimer;
   let suggestRequest = 0;
@@ -97,6 +110,7 @@
       updateDefinitionLabel(page);
       sendAppearance(page.frame);
     }
+    if (library) fillIndexDictionaries();
   }
 
   // ---------------------------------------------------------------- library
@@ -269,6 +283,9 @@
       for (const url of blobUrls.values()) url.then(URL.revokeObjectURL, () => {});
       blobUrls.clear();
       applyDictionaryOrder(library.dictionary_order);
+      indexFilter = null;
+      groupPath = [];
+      fillIndexDictionaries();
       const count = library.dictionaries.length;
       const titles = library.dictionaries
         .map(d => `${d.title} — ${d.entries.toLocaleString()} entries` +
@@ -337,6 +354,21 @@
     renderPages("About dictionaries", pages, "about");
   }
 
+  // "Words from": the word index of every dictionary, or of only one.
+  function fillIndexDictionaries() {
+    const dictionaries = library?.dictionaries ?? [];
+    indexDictionary.replaceChildren(new Option("All dictionaries", ""), ...dictionaries.map(dictionary =>
+      new Option(appearance.show_filenames ? dictionaryFilename(dictionary.file) : dictionary.title, String(dictionary.id))));
+    indexDictionary.value = indexFilter === null ? "" : String(indexFilter);
+    indexDictionary.hidden = dictionaries.length < 2;
+    indexTools.hidden = indexDictionary.hidden && indexPath.hidden;
+  }
+  indexDictionary.addEventListener("change", () => {
+    indexFilter = indexDictionary.value === "" ? null : Number(indexDictionary.value);
+    groupPath = [];
+    updateSuggestions();
+  });
+
   function applyDictionaryOrder(files) {
     const ranks = new Map(files.map((file, index) => [file, index]));
     const rank = dictionary => ranks.get(dictionary.file) ?? files.length;
@@ -368,8 +400,124 @@
       renderSuggestions([]);
       return;
     }
-    const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT }).catch(() => []);
+    // Typing leaves the word groups; an empty search box shows them again from the top.
+    if (prefix) groupPath = [];
+    else if (await showIndexGroups(request)) return;
+    const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT, dictionary: indexFilter })
+      .catch(() => []);
     if (request === suggestRequest && prefix === input.value.trim()) renderSuggestions(words, prefix);
+  }
+
+  // ------------------------------------------------------------ word groups
+
+  // With an empty search box, the word index starts as groups: # for words that start with a
+  // digit or symbol, then the letters. Choosing a group shows the groups under it, such as
+  // Aa, Ab, …, until a group is small enough to list its words.
+  const isLetter = text => /^\p{L}/u.test(text);
+  const fetchGroups = prefix => call("index_groups", { prefix, dictionary: indexFilter }).catch(() => []);
+
+  function enterGroup([prefix, count]) {
+    groupPath.push({ prefix, words: prefix !== "#" && count <= GROUP_WORDS });
+  }
+
+  // Shows the groups, or the words, at the end of groupPath. False means the index has too
+  // many first letters for groups and should be a plain list.
+  async function showIndexGroups(request) {
+    for (;;) {
+      const current = groupPath.at(-1);
+      if (current?.words) {
+        const words = await call("suggest_words",
+          { prefix: current.prefix, limit: SUGGESTION_LIMIT, dictionary: indexFilter }).catch(() => []);
+        if (request === suggestRequest) renderSuggestions(words, current.prefix);
+        return true;
+      }
+      const prefix = current?.prefix ?? "";
+      let groups = await fetchGroups(prefix === "#" ? "" : prefix);
+      if (request !== suggestRequest) return true;
+      if (!prefix && !groups.length) return false;
+      if (!prefix) {
+        const letters = groups.filter(([group]) => isLetter(group));
+        if (letters.length > MAX_LETTER_GROUPS) return false;
+        const symbols = groups.reduce((sum, [group, count]) => isLetter(group) ? sum : sum + count, 0);
+        groups = symbols ? [["#", symbols], ...letters] : letters;
+      } else if (prefix === "#") {
+        groups = groups.filter(([group]) => !isLetter(group));
+      }
+      // A group with only one group under it opens that one in its place.
+      if (current && groups.length === 1 && groups[0][0] !== prefix) {
+        groupPath.pop();
+        enterGroup(groups[0]);
+        continue;
+      }
+      renderGroups(groups, prefix);
+      return true;
+    }
+  }
+
+  // "ab" is shown as "Ab", and a space as "␣".
+  function groupLabel(prefix) {
+    const [first = "", ...rest] = prefix;
+    return first.toLocaleUpperCase() + rest.join("").replaceAll(" ", "␣");
+  }
+
+  function renderGroups(groups, current) {
+    suggestions = [];
+    selectedIndex = -1;
+    indexEdges.disconnect();
+    wordList.replaceChildren();
+    wordList.hidden = true;
+    indexGroups.hidden = false;
+    indexGroups.replaceChildren(...groups.map(([prefix, count]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      if (prefix === current) {
+        // The word that is the group's name itself, such as "ab" among Aba, Abb, ….
+        button.className = "index-group index-word";
+        button.textContent = prefix;
+        button.addEventListener("click", () => {
+          if (mobile) setReadingMode(true);
+          lookup(prefix, { keepInput: true });
+        });
+        return button;
+      }
+      button.className = "index-group";
+      const name = document.createElement("span");
+      name.textContent = groupLabel(prefix);
+      const size = document.createElement("small");
+      size.textContent = count.toLocaleString();
+      button.title = `${count.toLocaleString()} word${count === 1 ? "" : "s"}`;
+      button.append(name, size);
+      button.addEventListener("click", () => {
+        enterGroup([prefix, count]);
+        updateSuggestions();
+      });
+      return button;
+    }));
+    indexGroups.scrollTop = 0;
+    renderIndexPath();
+  }
+
+  // On the desktop, the chosen groups are shown as a path, All › A › Ab, to go back up.
+  function renderIndexPath() {
+    const visible = !mobile && !input.value.trim() && groupPath.length > 0;
+    indexPath.hidden = !visible;
+    indexTools.hidden = indexDictionary.hidden && indexPath.hidden;
+    if (!visible) return;
+    const steps = [{ label: "All" }, ...groupPath.map(({ prefix }) => ({ label: groupLabel(prefix) }))];
+    indexPath.replaceChildren(...steps.map(({ label }, depth) => {
+      const step = document.createElement("button");
+      step.type = "button";
+      step.textContent = label;
+      if (depth === steps.length - 1) step.setAttribute("aria-current", "true");
+      else step.addEventListener("click", () => showGroupLevel(depth));
+      return step;
+    }));
+  }
+
+  // Goes back to the groups `depth` steps from the top.
+  function showGroupLevel(depth) {
+    groupPath.length = depth;
+    updateSuggestions();
   }
 
   function clearSearch() {
@@ -424,6 +572,9 @@
     indexStart = true;
     canGoBack = Boolean(prefix);
     indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
+    wordList.hidden = false;
+    indexGroups.hidden = true;
+    renderIndexPath();
     wordList.replaceChildren(...words.map(wordButton));
     markLetters();
     wordList.scrollTop = 0;
@@ -470,7 +621,8 @@
     if (indexLoading === request || !suggestions.length) return;
     indexLoading = request;
     const from = forward ? suggestions[suggestions.length - 1] : suggestions[0];
-    const words = await call("browse_words", { from, forward, limit: INDEX_PAGE }).catch(() => null);
+    const words = await call("browse_words", { from, forward, limit: INDEX_PAGE, dictionary: indexFilter })
+      .catch(() => null);
     if (indexLoading === request) indexLoading = 0;
     // A failed request is tried again when the edge next comes into view.
     if (request !== suggestRequest || !words) return;
@@ -683,6 +835,8 @@
     showDictionaryJumps(true);
     expandButton.disabled = collapseButton.disabled = false;
     const resultsByDictionary = new Map(results.map(result => [result.dict_id, result]));
+    // While the word index shows one dictionary, its entry is the one opened.
+    const opensFirst = query !== "about" && resultsByDictionary.has(indexFilter) ? indexFilter : null;
     for (const dictionary of library.dictionaries) {
       const result = resultsByDictionary.get(dictionary.id);
       if (!result) continue;
@@ -727,7 +881,7 @@
       entryFrames.set(frame.contentWindow, { frame, dictId: result.dict_id });
       const page = { section, header, frame, label, dictionary, dictId: result.dict_id, query, requested: false };
       updateDefinitionLabel(page);
-      setExpanded(page, expandAll || !pageSections.length);
+      setExpanded(page, expandAll || (opensFirst === null ? !pageSections.length : dictionary.id === opensFirst));
       pageSections.push(page);
       header.addEventListener("click", () => {
         if (section.classList.contains("collapsed")) {
@@ -936,7 +1090,7 @@
 
   // ----------------------------------------------------------------- events
 
-  setupSidebarDivider(indexDivider, wordList, "--index-width", 1);
+  setupSidebarDivider(indexDivider, wordIndex, "--index-width", 1);
   setupSidebarDivider(dictionariesDivider, dictionaryJumps, "--dictionaries-width", -1);
 
   function openSelectionMenu(text, x, y, source) {
@@ -1088,7 +1242,13 @@
   });
   backButton.addEventListener("click", () => goHistory(-1));
   forwardButton.addEventListener("click", () => goHistory(1));
-  showIndex.addEventListener("click", () => showMobileIndex(true));
+  // Tapping Word index while it is shown goes back to the first word groups.
+  showIndex.addEventListener("click", () => {
+    if (dictionaryBody.classList.contains("show-word-index") && groupPath.length && !input.value.trim()) {
+      showGroupLevel(0);
+    }
+    showMobileIndex(true);
+  });
   showDefinitions.addEventListener("click", () => showMobileIndex(false));
   mobileJump.addEventListener("change", () => {
     if (mobileJump.value === "") return;

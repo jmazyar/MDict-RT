@@ -413,12 +413,22 @@ impl Library {
         }
     }
 
-    /// Headwords starting with `prefix`, merged across all dictionaries.
+    /// The dictionaries a word index search covers: all of them, or only the one with the
+    /// given id.
+    fn searched(&self, dictionary: Option<usize>) -> impl Iterator<Item = &Dictionary> + '_ {
+        self.dictionaries
+            .iter()
+            .enumerate()
+            .filter(move |(id, _)| dictionary.map_or(true, |only| only == *id))
+            .map(|(_, d)| d)
+    }
+
+    /// Headwords starting with `prefix`, merged across the searched dictionaries.
     /// An empty prefix browses from the beginning of the index.
-    pub fn suggest(&self, prefix: &str, limit: usize) -> Vec<String> {
+    pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
         let prefix = normalize_word(prefix);
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
-        for dictionary in &self.dictionaries {
+        for dictionary in self.searched(dictionary) {
             let start = dictionary
                 .index
                 .partition_point(|(key, _)| key.as_str() < prefix.as_str());
@@ -442,10 +452,10 @@ impl Library {
 
     /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
     /// after it, or with `forward` false the ones before it. Used to scroll the word index.
-    pub fn browse(&self, from: &str, forward: bool, limit: usize) -> Vec<String> {
+    pub fn browse(&self, from: &str, forward: bool, limit: usize, dictionary: Option<usize>) -> Vec<String> {
         let from = normalize_word(from);
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
-        for dictionary in &self.dictionaries {
+        for dictionary in self.searched(dictionary) {
             let index = &dictionary.index;
             let words: Box<dyn Iterator<Item = &(String, u32)> + '_> = if forward {
                 Box::new(index[index.partition_point(|(key, _)| key.as_str() <= from.as_str())..].iter())
@@ -471,6 +481,49 @@ impl Library {
             words.reverse();
             words
         }
+    }
+
+    /// The groups of the word index under `prefix`: one for each character that follows it,
+    /// such as "ab", "ac", … under "a", with the number of different headwords in each.
+    /// A headword equal to `prefix` is its own group, named `prefix`.
+    pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
+        let prefix = normalize_word(prefix);
+        let mut ranges: Vec<&[(String, u32)]> = self
+            .searched(dictionary)
+            .map(|d| {
+                let index = &d.index;
+                let start = index.partition_point(|(key, _)| key.as_str() < prefix.as_str());
+                let len = index[start..].partition_point(|(key, _)| key.starts_with(prefix.as_str()));
+                &index[start..start + len]
+            })
+            .collect();
+        let mut groups: Vec<(String, usize)> = Vec::new();
+        // Merges the dictionaries' sorted ranges, counting each headword once.
+        while let Some(next) = ranges
+            .iter()
+            .copied()
+            .filter_map(|range| range.first())
+            .map(|(key, _)| key.as_str())
+            .min()
+        {
+            for range in ranges.iter_mut() {
+                let rest: &[(String, u32)] = *range;
+                let same = rest.iter().take_while(|(key, _)| key.as_str() == next).count();
+                *range = &rest[same..];
+            }
+            if next.is_empty() {
+                continue;
+            }
+            let group = match next[prefix.len()..].chars().next() {
+                Some(ch) => &next[..prefix.len() + ch.len_utf8()],
+                None => next,
+            };
+            match groups.last_mut() {
+                Some((last, count)) if last.as_str() == group => *count += 1,
+                _ => groups.push((group.to_string(), 1)),
+            }
+        }
+        groups
     }
 
     /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
@@ -688,14 +741,21 @@ mod tests {
         assert!(String::from_utf8(about.into_body()).unwrap().contains("4 entries"));
         assert_eq!(crate::protocol::serve_resource(Some(&library), "/1/", Some("about")).status(), 404);
 
-        assert_eq!(library.suggest("ap", 10), vec!["Apple", "apples"]);
-        assert_eq!(library.suggest("B", 10), vec!["Banana"]);
-        assert_eq!(library.suggest("", 3), vec!["Apple", "apples", "Banana"]);
-        assert_eq!(library.browse("apples", true, 10), vec!["Banana", "cherry"]);
-        assert_eq!(library.browse("Banana", true, 1), vec!["cherry"]);
-        assert_eq!(library.browse("cherry", false, 2), vec!["apples", "Banana"]);
-        assert_eq!(library.browse("bz", false, 10), vec!["Apple", "apples", "Banana"]);
-        assert!(library.browse("apple", false, 10).is_empty());
+        assert_eq!(library.suggest("ap", 10, None), vec!["Apple", "apples"]);
+        assert_eq!(library.suggest("B", 10, None), vec!["Banana"]);
+        assert_eq!(library.suggest("", 3, None), vec!["Apple", "apples", "Banana"]);
+        assert_eq!(library.suggest("", 3, Some(0)), vec!["Apple", "apples", "Banana"]);
+        assert!(library.suggest("", 3, Some(1)).is_empty());
+        assert_eq!(library.browse("apples", true, 10, None), vec!["Banana", "cherry"]);
+        assert_eq!(library.browse("Banana", true, 1, None), vec!["cherry"]);
+        assert_eq!(library.browse("cherry", false, 2, None), vec!["apples", "Banana"]);
+        assert_eq!(library.browse("bz", false, 10, None), vec!["Apple", "apples", "Banana"]);
+        assert!(library.browse("apple", false, 10, None).is_empty());
+        let group = |prefix: &str, count: usize| (prefix.to_string(), count);
+        assert_eq!(library.groups("", None), vec![group("a", 2), group("b", 1), group("c", 1)]);
+        assert_eq!(library.groups("A", None), vec![group("ap", 2)]);
+        assert_eq!(library.groups("apple", None), vec![group("apple", 1), group("apples", 1)]);
+        assert!(library.groups("", Some(1)).is_empty());
 
         assert_eq!(library.resource(0, "img/a.png").as_deref(), Some(&b"PNG"[..]));
         assert_eq!(library.resource(0, "/IMG/A.PNG").as_deref(), Some(&b"PNG"[..]));
