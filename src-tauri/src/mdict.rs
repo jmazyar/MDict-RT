@@ -14,12 +14,16 @@ use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 type Res<T> = Result<T, String>;
 
 /// Number of decompressed record blocks kept in memory per file.
 const BLOCK_CACHE_SIZE: usize = 16;
+
+/// A cached record block. Requests for a block that is still being read wait for that
+/// read instead of reading and decompressing it again.
+type BlockSlot = Arc<OnceLock<Result<Arc<Vec<u8>>, String>>>;
 /// Upper bound for a single record, to guard against corrupt files.
 pub(crate) const MAX_RECORD_SIZE: u64 = 256 * 1024 * 1024;
 
@@ -59,7 +63,7 @@ pub struct MdictFile {
     key_block_info: Vec<(u8, u64)>,
     total_size: u64,
     stylesheet: HashMap<String, (String, String)>,
-    cache: Mutex<VecDeque<(usize, Arc<Vec<u8>>)>>,
+    cache: Mutex<VecDeque<(usize, BlockSlot)>>,
     v3: Option<v3::BlockDecoder>,
 }
 
@@ -225,13 +229,29 @@ impl MdictFile {
         Ok(out)
     }
 
+    /// A decompressed record block, from the cache when possible. The most recently used
+    /// blocks are kept.
     fn block(&self, index: usize) -> Res<Arc<Vec<u8>>> {
-        {
-            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((_, data)) = cache.iter().find(|(i, _)| *i == index) {
-                return Ok(data.clone());
-            }
+        let slot = {
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            let slot = match cache.iter().position(|(i, _)| *i == index) {
+                Some(at) => cache.remove(at).map(|(_, slot)| slot).unwrap_or_default(),
+                None => BlockSlot::default(),
+            };
+            cache.push_front((index, slot.clone()));
+            cache.truncate(BLOCK_CACHE_SIZE);
+            slot
+        };
+        let result = slot.get_or_init(|| self.read_block(index).map(Arc::new)).clone();
+        if result.is_err() {
+            // A failed read is not kept, so a later request tries again.
+            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            cache.retain(|(_, cached)| !Arc::ptr_eq(cached, &slot));
         }
+        result
+    }
+
+    fn read_block(&self, index: usize) -> Res<Vec<u8>> {
         let info = &self.blocks[index];
         #[cfg(not(target_arch = "wasm32"))]
         let (mut file, file_len) = {
@@ -245,15 +265,10 @@ impl MdictFile {
             .map_err(|e| format!("cannot seek in file: {e}"))?;
         let raw = read_vec(&mut file, info.compressed_size, file_len)?;
         let size = info.decompressed_size as usize;
-        let data = Arc::new(match &self.v3 {
-            Some(decoder) => decoder.decode(&raw, size)?,
-            None => decompress_block(&raw, size)?,
-        });
-
-        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
-        cache.push_front((index, data.clone()));
-        cache.truncate(BLOCK_CACHE_SIZE);
-        Ok(data)
+        match &self.v3 {
+            Some(decoder) => decoder.decode(&raw, size),
+            None => decompress_block(&raw, size),
+        }
     }
 
     /// Expands the `` `n` `` style markers used by some dictionaries.
@@ -407,11 +422,17 @@ fn read_number(data: &[u8], pos: &mut usize, width: usize) -> Res<u64> {
     Ok(bytes.iter().fold(0u64, |acc, &b| (acc << 8) | b as u64))
 }
 
+/// Inflates zlib data, refusing output larger than MAX_RECORD_SIZE so that a damaged
+/// file cannot use up the memory.
 fn zlib(data: &[u8]) -> Res<Vec<u8>> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(data)
+        .take(MAX_RECORD_SIZE + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("zlib decompression failed: {e}"))?;
+    if out.len() as u64 > MAX_RECORD_SIZE {
+        return Err("decompressed block is too large".into());
+    }
     Ok(out)
 }
 
@@ -423,6 +444,10 @@ fn decompress_block(block: &[u8], decompressed_size: usize) -> Res<Vec<u8>> {
 }
 
 fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Res<Vec<u8>> {
+    // The declared size comes from the file; LZO allocates it up front.
+    if decompressed_size as u64 > MAX_RECORD_SIZE {
+        return Err("declared block size is too large".into());
+    }
     match codec {
         0 => Ok(payload.to_vec()),
         1 => lzokay_native::decompress_all(payload, Some(decompressed_size))

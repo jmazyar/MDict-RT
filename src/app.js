@@ -23,12 +23,18 @@ async function search() {
     summaryElement.textContent = "Ready";
     return;
   }
-  const response = await invoke("search_components", {
-    query,
-    variant: variantInput.checked,
-    enabledBlocks: [...enabledBlocks],
-    limit: 99
-  });
+  let response;
+  try {
+    response = await invoke("search_components", {
+      query,
+      variant: variantInput.checked,
+      enabledBlocks: [...enabledBlocks],
+      limit: 99
+    });
+  } catch (error) {
+    if (request === searchRequest) summaryElement.textContent = `Search failed: ${error}`;
+    return;
+  }
   if (request !== searchRequest) return;
   renderMatches(response.matches, query, response.elapsed_ms);
 }

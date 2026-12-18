@@ -266,7 +266,7 @@
       folderLabel.textContent = mobile ? "On this device" : files?.length === 1 ? files[0] : folder;
       folderLabel.title = mobile ? "" : files?.join("\n") ?? folder;
       audio.pause();
-      for (const blob of blobUrls.values()) URL.revokeObjectURL(blob);
+      for (const url of blobUrls.values()) url.then(URL.revokeObjectURL, () => {});
       blobUrls.clear();
       applyDictionaryOrder(library.dictionary_order);
       const count = library.dictionaries.length;
@@ -390,9 +390,10 @@
     suggestions = words;
     selectedIndex = -1;
     firstMatch = 0;
-    // Without a search, the index starts at its first word. With one, it can also scroll
-    // back to the words before the matches.
-    indexStart = !prefix;
+    // Without a search, the index starts at its first word. With one, the words before the
+    // matches are added once the list is touched or scrolled, not on every keystroke.
+    indexStart = true;
+    canGoBack = Boolean(prefix);
     indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
     wordList.replaceChildren(...words.map(wordButton));
     wordList.scrollTop = 0;
@@ -400,10 +401,14 @@
   }
 
   // The word index is a window on the whole index: scrolling near either end adds the
-  // neighbouring words, like turning the pages of a printed dictionary.
+  // neighbouring words, like turning the pages of a printed dictionary. Words far from
+  // view are removed again, so the list stays small.
+  const INDEX_MAX = 600;
   let indexStart = true;
   let indexEnd = true;
-  let indexLoading = false;
+  let canGoBack = false;
+  // The search whose words are being added, if any.
+  let indexLoading = 0;
   // Position of the first search match, after words added before it.
   let firstMatch = 0;
   const indexEdges = new IntersectionObserver(entries => {
@@ -420,14 +425,25 @@
     if (wordList.lastElementChild) indexEdges.observe(wordList.lastElementChild);
   }
 
+  function allowGoingBack() {
+    if (!canGoBack) return;
+    canGoBack = false;
+    indexStart = false;
+    watchIndexEdges();
+  }
+  for (const type of ["wheel", "touchstart", "pointerdown"]) {
+    wordList.addEventListener(type, allowGoingBack, { passive: true });
+  }
+
   async function extendIndex(forward) {
-    if (indexLoading || !suggestions.length) return;
-    indexLoading = true;
     const request = suggestRequest;
+    if (indexLoading === request || !suggestions.length) return;
+    indexLoading = request;
     const from = forward ? suggestions[suggestions.length - 1] : suggestions[0];
-    const words = await call("browse_words", { from, forward, limit: INDEX_PAGE }).catch(() => []);
-    indexLoading = false;
-    if (request !== suggestRequest) return;
+    const words = await call("browse_words", { from, forward, limit: INDEX_PAGE }).catch(() => null);
+    if (indexLoading === request) indexLoading = 0;
+    // A failed request is tried again when the edge next comes into view.
+    if (request !== suggestRequest || !words) return;
     if (words.length < INDEX_PAGE) {
       if (forward) indexEnd = true;
       else indexStart = true;
@@ -435,6 +451,7 @@
     if (forward) {
       suggestions.push(...words);
       wordList.append(...words.map(wordButton));
+      trimIndex(true);
     } else if (words.length) {
       // Keep the words on screen in place while earlier ones are added above them.
       const height = wordList.scrollHeight;
@@ -443,13 +460,36 @@
       wordList.scrollTop += wordList.scrollHeight - height;
       firstMatch += words.length;
       if (selectedIndex >= 0) selectedIndex += words.length;
+      trimIndex(false);
     }
     // Observing again also reports an edge that came into view during the request.
     watchIndexEdges();
   }
+
+  // Removes words beyond INDEX_MAX from the end away from the one just extended.
+  function trimIndex(fromStart) {
+    const excess = wordList.children.length - INDEX_MAX;
+    if (excess <= 0) return;
+    if (fromStart) {
+      const items = wordList.children;
+      const removed = items[excess].offsetTop - items[0].offsetTop;
+      for (let i = 0; i < excess; i++) wordList.firstElementChild.remove();
+      wordList.scrollTop -= removed;
+      suggestions.splice(0, excess);
+      firstMatch -= excess;
+      selectedIndex = selectedIndex >= excess ? selectedIndex - excess : -1;
+      indexStart = false;
+    } else {
+      for (let i = 0; i < excess; i++) wordList.lastElementChild.remove();
+      suggestions.length = INDEX_MAX;
+      if (selectedIndex >= INDEX_MAX) selectedIndex = -1;
+      indexEnd = false;
+    }
+  }
+
   wordList.addEventListener("click", event => {
     const item = event.target.closest(".word");
-    const index = item ? [...wordList.children].indexOf(item) : -1;
+    const index = item ? Array.prototype.indexOf.call(wordList.children, item) : -1;
     if (index < 0) return;
     select(index);
     if (mobile) setReadingMode(true);
@@ -466,17 +506,24 @@
     }
   }
 
+  // Holding an arrow key moves through the list at once and looks up where it stops.
+  let moveTimer;
   function moveSelection(delta) {
     if (!suggestions.length) return;
-    const next = selectedIndex < 0 ? firstMatch
-      : Math.max(0, Math.min(suggestions.length - 1, selectedIndex + delta));
+    if (selectedIndex === 0 && delta < 0) allowGoingBack();
+    const last = suggestions.length - 1;
+    const next = selectedIndex < 0 ? Math.max(0, Math.min(last, firstMatch))
+      : Math.max(0, Math.min(last, selectedIndex + delta));
     select(next);
-    lookup(suggestions[next], { keepInput: true });
+    const word = suggestions[next];
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => lookup(word, { keepInput: true }), 120);
   }
 
   // ----------------------------------------------------------------- lookup
 
   async function lookup(word, { record = true, keepInput = false } = {}) {
+    clearTimeout(moveTimer);
     word = word.trim();
     if (!word) return;
     if (!library) {
@@ -749,34 +796,46 @@
   // cannot stream from the app's custom mdict:// scheme directly.
   const blobUrls = new Map();
 
-  async function audioBlobUrl(url, read) {
+  // The promise is cached, so two quick clicks share one download and one blob URL.
+  function audioBlobUrl(url, read) {
     if (!blobUrls.has(url)) {
-      let blob;
-      if (web) {
-        blob = await read();
-        if (!blob) throw new Error("Audio resource not found");
-      } else {
-        const response = await fetch(url, { cache: "no-store" });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        blob = await response.blob();
-      }
-      blobUrls.set(url, URL.createObjectURL(blob));
+      const loading = (async () => {
+        let blob;
+        if (web) {
+          blob = await read();
+          if (!blob) throw new Error("Audio resource not found");
+        } else {
+          const response = await fetch(url, { cache: "no-store" });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          blob = await response.blob();
+        }
+        return URL.createObjectURL(blob);
+      })();
+      blobUrls.set(url, loading);
+      loading.catch(() => blobUrls.delete(url));
       if (blobUrls.size > 50) {
         const [oldest, blob] = blobUrls.entries().next().value;
-        URL.revokeObjectURL(blob);
+        blob.then(URL.revokeObjectURL, () => {});
         blobUrls.delete(oldest);
       }
     }
     return blobUrls.get(url);
   }
 
+  // Only the newest sound plays, even when an earlier one finishes loading later.
+  let playRequest = 0;
   async function playSound(url, read) {
+    const request = ++playRequest;
     try {
       audio.pause();
-      audio.src = await audioBlobUrl(url, read);
+      const source = await audioBlobUrl(url, read);
+      if (request !== playRequest) return;
+      audio.src = source;
       await audio.play();
-    } catch {
-      setStatus("This sound could not be played (missing file or unsupported format).");
+    } catch (error) {
+      if (request === playRequest && error?.name !== "AbortError") {
+        setStatus("This sound could not be played (missing file or unsupported format).");
+      }
     }
   }
 
@@ -904,9 +963,9 @@
     call("selection_changed", { text }).catch(() => {});
   }
   document.addEventListener("selectionchange", () => {
-    if (document.activeElement?.matches("input, textarea")) return;
+    if (!systemMenu() || document.activeElement?.matches("input, textarea")) return;
     const text = getSelection()?.toString() ?? "";
-    if (systemMenu() && text.trim()) selectionChanged(null, text);
+    if (text.trim()) selectionChanged(null, text);
   });
   // "Look up" in the phone's text selection menu: on iOS, and on Android when the web
   // view has no item of its own.

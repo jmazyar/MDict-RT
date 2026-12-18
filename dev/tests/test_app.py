@@ -185,7 +185,10 @@ def main():
         top = lambda: page.evaluate("""(() => { const list = document.getElementById('word-list');
             const box = list.getBoundingClientRect();
             return document.elementFromPoint(box.left + 20, box.top + 12)?.textContent; })()""")
-        check("the word index adds the words before the matches", words()[0] == "w0400" and len(words()) == 200)
+        check("a search starts the word index at the first match", words()[0] == "w0500")
+        page.dispatch_event("#word-list", "wheel")
+        page.wait_for_timeout(600)
+        check("touching the list adds the words before the matches", words()[0] == "w0400" and len(words()) == 200)
         check("and keeps the first match at the top", top() == "w0500")
         page.focus("#dict-query")
         page.keyboard.press("ArrowDown")
@@ -196,6 +199,14 @@ def main():
         page.eval_on_selector("#word-list", "list => list.scrollTop = 0")
         page.wait_for_timeout(600)
         check("scrolling up adds the earlier words", words()[0] == "w0300" and top() == "w0400")
+        for _ in range(8):
+            page.eval_on_selector("#word-list", "list => list.scrollTop = list.scrollHeight")
+            page.wait_for_timeout(300)
+        check(f"the word index stays small ({len(words())} words)", len(words()) <= 600 and words()[-1] == "w0999")
+        for _ in range(8):
+            page.eval_on_selector("#word-list", "list => list.scrollTop = 0")
+            page.wait_for_timeout(300)
+        check("and words removed earlier come back", len(words()) <= 600 and words()[0] == "w0000")
         page.fill("#dict-query", "")
         page.wait_for_timeout(600)
 

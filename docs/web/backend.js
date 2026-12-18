@@ -88,7 +88,8 @@ async function open(folder) {
   if (!selection || selection.folder !== folder) throw new Error("Select the dictionary folder again.");
   const library = await call("open", selection.files);
   current = selection;
-  assetsById.clear();
+  assetCache.clear();
+  assetCacheSize = 0;
   const missing_resources = selection.picked
     ? library.dictionaries.filter(item => !item.resource_files).map(item => item.title) : [];
   return { ...library, dictionary_order: readOrder(folder), missing_resources };
@@ -137,23 +138,46 @@ function inlineAsset(value) {
   return /^data:[a-z0-9+.-]+\/[a-z0-9+.-]+[;,]/i.test(value.trim());
 }
 
-// Files already turned into data URLs are reused by later entries of the same dictionary.
-const assetsById = new Map();
-function pageAssets(id) {
-  if (!assetsById.has(id)) assetsById.set(id, dictionaryAssets(id));
-  return assetsById.get(id);
+// Files and stylesheets already turned into data URLs are reused by later entries. The least
+// recently used are dropped beyond the budget (in characters), and missing files are not kept.
+const ASSET_BUDGET = 48 * 1024 * 1024;
+const assetCache = new Map();
+let assetCacheSize = 0;
+
+function cachedAsset(key, load) {
+  const hit = assetCache.get(key);
+  if (hit) {
+    assetCache.delete(key);
+    assetCache.set(key, hit);
+    return hit.value;
+  }
+  const entry = { size: 0 };
+  entry.value = load().catch(() => "").then(url => {
+    if (assetCache.get(key) !== entry) return url;
+    if (!url) {
+      assetCache.delete(key);
+      return url;
+    }
+    entry.size = url.length;
+    assetCacheSize += entry.size;
+    for (const [oldKey, old] of assetCache) {
+      if (assetCacheSize <= ASSET_BUDGET || old === entry) break;
+      assetCacheSize -= old.size;
+      assetCache.delete(oldKey);
+    }
+    return url;
+  });
+  assetCache.set(key, entry);
+  return entry.value;
 }
 
-function dictionaryAssets(id) {
-  const cache = new Map();
+function pageAssets(id) {
   function asset(value, from = "") {
     if (inlineAsset(value)) return Promise.resolve(value);
     const path = localPath(value, from);
     if (!path) return Promise.resolve("");
-    if (!cache.has(path)) {
-      cache.set(path, call("resource", id, path).then(blob => blob ? dataUrl(blob) : "").catch(() => ""));
-    }
-    return cache.get(path);
+    return cachedAsset(`${id}\n${path}`,
+      () => call("resource", id, path).then(blob => blob ? dataUrl(blob) : ""));
   }
 
   async function replaceAsync(text, expression, replacement) {
@@ -192,13 +216,15 @@ function dictionaryAssets(id) {
     });
   }
 
-  async function stylesheet(value, from = "", ancestors = new Set()) {
+  function stylesheet(value, from = "", ancestors = new Set()) {
     const path = localPath(value, from);
-    if (!path || ancestors.has(path) || ancestors.size >= 8) return "";
-    const blob = await call("resource", id, path).catch(() => null);
-    if (!blob) return "";
-    const text = await css(await blob.text(), path, new Set([...ancestors, path]));
-    return dataUrl(new Blob([text], { type: "text/css" }));
+    if (!path || ancestors.has(path) || ancestors.size >= 8) return Promise.resolve("");
+    return cachedAsset(`${id}\ncss:${path}`, async () => {
+      const blob = await call("resource", id, path);
+      if (!blob) return "";
+      const text = await css(await blob.text(), path, new Set([...ancestors, path]));
+      return dataUrl(new Blob([text], { type: "text/css" }));
+    });
   }
   return { asset, css, stylesheet };
 }
@@ -364,9 +390,12 @@ async function renderEntry(frame, id, query) {
   const policy = `default-src 'none'; script-src 'unsafe-inline' data:; img-src data:; media-src data:; style-src 'unsafe-inline' data:; font-src data:; base-uri 'none'; form-action 'none'`;
   const head = template.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>(${entryResources})()</script>`)
     .replace('<base href="./">', "");
+  // A frame removed by a newer lookup needs no more work.
+  if (!frame.isConnected) return;
   const assets = pageAssets(id);
   entryAssets.set(frame.contentWindow, assets.asset);
-  frame.srcdoc = head + await prepareEntry(html, assets) + "</body></html>";
+  const body = await prepareEntry(html, assets);
+  if (frame.isConnected) frame.srcdoc = head + body + "</body></html>";
 }
 
 window.mobileApp = Promise.resolve(matchMedia("(max-width: 700px)").matches).then(compact => {
