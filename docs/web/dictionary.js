@@ -89,8 +89,10 @@
   let pathRequest = 0;
   // The path of each word shown, by dictionary filter and word.
   const wordPaths = new Map();
-  // The top word groups, by dictionary filter.
+  // Word groups already fetched, by dictionary filter and prefix. The top groups need the
+  // whole index, so they are kept apart and never dropped.
   const topGroups = new Map();
+  const groupCache = new Map();
   let selectedIndex = -1;
   let suggestTimer;
   let suggestRequest = 0;
@@ -299,6 +301,7 @@
       groupPath = [];
       wordPaths.clear();
       topGroups.clear();
+      groupCache.clear();
       fillIndexDictionaries();
       const count = library.dictionaries.length;
       const titles = library.dictionaries
@@ -378,6 +381,7 @@
     indexTools.hidden = indexDictionary.hidden && indexPath.hidden;
   }
   indexDictionary.addEventListener("change", () => {
+    cancelMoves();
     indexFilter = indexDictionary.value === "" ? null : Number(indexDictionary.value);
     groupPath = [];
     updateSuggestions();
@@ -432,21 +436,29 @@
     return browseGroups || !input.value.trim();
   }
   const isLetter = text => /^\p{L}/u.test(text);
-  // The top groups need the whole index, so they are kept until other dictionaries are opened.
-  function fetchGroups(prefix) {
-    const fetch = () => call("index_groups", { prefix, dictionary: indexFilter });
-    if (prefix) return fetch().catch(() => []);
-    if (!topGroups.has(indexFilter)) {
-      topGroups.set(indexFilter, fetch().catch(() => {
-        topGroups.delete(indexFilter);
-        return [];
-      }));
+  // The group of words that start with a digit or symbol, shown as "#". A real headword
+  // can start with "#", so the group has a name no headword has.
+  const SYMBOLS = "\u0000symbols";
+  // The groups under `prefix`, or null when they could not be read. Each request is kept
+  // until other dictionaries are opened, so moving between words does not scan the index
+  // again; a failed one is tried again next time.
+  function fetchGroups(prefix, filter = indexFilter) {
+    const cache = prefix ? groupCache : topGroups;
+    const key = `${filter}\n${prefix}`;
+    let groups = cache.get(key);
+    if (!groups) {
+      groups = call("index_groups", { prefix, dictionary: filter }).catch(() => {
+        if (cache.get(key) === groups) cache.delete(key);
+        return null;
+      });
+      cache.set(key, groups);
+      if (groupCache.size > 64) groupCache.delete(groupCache.keys().next().value);
     }
-    return topGroups.get(indexFilter);
+    return groups;
   }
 
   function enterGroup([prefix, count]) {
-    groupPath.push({ prefix, words: prefix !== "#" && count <= GROUP_WORDS });
+    groupPath.push({ prefix, words: prefix !== SYMBOLS && count <= GROUP_WORDS });
   }
 
   // Shows the groups, or the words, at the end of groupPath. False means the index has too
@@ -461,15 +473,15 @@
         return true;
       }
       const prefix = current?.prefix ?? "";
-      let groups = await fetchGroups(prefix === "#" ? "" : prefix);
+      let groups = await fetchGroups(prefix === SYMBOLS ? "" : prefix) ?? [];
       if (request !== suggestRequest) return true;
       if (!prefix && !groups.length) return false;
       if (!prefix) {
         const letters = groups.filter(([group]) => isLetter(group));
         if (letters.length > MAX_LETTER_GROUPS) return false;
         const symbols = groups.reduce((sum, [group, count]) => isLetter(group) ? sum : sum + count, 0);
-        groups = symbols ? [["#", symbols], ...letters] : letters;
-      } else if (prefix === "#") {
+        groups = symbols ? [[SYMBOLS, symbols], ...letters] : letters;
+      } else if (prefix === SYMBOLS) {
         groups = groups.filter(([group]) => !isLetter(group));
       }
       // A group with only one group under it opens that one in its place.
@@ -485,6 +497,7 @@
 
   // "ab" is shown as "Ab", and a space as "␣".
   function groupLabel(prefix) {
+    if (prefix === SYMBOLS) return "#";
     const [first = "", ...rest] = prefix;
     return first.toLocaleUpperCase() + rest.join("").replaceAll(" ", "␣");
   }
@@ -501,12 +514,20 @@
       button.type = "button";
       if (prefix === current) {
         // The word that is the group's name itself, such as "ab" among Aba, Abb, ….
+        // The index key is lowercase; the headword itself may be "AIDS" or "Paris".
         button.className = "index-group index-word";
         button.textContent = prefix;
-        button.addEventListener("click", () => {
-          if (mobile) setReadingMode(true);
-          showInSearch(prefix);
-          lookup(prefix, { keepInput: true });
+        const spelling = call("suggest_words", { prefix, limit: 1, dictionary: indexFilter })
+          .then(([word]) => word || prefix, () => prefix);
+        spelling.then(word => { button.textContent = word; });
+        button.addEventListener("click", async () => {
+          const word = await spelling;
+          if (mobile) {
+            input.blur();
+            setReadingMode(true);
+          }
+          showInSearch(word);
+          lookup(word, { keepInput: true });
         });
         return button;
       }
@@ -529,11 +550,14 @@
 
   // A path above the index shows the chosen groups, All › A › Ab, to go back up. With a word
   // open, it shows the groups the word is in instead.
-  async function renderIndexPath() {
+  // `shown`, a word of the list, gives the groups of that word instead: after turning a
+  // page of a group's words, the list has left the chosen group.
+  async function renderIndexPath(shown) {
     const request = ++pathRequest;
-    const groups = showingGroups();
+    const groups = showingGroups() && !shown;
     const word = input.value.trim();
-    const steps = groups ? (groupPath.length ? groupPath : null)
+    const steps = shown ? await wordPath(shown)
+      : groups ? (groupPath.length ? groupPath : null)
       : word.toLowerCase() === openWord.toLowerCase() ? await wordPath(word) : null;
     if (request !== pathRequest) return;
     indexPath.hidden = !steps;
@@ -559,34 +583,46 @@
   }
 
   // The steps from the top groups to the group that holds `word`, as the groups show them;
-  // null when the index has no groups.
-  async function wordPath(word) {
+  // null when the index has no groups. Requests for the same word share one answer.
+  function wordPath(word) {
     const key = word.toLowerCase();
-    const cached = `${indexFilter}\n${key}`;
-    if (wordPaths.has(cached)) return wordPaths.get(cached);
-    let groups = await fetchGroups("");
-    let steps = null;
-    if (groups.length && groups.filter(([group]) => isLetter(group)).length <= MAX_LETTER_GROUPS) {
-      steps = isLetter(key) ? [] : [{ prefix: "#", words: false }];
-      for (;;) {
-        const prefix = steps.at(-1)?.prefix ?? "";
-        const level = prefix === "#" ? groups.filter(([group]) => !isLetter(group)) : groups;
-        const child = level.find(([group]) => group !== prefix && key.startsWith(group));
-        if (!child) break;
-        // As in the groups, a group with only one group under it is replaced by that one.
-        if (steps.length && level.length === 1) steps.pop();
-        steps.push({ prefix: child[0], words: child[1] <= GROUP_WORDS });
-        if (steps.at(-1).words) break;
-        groups = await fetchGroups(child[0]);
-      }
+    const filter = indexFilter;
+    const cached = `${filter}\n${key}`;
+    if (!wordPaths.has(cached)) {
+      if (wordPaths.size > 200) wordPaths.clear();
+      const path = findWordPath(key, filter).then(steps => {
+        if (steps === undefined && wordPaths.get(cached) === path) wordPaths.delete(cached);
+        return steps ?? null;
+      });
+      wordPaths.set(cached, path);
     }
-    if (wordPaths.size > 200) wordPaths.clear();
-    wordPaths.set(cached, steps);
-    return steps;
+    return wordPaths.get(cached);
+  }
+
+  // undefined when groups could not be read, so the answer is not kept.
+  async function findWordPath(key, filter) {
+    let groups = await fetchGroups("", filter);
+    if (!groups) return undefined;
+    if (!groups.length || groups.filter(([group]) => isLetter(group)).length > MAX_LETTER_GROUPS) return null;
+    const steps = isLetter(key) ? [] : [{ prefix: SYMBOLS, words: false }];
+    for (;;) {
+      const prefix = steps.at(-1)?.prefix ?? "";
+      const level = prefix === SYMBOLS ? groups.filter(([group]) => !isLetter(group)) : groups;
+      const child = level.find(([group]) => group !== prefix && key.startsWith(group));
+      if (!child) return steps;
+      // As in the groups, a group with only one group under it is replaced by that one.
+      if (steps.length && level.length === 1) steps.pop();
+      steps.push({ prefix: child[0], words: child[1] <= GROUP_WORDS });
+      if (steps.at(-1).words) return steps;
+      groups = await fetchGroups(child[0], filter);
+      if (!groups) return undefined;
+    }
   }
 
   function clearSearch() {
     clearTimeout(suggestTimer);
+    suggestTimer = null;
+    cancelMoves();
     browseGroups = false;
     input.value = "";
     updateSuggestions();
@@ -606,7 +642,6 @@
   function renderSuggestions(words, prefix = "") {
     suggestions = words;
     selectedIndex = -1;
-    firstMatch = 0;
     // Without a search, the index starts at its first word.
     indexStart = !prefix;
     indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
@@ -624,8 +659,6 @@
   let indexEnd = true;
   // The search whose page is being turned, if any.
   let indexLoading = 0;
-  // Position of the first search match in the list.
-  let firstMatch = 0;
 
   function updateIndexButtons() {
     const list = !wordList.hidden && suggestions.length > 0;
@@ -657,10 +690,11 @@
       else indexEnd = false;
       suggestions = words;
       selectedIndex = -1;
-      firstMatch = 0;
       wordList.replaceChildren(...words.map(wordButton));
       // Going back, the words nearest the last page are at the bottom.
       wordList.scrollTop = forward ? 0 : wordList.scrollHeight;
+      // A group's chosen step no longer matches the words shown.
+      if (showingGroups()) renderIndexPath(words[0]);
     }
     updateIndexButtons();
     return words.length > 0;
@@ -671,7 +705,10 @@
     const index = item ? Array.prototype.indexOf.call(wordList.children, item) : -1;
     if (index < 0) return;
     select(index);
-    if (mobile) setReadingMode(true);
+    if (mobile) {
+      input.blur();
+      setReadingMode(true);
+    }
     showInSearch(suggestions[index]);
     lookup(suggestions[index], { keepInput: true });
   });
@@ -691,19 +728,29 @@
   // Counts arrow moves and edits of the search box, so that a move waiting for a page of
   // words gives way to typing.
   let moveRequest = 0;
+  function cancelMoves() {
+    clearTimeout(moveTimer);
+    ++moveRequest;
+  }
   async function moveSelection(delta) {
+    // Keys pressed right after typing move through the words of what was typed.
+    if (suggestTimer) {
+      clearTimeout(suggestTimer);
+      suggestTimer = null;
+      await updateSuggestions();
+    }
     if (!suggestions.length) return;
     const request = ++moveRequest;
+    const list = suggestRequest;
     let next;
     // Moving past either end turns the page, as ▲ and ▼ do.
     if (selectedIndex === 0 && delta < 0 && !indexStart && await turnPage(false)) next = suggestions.length - 1;
     else if (selectedIndex === suggestions.length - 1 && delta > 0 && !indexEnd && await turnPage(true)) next = 0;
     else {
       const last = suggestions.length - 1;
-      next = selectedIndex < 0 ? Math.max(0, Math.min(last, firstMatch))
-        : Math.max(0, Math.min(last, selectedIndex + delta));
+      next = selectedIndex < 0 ? 0 : Math.max(0, Math.min(last, selectedIndex + delta));
     }
-    if (request !== moveRequest) return;
+    if (request !== moveRequest || list !== suggestRequest) return;
     select(next);
     const word = suggestions[next];
     showInSearch(word);
@@ -760,7 +807,7 @@
           results = await call("lookup_word", { word: fallback });
           if (request !== lookupRequest) return;
           if (results.length) {
-            if (suggestions[firstMatch] === fallback) select(firstMatch);
+            if (suggestions[0] === fallback) select(0);
             renderDefinitions(fallback, results);
             return;
           }
@@ -1220,12 +1267,14 @@
   input.addEventListener("pointerdown", () => showMobileIndex(true));
   input.addEventListener("input", () => {
     // Typing replaces any word still waiting to be looked up from the arrow keys.
-    clearTimeout(moveTimer);
-    ++moveRequest;
+    cancelMoves();
     browseGroups = false;
     showMobileIndex(true);
     clearTimeout(suggestTimer);
-    suggestTimer = setTimeout(updateSuggestions, 80);
+    suggestTimer = setTimeout(() => {
+      suggestTimer = null;
+      updateSuggestions();
+    }, 80);
   });
   input.addEventListener("focus", () => {
     // Text in the search box is not a definition to look up.

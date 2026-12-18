@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// How deep sub-folders are searched for `.mdx` files.
@@ -350,24 +351,27 @@ impl Library {
     }
 
     fn load_dictionaries(folder: &Path, files: &[PathBuf]) -> Self {
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
-        let mut results = Vec::with_capacity(files.len());
-        for chunk in files.chunks(threads) {
-            let loaded: Vec<_> = std::thread::scope(|scope| {
-                let handles: Vec<_> = chunk
-                    .iter()
-                    .map(|path| scope.spawn(move || Dictionary::load(path)))
-                    .collect();
-                handles
-                    .into_iter()
-                    .map(|h| {
-                        h.join()
-                            .unwrap_or_else(|_| Err("unexpected error while reading".into()))
-                    })
-                    .collect()
-            });
-            results.extend(chunk.iter().cloned().zip(loaded));
-        }
+        // Each thread takes the next file as soon as it is done, so one large dictionary does
+        // not hold up the others.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(files.len());
+        let next = AtomicUsize::new(0);
+        let slots: Vec<Mutex<Option<Result<(Dictionary, Vec<String>), String>>>> =
+            files.iter().map(|_| Mutex::new(None)).collect();
+        std::thread::scope(|scope| {
+            for _ in 0..threads {
+                scope.spawn(|| loop {
+                    let at = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(path) = files.get(at) else { break };
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Dictionary::load(path)))
+                        .unwrap_or_else(|_| Err("unexpected error while reading".into()));
+                    *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
+                });
+            }
+        });
+        let results = files.iter().zip(slots).map(|(path, slot)| {
+            let result = slot.into_inner().unwrap_or_else(|e| e.into_inner());
+            (path, result.unwrap_or_else(|| Err("unexpected error while reading".into())))
+        });
 
         let mut dictionaries = Vec::new();
         let mut errors = Vec::new();
