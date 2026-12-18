@@ -79,6 +79,11 @@
   let indexFilter = null;
   // The chosen word groups, from the top: { prefix, words }, where words means it lists its words.
   let groupPath = [];
+  // True while the groups chosen from the path are shown, though the search box has a word.
+  let browseGroups = false;
+  let pathRequest = 0;
+  // The path of each word shown, by dictionary filter and word.
+  const wordPaths = new Map();
   let selectedIndex = -1;
   let suggestTimer;
   let suggestRequest = 0;
@@ -207,12 +212,12 @@
     return true;
   };
 
-  // Focuses the search box with the cursor after the last word. In the app the focus
+  // Focuses the search box with its word selected, so typing replaces it. In the app the focus
   // goes through the native view, which opens the keyboard.
   function focusSearch() {
     const focused = () => {
       if (document.activeElement !== input) input.focus();
-      input.setSelectionRange(input.value.length, input.value.length);
+      input.select();
     };
     if (web) focused();
     else call("focus_startup_lookup", { always: true }).then(focused, focused);
@@ -285,6 +290,7 @@
       applyDictionaryOrder(library.dictionary_order);
       indexFilter = null;
       groupPath = [];
+      wordPaths.clear();
       fillIndexDictionaries();
       const count = library.dictionaries.length;
       const titles = library.dictionaries
@@ -400,8 +406,9 @@
       renderSuggestions([]);
       return;
     }
-    // Typing leaves the word groups; an empty search box shows them again from the top.
-    if (prefix) groupPath = [];
+    // An empty search box, or a step chosen in the path, shows the word groups. Typing
+    // leaves them.
+    if (!showingGroups()) groupPath = [];
     else if (await showIndexGroups(request)) return;
     const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT, dictionary: indexFilter })
       .catch(() => []);
@@ -413,6 +420,9 @@
   // With an empty search box, the word index starts as groups: # for words that start with a
   // digit or symbol, then the letters. Choosing a group shows the groups under it, such as
   // Aa, Ab, …, until a group is small enough to list its words.
+  function showingGroups() {
+    return browseGroups || !input.value.trim();
+  }
   const isLetter = text => /^\p{L}/u.test(text);
   const fetchGroups = prefix => call("index_groups", { prefix, dictionary: indexFilter }).catch(() => []);
 
@@ -476,6 +486,7 @@
         button.textContent = prefix;
         button.addEventListener("click", () => {
           if (mobile) setReadingMode(true);
+          if (browseGroups) input.value = prefix;
           lookup(prefix, { keepInput: true });
         });
         return button;
@@ -497,31 +508,65 @@
     renderIndexPath();
   }
 
-  // On the desktop, the chosen groups are shown as a path, All › A › Ab, to go back up.
-  function renderIndexPath() {
-    const visible = !mobile && !input.value.trim() && groupPath.length > 0;
-    indexPath.hidden = !visible;
+  // A path above the index shows the chosen groups, All › A › Ab, to go back up. With a word
+  // in the search box, it shows the groups the word is in instead.
+  async function renderIndexPath() {
+    const request = ++pathRequest;
+    const groups = showingGroups();
+    const steps = groups ? (groupPath.length ? groupPath : null) : await wordPath(input.value.trim());
+    if (request !== pathRequest) return;
+    indexPath.hidden = !steps;
     indexTools.hidden = indexDictionary.hidden && indexPath.hidden;
-    if (!visible) return;
-    const steps = [{ label: "All" }, ...groupPath.map(({ prefix }) => ({ label: groupLabel(prefix) }))];
-    indexPath.replaceChildren(...steps.map(({ label }, depth) => {
+    if (!steps) return;
+    const labels = ["All", ...steps.map(({ prefix }) => groupLabel(prefix))];
+    indexPath.replaceChildren(...labels.map((label, depth) => {
       const step = document.createElement("button");
       step.type = "button";
       step.textContent = label;
-      if (depth === steps.length - 1) step.setAttribute("aria-current", "true");
-      else step.addEventListener("click", () => showGroupLevel(depth));
+      // The last step of the chosen groups is the one shown. A word's steps all open groups.
+      if (groups && depth === labels.length - 1) step.setAttribute("aria-current", "true");
+      else step.addEventListener("click", () => openGroups(steps.slice(0, depth)));
       return step;
     }));
   }
 
-  // Goes back to the groups `depth` steps from the top.
-  function showGroupLevel(depth) {
-    groupPath.length = depth;
+  // Shows the groups at the end of `path` in the word index, keeping the word that is open.
+  function openGroups(path) {
+    groupPath = path.slice();
+    browseGroups = Boolean(input.value.trim());
     updateSuggestions();
+  }
+
+  // The steps from the top groups to the group that holds `word`, as the groups show them;
+  // null when the index has no groups.
+  async function wordPath(word) {
+    const key = word.toLowerCase();
+    const cached = `${indexFilter}\n${key}`;
+    if (wordPaths.has(cached)) return wordPaths.get(cached);
+    let groups = await fetchGroups("");
+    let steps = null;
+    if (groups.length && groups.filter(([group]) => isLetter(group)).length <= MAX_LETTER_GROUPS) {
+      steps = isLetter(key) ? [] : [{ prefix: "#", words: false }];
+      for (;;) {
+        const prefix = steps.at(-1)?.prefix ?? "";
+        const level = prefix === "#" ? groups.filter(([group]) => !isLetter(group)) : groups;
+        const child = level.find(([group]) => group !== prefix && key.startsWith(group));
+        if (!child) break;
+        // As in the groups, a group with only one group under it is replaced by that one.
+        if (steps.length && level.length === 1) steps.pop();
+        steps.push({ prefix: child[0], words: child[1] <= GROUP_WORDS });
+        if (steps.at(-1).words) break;
+        groups = await fetchGroups(child[0]);
+      }
+    }
+    if (wordPaths.size > 200) wordPaths.clear();
+    wordPaths.set(cached, steps);
+    return steps;
   }
 
   function clearSearch() {
     clearTimeout(suggestTimer);
+    browseGroups = false;
     input.value = "";
     updateSuggestions();
   }
@@ -676,6 +721,8 @@
     if (index < 0) return;
     select(index);
     if (mobile) setReadingMode(true);
+    // While groups from the path are shown, the search box follows the chosen word.
+    if (browseGroups) input.value = suggestions[index];
     lookup(suggestions[index], { keepInput: true });
   });
 
@@ -716,6 +763,7 @@
     showingAbout = false;
     showMobileIndex(false);
     if (!keepInput && input.value.trim() !== word) {
+      browseGroups = false;
       input.value = word;
       updateSuggestions();
     }
@@ -1199,6 +1247,7 @@
   // On phones, typing a new word shows the word index instead of the definitions.
   input.addEventListener("pointerdown", () => showMobileIndex(true));
   input.addEventListener("input", () => {
+    browseGroups = false;
     showMobileIndex(true);
     clearTimeout(suggestTimer);
     suggestTimer = setTimeout(updateSuggestions, 80);
@@ -1245,7 +1294,7 @@
   // Tapping Word index while it is shown goes back to the first word groups.
   showIndex.addEventListener("click", () => {
     if (dictionaryBody.classList.contains("show-word-index") && groupPath.length && !input.value.trim()) {
-      showGroupLevel(0);
+      openGroups([]);
     }
     showMobileIndex(true);
   });

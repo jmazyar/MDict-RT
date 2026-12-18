@@ -735,6 +735,9 @@ body.mobile-app {
 .mobile-app .dict-body.show-word-index .word-index { display: flex; }
 .mobile-app .index-groups { grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 8px; padding: 10px 8px; }
 .mobile-app .index-group { min-height: 58px; }
+.mobile-app .index-tools { padding: 8px 8px 0; }
+.mobile-app .index-path { font-size: 15px; }
+.mobile-app .index-path button { min-height: 36px; padding: 4px 8px; }
 .mobile-app .dict-body.show-word-index .definitions { display: none; }
 .mobile-app .mobile-dictionary-nav {
   display: flex;
