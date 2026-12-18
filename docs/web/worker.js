@@ -121,6 +121,27 @@ function suggest(prefix, limit) {
   return [...words].sort(([a], [b]) => order(a, b)).slice(0, limit).map(([, word]) => word);
 }
 
+// Words before or after `from` in the merged index, in index order. Matches Library::browse.
+function browse(from, forward, limit) {
+  const key = normalize(from);
+  const words = new Map();
+  for (const { index } of dictionaries) {
+    let taken = 0;
+    let i = lowerBound(index, key);
+    if (forward) while (i < index.length && index[i].key === key) i++;
+    else i--;
+    for (; i >= 0 && i < index.length && taken < limit; i += forward ? 1 : -1) {
+      const entry = index[i];
+      if (entry.key && !words.has(entry.key)) {
+        words.set(entry.key, entry.word.trim());
+        taken++;
+      }
+    }
+  }
+  const sorted = [...words].sort(([a], [b]) => order(a, b)).map(([, word]) => word);
+  return forward ? sorted.slice(0, limit) : sorted.slice(-limit);
+}
+
 // Words spelled like `word`, for a word with no entry. Matches the app's Library::similar:
 // at most two missing, extra, or wrong letters or swapped neighbours (one for short words).
 function similar(word, limit) {
@@ -217,6 +238,7 @@ async function readResource(id, path) {
 const commands = {
   open: openLibrary,
   suggest,
+  browse,
   similar,
   lookup: word => {
     const key = normalize(word);

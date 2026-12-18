@@ -35,6 +35,8 @@ BACKEND = """(() => {
   const library = { errors: [], dictionary_order: [], dictionaries: [
     { id: 0, title: "Alpha", file: "a.mdx", entries: 10, resource_files: 0 },
     { id: 1, title: "Beta", file: "b.mdx", entries: 20, resource_files: 1 } ] };
+  // Words for scrolling the word index: w0000 to w0999.
+  const index = Array.from({ length: 1000 }, (_, i) => "w" + String(i).padStart(4, "0"));
   window.opened = [];
   window.reported = [];
   const commands = {
@@ -46,11 +48,21 @@ BACKEND = """(() => {
     choose_files: () => ["/d/a.mdx", "/d/b.mdx"],
     open_folder: ({ path }) => { opened.push(path); return structuredClone(library); },
     open_files: ({ paths }) => { opened.push(paths); return structuredClone(library); },
-    suggest_words: ({ prefix }) => prefix === "zzz" ? [] : ["one", "two", "three"],
+    suggest_words: ({ prefix, limit }) => prefix === "zzz" ? []
+      : prefix.startsWith("w") ? index.filter(word => word.startsWith(prefix)).slice(0, limit)
+      : ["one", "two", "three"],
+    browse_words: ({ from, forward, limit }) => {
+      if (!from.startsWith("w")) return [];
+      const at = index.indexOf(from);
+      return forward ? index.slice(at + 1, at + 1 + limit) : index.slice(Math.max(0, at - limit), at);
+    },
     similar_words: ({ word }) => word === "zzz" ? ["zoo", "zap"] : [],
     lookup_word: ({ word }) => word === "zzz" ? [] : [{ dict_id: 0 }, { dict_id: 1 }],
     external_word: () => options.shared ?? null,
-    focus_startup_lookup: () => true,
+    focus_startup_lookup: ({ always }) => {
+      if (always) document.getElementById("dict-query").focus();
+      return true;
+    },
     selection_changed: ({ text }) => { reported.push(text); },
     save_preferences: () => null,
   };
@@ -166,6 +178,27 @@ def main():
             return b.getBoundingClientRect().top - a.getBoundingClientRect().bottom; })()""")
         check(f"dictionaries are {gap}px apart", gap == 8)
 
+        # The word index scrolls through the whole index in both directions.
+        page.fill("#dict-query", "w05")
+        page.wait_for_timeout(600)
+        words = lambda: page.locator(".word").all_inner_texts()
+        top = lambda: page.evaluate("""(() => { const list = document.getElementById('word-list');
+            const box = list.getBoundingClientRect();
+            return document.elementFromPoint(box.left + 20, box.top + 12)?.textContent; })()""")
+        check("the word index adds the words before the matches", words()[0] == "w0400" and len(words()) == 200)
+        check("and keeps the first match at the top", top() == "w0500")
+        page.focus("#dict-query")
+        page.keyboard.press("ArrowDown")
+        check("Down picks the first match", page.inner_text(".word.selected") == "w0500")
+        page.eval_on_selector("#word-list", "list => list.scrollTop = list.scrollHeight")
+        page.wait_for_timeout(600)
+        check("scrolling down adds the following words", words()[-1] == "w0699")
+        page.eval_on_selector("#word-list", "list => list.scrollTop = 0")
+        page.wait_for_timeout(600)
+        check("scrolling up adds the earlier words", words()[0] == "w0300" and top() == "w0400")
+        page.fill("#dict-query", "")
+        page.wait_for_timeout(600)
+
         # Mobile: the search area, Back, and words sent from other apps.
         page = open_page(mobile=True, saved=True, shared="zebra")
         hidden = lambda: page.evaluate("document.getElementById('tab-dictionary').classList.contains('reading-mode')")
@@ -244,6 +277,8 @@ def main():
         scroll(600)
         check("Back from a definition goes to the word search",
               back() and page.is_visible("#word-list") and not hidden())
+        page.wait_for_timeout(200)
+        check("ready to type", page.evaluate("document.activeElement.id") == "dict-query")
         check("and then leaves the app", back() is False)
         look_up(page, "zzz")
         check("a word with no entry shows the search area", not hidden())

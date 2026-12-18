@@ -38,6 +38,8 @@
   const moveDownButton = document.getElementById("dictionary-order-down");
 
   const SUGGESTION_LIMIT = 200;
+  // Words added to the word index each time it is scrolled near either end.
+  const INDEX_PAGE = 100;
   const dictionaryJumps = document.getElementById("dictionary-jumps");
   const dictionaryBody = document.querySelector(".dict-body");
   const indexDivider = document.getElementById("index-divider");
@@ -71,7 +73,7 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: false, tap_lookup: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false };
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
   const dictionaryFilename = file => filename(file).replace(/\.mdx$/i, "");
@@ -86,7 +88,7 @@
     appearance = {
       dark: value?.dark === true,
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
-      show_filenames: value?.show_filenames === true,
+      show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
@@ -182,11 +184,25 @@
         showWelcome();
       }
     }
-    // From a definition, Back returns to the word search; from there it leaves the app.
-    else if (historyIndex >= 0 && !dictionaryBody.classList.contains("show-word-index")) showMobileIndex(true);
-    else return false;
+    // From a definition, Back returns to the word search, ready to type; from there it
+    // leaves the app.
+    else if (historyIndex >= 0 && !dictionaryBody.classList.contains("show-word-index")) {
+      showMobileIndex(true);
+      focusSearch();
+    } else return false;
     return true;
   };
+
+  // Focuses the search box with the cursor after the last word. In the app the focus
+  // goes through the native view, which opens the keyboard.
+  function focusSearch() {
+    const focused = () => {
+      if (document.activeElement !== input) input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    };
+    if (web) focused();
+    else call("focus_startup_lookup", { always: true }).then(focused, focused);
+  }
 
   // Android calls this for "Look up with MDict-RT" in a text selection menu.
   window.mdictExternalLookup = word => {
@@ -201,7 +217,8 @@
   function placeLibraryControls() {
     const loaded = Boolean(library?.dictionaries.length);
     settingsLibrary.hidden = !loaded;
-    (loaded ? settingsLibrary : dictionaryPanel.querySelector(".topbar")).append(libraryControls);
+    (loaded ? settingsLibrary.querySelector(".settings-library") : dictionaryPanel.querySelector(".topbar"))
+      .append(libraryControls);
     libraryControls.hidden = false;
   }
 
@@ -352,7 +369,7 @@
       return;
     }
     const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT }).catch(() => []);
-    if (request === suggestRequest && prefix === input.value.trim()) renderSuggestions(words);
+    if (request === suggestRequest && prefix === input.value.trim()) renderSuggestions(words, prefix);
   }
 
   function clearSearch() {
@@ -361,16 +378,74 @@
     updateSuggestions();
   }
 
-  function renderSuggestions(words) {
+  function wordButton(word) {
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "word";
+    item.textContent = word;
+    return item;
+  }
+
+  function renderSuggestions(words, prefix = "") {
     suggestions = words;
     selectedIndex = -1;
-    wordList.replaceChildren(...words.map(word => {
-      const item = document.createElement("button");
-      item.type = "button";
-      item.className = "word";
-      item.textContent = word;
-      return item;
-    }));
+    firstMatch = 0;
+    // Without a search, the index starts at its first word. With one, it can also scroll
+    // back to the words before the matches.
+    indexStart = !prefix;
+    indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
+    wordList.replaceChildren(...words.map(wordButton));
+    wordList.scrollTop = 0;
+    watchIndexEdges();
+  }
+
+  // The word index is a window on the whole index: scrolling near either end adds the
+  // neighbouring words, like turning the pages of a printed dictionary.
+  let indexStart = true;
+  let indexEnd = true;
+  let indexLoading = false;
+  // Position of the first search match, after words added before it.
+  let firstMatch = 0;
+  const indexEdges = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      if (entry.target === wordList.firstElementChild && !indexStart) extendIndex(false);
+      else if (entry.target === wordList.lastElementChild && !indexEnd) extendIndex(true);
+    }
+  }, { root: wordList, rootMargin: "400px 0px" });
+
+  function watchIndexEdges() {
+    indexEdges.disconnect();
+    if (wordList.firstElementChild) indexEdges.observe(wordList.firstElementChild);
+    if (wordList.lastElementChild) indexEdges.observe(wordList.lastElementChild);
+  }
+
+  async function extendIndex(forward) {
+    if (indexLoading || !suggestions.length) return;
+    indexLoading = true;
+    const request = suggestRequest;
+    const from = forward ? suggestions[suggestions.length - 1] : suggestions[0];
+    const words = await call("browse_words", { from, forward, limit: INDEX_PAGE }).catch(() => []);
+    indexLoading = false;
+    if (request !== suggestRequest) return;
+    if (words.length < INDEX_PAGE) {
+      if (forward) indexEnd = true;
+      else indexStart = true;
+    }
+    if (forward) {
+      suggestions.push(...words);
+      wordList.append(...words.map(wordButton));
+    } else if (words.length) {
+      // Keep the words on screen in place while earlier ones are added above them.
+      const height = wordList.scrollHeight;
+      suggestions.unshift(...words);
+      wordList.prepend(...words.map(wordButton));
+      wordList.scrollTop += wordList.scrollHeight - height;
+      firstMatch += words.length;
+      if (selectedIndex >= 0) selectedIndex += words.length;
+    }
+    // Observing again also reports an edge that came into view during the request.
+    watchIndexEdges();
   }
   wordList.addEventListener("click", event => {
     const item = event.target.closest(".word");
@@ -393,7 +468,8 @@
 
   function moveSelection(delta) {
     if (!suggestions.length) return;
-    const next = Math.max(0, Math.min(suggestions.length - 1, selectedIndex + delta));
+    const next = selectedIndex < 0 ? firstMatch
+      : Math.max(0, Math.min(suggestions.length - 1, selectedIndex + delta));
     select(next);
     lookup(suggestions[next], { keepInput: true });
   }
@@ -434,7 +510,7 @@
           results = await call("lookup_word", { word: fallback });
           if (request !== lookupRequest) return;
           if (results.length) {
-            if (suggestions[0] === fallback) select(0);
+            if (suggestions[firstMatch] === fallback) select(firstMatch);
             renderDefinitions(fallback, results);
             return;
           }

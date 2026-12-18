@@ -18,7 +18,7 @@ pub(crate) struct Appearance {
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: false, tap_lookup: false }
+        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false }
     }
 }
 
