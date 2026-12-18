@@ -65,7 +65,6 @@ jobs:
       selected: ${{ steps.plan.outputs.selected }}
       desktop: ${{ steps.plan.outputs.desktop }}
       head: ${{ steps.plan.outputs.head }}
-      tag-exists: ${{ steps.plan.outputs.tag-exists }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -129,11 +128,9 @@ jobs:
             elif startswith("windows") or startswith("linux") then . else empty end]' <<< "$selected")"
 
           head="$(git rev-parse HEAD)"
-          tag_exists=false
           if [[ "$mode" != 'Build only' ]]; then
             refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
             if [[ -n "$refs" ]]; then
-              tag_exists=true
               # An annotated tag has a second, peeled ref containing the commit.
               tagged="$(awk '/\^\{\}$/{peeled=$1} {hash=$1} END {print peeled ? peeled : hash}' <<< "$refs")"
               if [[ "$tagged" != "$head" ]]; then
@@ -153,7 +150,6 @@ jobs:
             echo "selected=$selected"
             echo "desktop=$desktop"
             echo "head=$head"
-            echo "tag-exists=$tag_exists"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### $mode: ${tag:-development build}"
@@ -480,8 +476,30 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.plan.outputs.tag }}
           RELEASE_HEAD: ${{ needs.plan.outputs.head }}
-          TAG_EXISTS: ${{ needs.plan.outputs.tag-exists }}
         run: |
+          # Checked again here rather than taken from the plan: the tag may have been pushed by
+          # hand since, for example before re-running this job.
+          tag_args=(--target "$RELEASE_HEAD")
+          refs="$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")"
+          if [[ -n "$refs" ]]; then
+            tagged="$(awk '/\^\{\}$/{peeled=$1} {hash=$1} END {print peeled ? peeled : hash}' <<< "$refs")"
+            if [[ "$tagged" != "$RELEASE_HEAD" ]]; then
+              echo "::error::$RELEASE_TAG points to a different commit than this build (${RELEASE_HEAD::7})."
+              exit 1
+            fi
+            tag_args+=(--verify-tag)
+          else
+            # GitHub does not let a workflow create a tag for a commit whose workflow files differ
+            # from the default branch, as when workflow changes are pushed while this run builds.
+            default="$(gh api "repos/$GH_REPO" --jq .default_branch)"
+            changed="$(gh api "repos/$GH_REPO/compare/$RELEASE_HEAD...$default" \
+              --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(", ")')"
+            if [[ -n "$changed" ]]; then
+              echo "::error::The workflow files on $default ($changed) changed after ${RELEASE_HEAD::7}, so GitHub does not let this run create the tag $RELEASE_TAG. Either run Build/Release again from the latest commit, or push the tag yourself with: git tag $RELEASE_TAG ${RELEASE_HEAD::7} && git push origin $RELEASE_TAG, then use Re-run failed jobs."
+              exit 1
+            fi
+          fi
+
           description="$RUNNER_TEMP/release-description.md"
           tag_notes="$(git for-each-ref \
             --format='%(if:equals=tag)%(objecttype)%(then)%(contents:subject)%0a%0a%(contents:body)%(end)' \
@@ -505,8 +523,6 @@ jobs:
             gh release edit "$RELEASE_TAG" --target "$RELEASE_HEAD"
             id="$(jq -r .databaseId <<< "$release")"
           else
-            tag_args=(--target "$RELEASE_HEAD")
-            if [[ "$TAG_EXISTS" == true ]]; then tag_args+=(--verify-tag); fi
             gh release create "$RELEASE_TAG" "${tag_args[@]}" --draft \
               --title "MDict-RT $RELEASE_TAG" --generate-notes --notes "$(cat "$description")"
             id="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
