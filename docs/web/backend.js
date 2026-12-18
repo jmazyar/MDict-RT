@@ -88,6 +88,7 @@ async function open(folder) {
   if (!selection || selection.folder !== folder) throw new Error("Select the dictionary folder again.");
   const library = await call("open", selection.files);
   current = selection;
+  assetsById.clear();
   const missing_resources = selection.picked
     ? library.dictionaries.filter(item => !item.resource_files).map(item => item.title) : [];
   return { ...library, dictionary_order: readOrder(folder), missing_resources };
@@ -135,7 +136,14 @@ function inlineAsset(value) {
   return /^data:[a-z0-9+.-]+\/[a-z0-9+.-]+[;,]/i.test(value.trim());
 }
 
+// Files already turned into data URLs are reused by later entries of the same dictionary.
+const assetsById = new Map();
 function pageAssets(id) {
+  if (!assetsById.has(id)) assetsById.set(id, dictionaryAssets(id));
+  return assetsById.get(id);
+}
+
+function dictionaryAssets(id) {
   const cache = new Map();
   function asset(value, from = "") {
     if (inlineAsset(value)) return Promise.resolve(value);

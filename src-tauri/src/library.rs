@@ -4,7 +4,7 @@ use crate::mdict::MdictFile;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 /// How deep sub-folders are searched for `.mdx` files.
 const MAX_SCAN_DEPTH: usize = 6;
@@ -43,7 +43,7 @@ pub(crate) fn icon_candidates(archive: &MdictFile, stem: &str) -> Vec<String> {
         if source.starts_with("//") || source.contains(':') {
             return None;
         }
-        let decoded = crate::percent_decode(source).replace('\\', "/");
+        let decoded = crate::protocol::percent_decode(source).replace('\\', "/");
         let path = decoded.trim_start_matches('/').trim_start_matches("./");
         let extension = Path::new(path).extension()?.to_str()?;
         ICON_FORMATS.iter().any(|fmt| extension.eq_ignore_ascii_case(fmt)).then(|| path.to_string())
@@ -57,6 +57,7 @@ pub(crate) fn icon_candidates(archive: &MdictFile, stem: &str) -> Vec<String> {
     paths
 }
 
+#[cfg(desktop)]
 pub(crate) fn bundled_icon(archive: &MdictFile, candidates: &[String]) -> Option<(String, Vec<u8>)> {
     let mut ranks = HashMap::new();
     for (rank, path) in candidates.iter().enumerate() {
@@ -110,6 +111,8 @@ pub struct Library {
     folder: PathBuf,
     dictionaries: Vec<Dictionary>,
     errors: Vec<String>,
+    /// The newest lookup's word and definitions.
+    last_lookup: Mutex<(String, Vec<Definition>)>,
 }
 
 pub fn normalize_word(word: &str) -> String {
@@ -381,6 +384,7 @@ impl Library {
             folder: folder.to_path_buf(),
             dictionaries,
             errors,
+            last_lookup: Mutex::default(),
         }
     }
 
@@ -474,16 +478,29 @@ impl Library {
         words.into_iter().take(limit).map(|(_, (_, _, text))| text.to_string()).collect()
     }
 
-    /// Definitions of `word` from every dictionary that contains it.
+    /// Definitions of `word` from every dictionary that contains it. They are kept until the
+    /// next lookup, because each entry frame then asks for its own definition again.
     pub fn lookup(&self, word: &str) -> Vec<Definition> {
-        self.dictionaries
-            .iter()
-            .enumerate()
-            .filter_map(|(id, _)| self.definition(id, word))
-            .collect()
+        let found: Vec<Definition> = (0..self.dictionaries.len())
+            .filter_map(|id| self.read_definition(id, word))
+            .collect();
+        *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found.clone());
+        found
     }
 
     pub fn definition(&self, id: usize, word: &str) -> Option<Definition> {
+        {
+            let last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
+            if last.0 == word {
+                if let Some(found) = last.1.iter().find(|definition| definition.dict_id == id) {
+                    return Some(found.clone());
+                }
+            }
+        }
+        self.read_definition(id, word)
+    }
+
+    fn read_definition(&self, id: usize, word: &str) -> Option<Definition> {
         let dictionary = self.dictionaries.get(id)?;
         let entries = dictionary.definitions(word, 0, &mut HashSet::new());
         (!entries.is_empty()).then(|| Definition {
@@ -615,11 +632,11 @@ mod tests {
         assert_eq!(library.similar("bananna", 8), ["Banana"]);
         assert_eq!(library.similar("cehrry", 8), ["cherry"]);
         assert!(library.similar("durian", 8).is_empty());
-        let banana = crate::serve_resource(Some(&library), "/0/", Some("entry=Banana"));
+        let banana = crate::protocol::serve_resource(Some(&library), "/0/", Some("entry=Banana"));
         let banana = String::from_utf8(banana.into_body()).unwrap();
         assert!(banana.contains("<img src=./img/a.png>"));
 
-        let page = crate::serve_resource(Some(&library), "/0/", Some("entry=%61pples"));
+        let page = crate::protocol::serve_resource(Some(&library), "/0/", Some("entry=%61pples"));
         assert_eq!(page.status(), 200);
         assert_eq!(page.headers()["Content-Type"], "text/html; charset=utf-8");
         assert_eq!(page.headers()["Cache-Control"], "no-store");
@@ -630,13 +647,13 @@ mod tests {
         assert!(html.contains("<img src=\"img/a.png\">"));
         assert!(html.contains("<script src=\"toggle.js\"></script>"));
         assert_eq!(
-            crate::serve_resource(Some(&library), "/0/", Some("entry=durian")).status(),
+            crate::protocol::serve_resource(Some(&library), "/0/", Some("entry=durian")).status(),
             404
         );
-        let about = crate::serve_resource(Some(&library), "/0/", Some("about"));
+        let about = crate::protocol::serve_resource(Some(&library), "/0/", Some("about"));
         assert_eq!(about.status(), 200);
         assert!(String::from_utf8(about.into_body()).unwrap().contains("4 entries"));
-        assert_eq!(crate::serve_resource(Some(&library), "/1/", Some("about")).status(), 404);
+        assert_eq!(crate::protocol::serve_resource(Some(&library), "/1/", Some("about")).status(), 404);
 
         assert_eq!(library.suggest("ap", 10), vec!["Apple", "apples"]);
         assert_eq!(library.suggest("B", 10), vec!["Banana"]);
@@ -647,7 +664,7 @@ mod tests {
         // Files next to the .mdx take precedence over the .mdd.
         assert_eq!(library.resource(0, "x.css").as_deref(), Some(&b"FILE-CSS"[..]));
         std::fs::write(sub.join("Fruits.2020.css"), b".fruit { color: red; }").unwrap();
-        let stylesheet = crate::serve_resource(Some(&library), "/0/fruits.css", None);
+        let stylesheet = crate::protocol::serve_resource(Some(&library), "/0/fruits.css", None);
         assert_eq!(stylesheet.status(), 200);
         assert_eq!(stylesheet.headers()["Content-Type"], "text/css; charset=utf-8");
         assert_eq!(stylesheet.body(), b".fruit { color: red; }");

@@ -54,7 +54,8 @@ pub struct MdictFile {
     /// Keys sorted by record offset (the order they appear in the file).
     pub keys: Vec<KeyEntry>,
     blocks: Vec<RecordBlock>,
-    #[cfg(not(target_arch = "wasm32"))]
+    /// Key block sizes, used by Dictionary Tools to rebuild an archive.
+    #[cfg(any(desktop, test))]
     key_block_info: Vec<(u8, u64)>,
     total_size: u64,
     stylesheet: HashMap<String, (String, String)>,
@@ -140,7 +141,7 @@ impl MdictFile {
         keys.sort_by_key(|key| key.offset);
         let stylesheet = parse_stylesheet(attributes.get("StyleSheet").map(String::as_str));
 
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(any(desktop, test)))]
         drop(key_block_info);
         Ok(Self {
             source,
@@ -148,7 +149,7 @@ impl MdictFile {
             encoding,
             keys,
             blocks,
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(any(desktop, test))]
             key_block_info,
             total_size,
             stylesheet,
@@ -161,12 +162,12 @@ impl MdictFile {
         self.attributes.get(name).map(String::as_str)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(desktop, test))]
     pub(crate) fn attributes(&self) -> &HashMap<String, String> {
         &self.attributes
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(any(desktop, test))]
     pub(crate) fn block_info(&self) -> Res<(&[(u8, u64)], Vec<(u8, u64)>)> {
         let mut file = File::open(&self.source).map_err(|error| error.to_string())?;
         let mut records = Vec::with_capacity(self.blocks.len());
@@ -431,12 +432,18 @@ fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Re
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn encrypt_key_info(data: &[u8]) -> Vec<u8> {
+/// The key that encrypts a key-block index, derived from its checksum.
+fn key_info_key(data: &[u8]) -> impl AsRef<[u8]> {
     let mut hasher = Ripemd128::new();
     hasher.update(&data[4..8]);
     hasher.update(0x3695u32.to_le_bytes());
-    let key = hasher.finalize();
+    hasher.finalize()
+}
+
+#[cfg(any(desktop, test))]
+pub(crate) fn encrypt_key_info(data: &[u8]) -> Vec<u8> {
+    let key = key_info_key(data);
+    let key = key.as_ref();
     let mut out = data[..8].to_vec();
     let mut previous = 0x36u8;
     for (i, &plain) in data[8..].iter().enumerate() {
@@ -448,10 +455,8 @@ pub(crate) fn encrypt_key_info(data: &[u8]) -> Vec<u8> {
 }
 
 fn decrypt_key_info(data: &[u8]) -> Vec<u8> {
-    let mut hasher = Ripemd128::new();
-    hasher.update(&data[4..8]);
-    hasher.update(0x3695u32.to_le_bytes());
-    let key = hasher.finalize();
+    let key = key_info_key(data);
+    let key = key.as_ref();
 
     let mut out = data[..8].to_vec();
     let mut previous = 0x36u8;

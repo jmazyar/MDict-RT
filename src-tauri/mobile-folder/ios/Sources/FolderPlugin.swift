@@ -48,7 +48,10 @@ private enum SelectionMenu {
               word.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else { return }
         let lookUp = UIAction(title: "Look up") { _ in
             guard let data = try? JSONEncoder().encode(word), let quoted = String(data: data, encoding: .utf8) else { return }
-            webview?.evaluateJavaScript("window.mdictExternalLookup?.(\(quoted)) === true", completionHandler: nil)
+            // The page looks up what is selected now; the reported word is the fallback.
+            webview?.evaluateJavaScript(
+                "(window.mdictLookupSelection?.() || window.mdictExternalLookup?.(\(quoted))) === true",
+                completionHandler: nil)
         }
         builder.insertChild(UIMenu(title: "", options: .displayInline, children: [lookUp]), atStartOfMenu: .root)
     }

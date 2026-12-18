@@ -117,7 +117,7 @@ mod tests {
             ("/0/Test.css", "text/css; charset=utf-8"),
             ("/0/Test.js", "text/javascript; charset=utf-8"),
         ] {
-            let response = crate::serve_resource(Some(&library), path, None);
+            let response = crate::protocol::serve_resource(Some(&library), path, None);
             assert_eq!(response.status(), 200);
             assert_eq!(response.headers()["Content-Type"], mime);
             assert!(!response.body().is_empty());

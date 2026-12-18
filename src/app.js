@@ -10,12 +10,14 @@ const variantInput = document.getElementById("variant");
 const blockNames = ["BMP","ExA","ExB","ExC","ExD","ExE","ExF","ExG","ExH","CMP","SUP","OTH"];
 const enabledBlocks = new Set(blockNames);
 let categories = [];
-let selectedCategory = 0;
 let keyboardGroups = [];
 let debounceTimer;
+let searchRequest = 0;
 
 async function search() {
   const query = queryInput.value.trim();
+  // A slower earlier search must not overwrite the results of a later one.
+  const request = ++searchRequest;
   if (!query) {
     matchesElement.replaceChildren();
     summaryElement.textContent = "Ready";
@@ -27,6 +29,7 @@ async function search() {
     enabledBlocks: [...enabledBlocks],
     limit: 99
   });
+  if (request !== searchRequest) return;
   renderMatches(response.matches, query, response.elapsed_ms);
 }
 
@@ -86,7 +89,6 @@ function splitKeyboardGroups(category) {
 }
 
 function selectCategory(index) {
-  selectedCategory = index;
   document.querySelectorAll(".category").forEach((element, i) =>
     element.classList.toggle("active", i === index)
   );

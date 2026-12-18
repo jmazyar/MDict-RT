@@ -100,6 +100,8 @@ python3 -m http.server 8080 --directory docs
 
 Open `http://localhost:8080`.
 
+`web/build.mjs` adapts the app page for the web. If a change to `src/index.html` means one of its edits no longer applies, the build stops with an error instead of producing a broken site.
+
 ## Dictionary tools
 
 Open **Dictionary Tools** to create or extract MDX and MDD archives.
@@ -122,7 +124,7 @@ pear
 
 ## Build with Docker Compose
 
-Docker and the Compose plugin are the only host build requirements. The container installs Rust, Tauri CLI, and the Linux libraries needed to build; none of those build dependencies need to be installed on the host.
+Docker and the Compose plugin are the only host build requirements. The container installs Rust, Tauri CLI 2.13.0, and the Linux libraries needed to build; none of those build dependencies need to be installed on the host.
 
 The Docker files and browser tests are in the `dev` folder. Run the build from the repository root:
 
@@ -147,6 +149,8 @@ Releases are started by hand only; pushing a tag does not start a build. Open **
 
 With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref. With a blank tag, **Publish release** takes the newest published release and adds one to its last number, so `v0.0.1` is followed by `v0.0.2`. A tag such as `v0.2` sets the native package version to `0.2.0`. For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
 
+Every run also starts a **Tests** job with the Rust unit tests and the browser tests. **Publish release** creates the release only when the tests and all selected builds pass. Rust and Gradle build caches make repeated runs faster.
+
 ### Add release notes with an annotated tag
 
 The workflow creates the tag on the commit it builds. To put your own notes above the download guide, create and push an annotated tag first, then run the workflow from that tag (or from the commit it points to) and enter the same tag. Both short tags such as `v0.2` and full tags such as `v0.2.0` are supported. GitHub also generates a changelog.
@@ -165,9 +169,9 @@ git push origin --delete refs/tags/v0.2.0
 
 ## Android and iOS
 
-The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **Look up with MDict-RT** from the text selection menu, or share text to **Look up with MDict-RT**. On iOS, share text to **MDict-RT** from the Share menu. Inside MDict-RT, long-press a word: on Android the menu starts with **Look up**, **Copy**, and **Select all**, followed by the usual items such as **Share**; on iOS 16 and later it starts with **Look up**. When more than one word is selected, the menu is the usual system menu. Tapping the search box opens the word index. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
+The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the folder into private storage, preserving its subfolders, MDX and MDD files, and sidecar assets such as CSS and JavaScript. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **Look up with MDict-RT** from the text selection menu, or share text to **MDict-RT**. On iOS, share text to **MDict-RT** from the Share menu. Inside MDict-RT, long-press a word: on Android the menu starts with **Look up**, **Copy**, and **Select all**, followed by the usual items such as **Share**; on iOS 16 and later it starts with **Look up**. When more than one word is selected, the menu is the usual system menu. Tapping the search box opens the word index. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
 
-Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Search** or **Word index** to show it again. On Android, the back gesture closes Settings or the word index, returns to the previous word, shows the search area, and then leaves the app. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
+Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Search** or **Word index** to show it again. On Android, the back gesture closes Settings or About, goes from a definition to the word search, and then leaves the app. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
 
 Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `com.dictr.mdictrust` and omit Character Components and Dictionary Tools. The rebrand keeps the existing bundle identifiers and private dictionary storage.
 
@@ -209,7 +213,7 @@ To test the app page and the web version in Chromium, Firefox, and WebKit:
 docker compose -f dev/compose.yaml run --rm browser-tests
 ```
 
-The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
+The release workflow runs both test sets before a release is created. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
 
 To open a shell in the build container:
 
@@ -222,3 +226,18 @@ To remove the image and cached Cargo dependencies:
 ```bash
 docker compose -f dev/compose.yaml down --volumes
 ```
+
+### Project layout
+
+| Path | Contents |
+| --- | --- |
+| `src/` | The app page: `dictionary.js` for the dictionary, `app.js` for Character Components, `archive-tools.js` for Dictionary Tools |
+| `src-tauri/src/lib.rs` | App startup and the commands the page calls |
+| `src-tauri/src/library.rs`, `mdict.rs`, `mdict/` | Opening dictionaries, word lookup, suggestions, and the MDict file reader |
+| `src-tauri/src/protocol.rs` | Serves definitions and dictionary files to the entry frames |
+| `src-tauri/src/settings.rs` | Saved settings: the library, dictionary order, and appearance |
+| `src-tauri/src/entry-frame.html` | The frame each definition is shown in |
+| `src-tauri/mobile-folder/` | Android and iOS code: folder picker, text selection menu, and Back handling |
+| `src-tauri/ios-share/` | The iOS Share extension and the script that adds it to the Xcode project |
+| `web/` | The web version: WebAssembly reader, browser backend, and site build script |
+| `dev/` | Docker files and browser tests |

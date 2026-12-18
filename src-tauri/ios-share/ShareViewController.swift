@@ -21,15 +21,25 @@ class ShareViewController: UIViewController {
 
     private func sharedWord() async -> String? {
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
-        var text = items.lazy.compactMap { $0.attributedContentText?.string }.first
+        var text = items.lazy.compactMap { $0.attributedContentText?.string }.first { !$0.isEmpty }
         for provider in items.flatMap({ $0.attachments ?? [] }) where text == nil {
             if provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
-                text = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) as? String
+                text = await plainText(from: provider)
             }
         }
         let line = text?.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
         let word = String(line.trimmingCharacters(in: .whitespaces).prefix(200))
         return word.isEmpty ? nil : word
+    }
+
+    // Apps share text either as a string or as the text's bytes.
+    private func plainText(from provider: NSItemProvider) async -> String? {
+        let item = try? await provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil)
+        switch item {
+        case let text as String: return text
+        case let data as Data: return String(data: data, encoding: .utf8)
+        default: return nil
+        }
     }
 
     private func lookupURL(for word: String) -> URL? {

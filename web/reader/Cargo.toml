@@ -21,6 +21,10 @@ wasm-bindgen = "=0.2.130"
 web-sys = { version = "0.3.107", features = ["Blob", "FileReaderSync"] }
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
 
+[lints.rust]
+# The shared reader marks desktop-only code with Tauri's `desktop` cfg.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(desktop)'] }
+
 [profile.release]
 lto = "thin"
 strip = "debuginfo"
