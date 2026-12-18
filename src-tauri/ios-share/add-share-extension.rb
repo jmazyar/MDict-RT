@@ -11,6 +11,9 @@ abort "No iOS application target in #{spec_path}" unless app
 bundle = app.dig("settings", "base", "PRODUCT_BUNDLE_IDENTIFIER") || "com.dictr.mdictrust"
 deployment = app["deploymentTarget"] || spec.dig("options", "deploymentTarget", "iOS") || "15.0"
 
+# The extension's version must match the app's, or App Store uploads warn about it.
+versions = %w[CFBundleShortVersionString CFBundleVersion].to_h { |key| [key, app.dig("info", "properties", key)] }.compact
+
 targets["ShareExtension"] = {
   "type" => "app-extension",
   "platform" => "iOS",
@@ -27,7 +30,7 @@ targets["ShareExtension"] = {
           "NSExtensionActivationRule" => { "NSExtensionActivationSupportsText" => true },
         },
       },
-    },
+    }.merge(versions),
   },
   "settings" => {
     "base" => {
@@ -37,7 +40,10 @@ targets["ShareExtension"] = {
     },
   },
 }
-(app["dependencies"] ||= []) << { "target" => "ShareExtension", "embed" => true }
+dependencies = (app["dependencies"] ||= [])
+unless dependencies.any? { |dependency| dependency["target"] == "ShareExtension" }
+  dependencies << { "target" => "ShareExtension", "embed" => true }
+end
 
 File.write(spec_path, spec.to_yaml)
 puts "Added ShareExtension to #{app_name}"

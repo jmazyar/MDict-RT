@@ -95,6 +95,8 @@ def main():
         check("folder and file buttons start in the toolbar",
               not page.evaluate(in_settings) and page.is_visible("#choose-files"))
         page.click("#about-dictionaries")
+        check("the credit is above the About title",
+              page.evaluate("document.querySelector('#definitions > :first-child').className") == "app-credit")
         check("About without dictionaries shows only the credit",
               page.locator("#definitions > *").count() == 2
               and page.inner_text(".app-credit").startswith("MDict-RT is an .mdx/.mdd dictionary tool built with Rust and Tauri v2"))
@@ -231,19 +233,17 @@ def main():
 
         page.click("#show-mobile-search")
         page.click("#show-word-index")
-        check("Back closes the word index", back() and not page.is_visible("#word-list"))
+        check("Back from the word index leaves the app", back() is False and page.is_visible("#word-list"))
+        page.click("#show-mobile-definitions")
         page.click("#open-settings")
         check("Back closes Settings", back() and not page.evaluate("document.getElementById('settings-dialog').open"))
         page.click("#about-dictionaries")
         page.wait_for_timeout(300)
         back()
         check("Back leaves About", headword(page) == "one")
-        back()
-        check("Back returns to the previous word", headword(page) == "three")
-        back(), back(), back(), back()
-        check("Back reaches the first word", headword(page) == "zebra")
         scroll(600)
-        check("Back shows the search area", back() and not hidden())
+        check("Back from a definition goes to the word search",
+              back() and page.is_visible("#word-list") and not hidden())
         check("and then leaves the app", back() is False)
         look_up(page, "zzz")
         check("a word with no entry shows the search area", not hidden())

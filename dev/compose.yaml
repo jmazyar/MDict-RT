@@ -3,7 +3,7 @@
 name: mdict-rt
 
 services:
-  # Builds the Linux app and runs the Rust unit tests.
+  # Builds the Linux app. For the Rust unit tests, run it with: cargo test --manifest-path src-tauri/Cargo.toml
   tauri:
     build:
       # The image needs no project files, so only this folder is sent to Docker.

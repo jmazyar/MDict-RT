@@ -175,7 +175,6 @@
   window.mdictBack = () => {
     if (!selectionMenu.hidden) closeSelectionMenu();
     else if (settingsDialog.open) settingsDialog.close();
-    else if (dictionaryBody.classList.contains("show-word-index")) showMobileIndex(false);
     else if (showingAbout) {
       if (historyIndex >= 0) goHistory(0);
       else {
@@ -183,8 +182,8 @@
         showWelcome();
       }
     }
-    else if (historyIndex > 0) goHistory(-1);
-    else if (dictionaryPanel.classList.contains("reading-mode")) setReadingMode(false);
+    // From a definition, Back returns to the word search; from there it leaves the app.
+    else if (historyIndex >= 0 && !dictionaryBody.classList.contains("show-word-index")) showMobileIndex(true);
     else return false;
     return true;
   };
@@ -352,7 +351,7 @@
       renderSuggestions([]);
       return;
     }
-    const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT });
+    const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT }).catch(() => []);
     if (request === suggestRequest && prefix === input.value.trim()) renderSuggestions(words);
   }
 
@@ -365,20 +364,22 @@
   function renderSuggestions(words) {
     suggestions = words;
     selectedIndex = -1;
-    wordList.replaceChildren();
-    words.forEach((word, index) => {
+    wordList.replaceChildren(...words.map(word => {
       const item = document.createElement("button");
       item.type = "button";
       item.className = "word";
       item.textContent = word;
-      item.addEventListener("click", () => {
-        select(index);
-        if (mobile) setReadingMode(true);
-        lookup(word, { keepInput: true });
-      });
-      wordList.appendChild(item);
-    });
+      return item;
+    }));
   }
+  wordList.addEventListener("click", event => {
+    const item = event.target.closest(".word");
+    const index = item ? [...wordList.children].indexOf(item) : -1;
+    if (index < 0) return;
+    select(index);
+    if (mobile) setReadingMode(true);
+    lookup(suggestions[index], { keepInput: true });
+  });
 
   function select(index) {
     const items = wordList.children;
@@ -420,25 +421,30 @@
     updateHistoryButtons();
 
     const request = ++lookupRequest;
-    let results = await call("lookup_word", { word });
-    if (request !== lookupRequest) return;
-
-    // Resolve the fallback against the requested word, even if the index
-    // still shows results for an empty or earlier search.
-    if (!results.length) {
-      const [fallback] = await call("suggest_words", { prefix: word, limit: 1 });
+    try {
+      let results = await call("lookup_word", { word });
       if (request !== lookupRequest) return;
-      if (fallback && fallback !== word) {
-        results = await call("lookup_word", { word: fallback });
+
+      // Resolve the fallback against the requested word, even if the index
+      // still shows results for an empty or earlier search.
+      if (!results.length) {
+        const [fallback] = await call("suggest_words", { prefix: word, limit: 1 });
         if (request !== lookupRequest) return;
-        if (results.length) {
-          if (suggestions[0] === fallback) select(0);
-          renderDefinitions(fallback, results);
-          return;
+        if (fallback && fallback !== word) {
+          results = await call("lookup_word", { word: fallback });
+          if (request !== lookupRequest) return;
+          if (results.length) {
+            if (suggestions[0] === fallback) select(0);
+            renderDefinitions(fallback, results);
+            return;
+          }
         }
       }
+      renderDefinitions(word, results);
+    } catch (error) {
+      // An unreadable or removed dictionary file must not leave the previous word on screen.
+      if (request === lookupRequest) showMessage(`Could not look up “${word}”`, String(error));
     }
-    renderDefinitions(word, results);
   }
 
   function updateHistoryButtons() {
@@ -507,16 +513,16 @@
     resetDefinitions();
     currentPage = { title, results, query };
     showMobileIndex(false);
-    const heading = document.createElement("h1");
-    heading.className = "headword";
-    heading.textContent = title;
-    definitions.appendChild(heading);
     if (query === "about") {
       const credit = document.createElement("p");
       credit.className = "app-credit";
       credit.textContent = `MDict-RT is an .mdx/.mdd dictionary tool built with Rust and ${web ? "WebAssembly" : "Tauri v2"} by Javad Mazyar.`;
       definitions.appendChild(credit);
     }
+    const heading = document.createElement("h1");
+    heading.className = "headword";
+    heading.textContent = title;
+    definitions.appendChild(heading);
 
     // Without dictionaries, About shows only the credit.
     if (!results.length) return;
@@ -768,7 +774,7 @@
   setupSidebarDivider(dictionariesDivider, dictionaryJumps, "--dictionaries-width", -1);
 
   function openSelectionMenu(text, x, y, source) {
-    if (!/^\S+$/.test(text.trim())) return;
+    if (!isSingleWord(text)) return;
     selectedText = text;
     menuSource = source;
     selectionMenu.hidden = false;
@@ -777,7 +783,11 @@
     lookupSelection.focus({ preventScroll: true });
   }
 
+  // The definition menu offers Look up and Copy for one selected word.
+  const isSingleWord = text => /^\S+$/.test(text?.trim() ?? "");
+
   function closeSelectionMenu(restoreFocus = false) {
+    if (selectionMenu.hidden) return;
     selectionMenu.hidden = true;
     if (restoreFocus) menuSource?.focus({ preventScroll: true });
     menuSource = null;
@@ -788,7 +798,7 @@
     if (event.shiftKey || systemMenu()) return;
     const selection = window.getSelection();
     const text = selection?.toString();
-    if (!/^\S+$/.test(text?.trim() ?? "") || !definitions.contains(selection.anchorNode)) return;
+    if (!isSingleWord(text) || !definitions.contains(selection.anchorNode)) return;
     event.preventDefault();
     openSelectionMenu(text, event.clientX, event.clientY, definitions);
   });
@@ -822,7 +832,8 @@
     const text = getSelection()?.toString() ?? "";
     if (systemMenu() && text.trim()) selectionChanged(null, text);
   });
-  // "Look up" in the Android text selection menu, when the web view has no item of its own.
+  // "Look up" in the phone's text selection menu: on iOS, and on Android when the web
+  // view has no item of its own.
   window.mdictLookupSelection = () => {
     const own = getSelection()?.toString().trim();
     const last = !lastSelection?.frame || lastSelection.frame.isConnected ? lastSelection?.text.trim() : "";
@@ -851,7 +862,9 @@
     if (event.key === "Escape") closeSelectionMenu(true);
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
-      (document.activeElement === lookupSelection ? copySelection : lookupSelection).focus();
+      const items = [...selectionMenu.querySelectorAll("button")];
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      items[(items.indexOf(document.activeElement) + step + items.length) % items.length].focus();
     }
   });
   selectionMenu.addEventListener("focusout", event => {
@@ -894,7 +907,7 @@
     }
   });
   document.addEventListener("keydown", event => {
-    if (!document.getElementById("tab-dictionary").classList.contains("active")) return;
+    if (!dictionaryPanel.classList.contains("active")) return;
     if (event.altKey && event.key === "ArrowLeft") goHistory(-1);
     if (event.altKey && event.key === "ArrowRight") goHistory(1);
   });

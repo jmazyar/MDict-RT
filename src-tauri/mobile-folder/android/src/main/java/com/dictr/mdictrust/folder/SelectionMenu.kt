@@ -42,10 +42,29 @@ class SelectionMenu private constructor(
 
     fun selectionChanged(text: String) {
         selection = text
+        update()
+        // The web view may rebuild its menu just after the selection changes, which drops
+        // the items added here, so the menu is checked again shortly afterwards.
+        activity.window?.decorView?.postDelayed({ update() }, 150)
+    }
+
+    private fun update() {
         val current = mode ?: return
         runCatching {
-            if (!isWord(text)) restore(current) else if (added.isEmpty()) arrange(current)
+            if (!isWord(selection)) {
+                restore(current)
+            } else if (added.isEmpty() || rebuilt(current.menu)) {
+                hidden.clear()
+                added.clear()
+                arrange(current)
+            }
         }
+    }
+
+    // True when the menu no longer holds the items added to it.
+    private fun rebuilt(menu: Menu): Boolean {
+        val items = (0 until menu.size()).map { menu.getItem(it) }
+        return added.any { item -> items.none { it === item } }
     }
 
     override fun onActionModeStarted(mode: ActionMode?) {

@@ -15,19 +15,26 @@ execFileSync("wasm-bindgen", [
   fileURLToPath(wasm),
 ], { stdio: "inherit" });
 
+// Each replacement must match, so a change to the app's page cannot silently break the site.
 let html = await readFile(fromRoot("src/index.html"), "utf8");
-html = html.replace('href="/styles.css"', 'href="./styles.css"')
+for (const [pattern, replacement] of [
+  ['href="/styles.css"', 'href="./styles.css"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.
-  .replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />`)
-  .replace("</head>", '  <link rel="stylesheet" href="./web.css" />\n    <link rel="icon" href="./icon.png" />\n  </head>')
-  .replace(/<nav class="tabs">[\s\S]*?<\/nav>/,
-    '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong></header>')
-  .replace('<button id="choose-files" type="button">Choose files…</button>',
+  ["<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />`],
+  ["</head>", '  <link rel="stylesheet" href="./web.css" />\n    <link rel="icon" href="./icon.png" />\n  </head>'],
+  [/<nav class="tabs">[\s\S]*?<\/nav>/,
+    '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong></header>'],
+  ['<button id="choose-files" type="button">Choose files…</button>',
     '<button id="choose-files" type="button">Choose files…</button>\n' +
     '            <input id="web-folder-input" type="file" webkitdirectory multiple hidden />\n' +
-    '            <input id="web-files-input" type="file" multiple hidden />')
-  .replace('    <script src="/app.js"></script>\n    <script src="/dictionary.js"></script>\n    <script src="/archive-tools.js"></script>',
-    '    <script type="module" src="./backend.js"></script>');
+    '            <input id="web-files-input" type="file" multiple hidden />'],
+  ['    <script src="/app.js"></script>\n    <script src="/dictionary.js"></script>\n    <script src="/archive-tools.js"></script>',
+    '    <script type="module" src="./backend.js"></script>'],
+]) {
+  const replaced = html.replace(pattern, replacement);
+  if (replaced === html) throw new Error(`build.mjs: the app page no longer contains ${pattern}`);
+  html = replaced;
+}
 
 await writeFile(dist("index.html"), html);
 await writeFile(dist(".nojekyll"), "");

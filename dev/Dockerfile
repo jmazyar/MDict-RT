@@ -17,7 +17,7 @@ RUN apt-get update \
         patchelf \
     && rm -rf /var/lib/apt/lists/*
 
-RUN cargo install tauri-cli --locked \
+RUN cargo install tauri-cli --version 2.13.0 --locked \
     && mkdir -p /usr/local/cargo/registry /usr/local/cargo/git \
     && chmod -R a+rwx /usr/local/cargo/registry /usr/local/cargo/git
 

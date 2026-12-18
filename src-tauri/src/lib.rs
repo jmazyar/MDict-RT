@@ -7,12 +7,14 @@ mod library;
 mod mdict;
 #[cfg(any(mobile, test))]
 mod mobile_import;
+mod protocol;
+mod settings;
 
 use library::{Definition, Library, LibraryInfo};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use settings::{Appearance, PortableStorage};
+use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, RwLock};
 use tauri::{AppHandle, Manager, State};
 #[cfg(desktop)]
 use tauri_plugin_dialog::DialogExt;
@@ -27,97 +29,6 @@ fn library() -> Option<Arc<Library>> {
     LIBRARY.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(default)]
-struct Appearance {
-    dark: bool,
-    text_size: u8,
-    show_filenames: bool,
-    /// Tapping a word in a definition looks it up.
-    tap_lookup: bool,
-}
-
-impl Default for Appearance {
-    fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: false, tap_lookup: false }
-    }
-}
-
-#[derive(Default, Serialize, Deserialize)]
-struct Settings {
-    folder: Option<String>,
-    /// Individually chosen `.mdx` files. When present, they are opened instead of `folder`.
-    #[serde(default)]
-    files: Vec<String>,
-    #[serde(default)]
-    dictionary_orders: HashMap<String, Vec<String>>,
-    #[serde(default)]
-    appearance: Appearance,
-}
-
-struct PortableStorage {
-    directory: PathBuf,
-    settings: Mutex<Settings>,
-}
-
-impl PortableStorage {
-    #[cfg(desktop)]
-    fn open_desktop() -> std::io::Result<Self> {
-        let exe = std::env::current_exe()?;
-        // AppImage runs the binary from a read-only mount. Use the launcher's path.
-        #[cfg(target_os = "linux")]
-        let exe = std::env::var_os("APPIMAGE")
-            .map(PathBuf::from)
-            .filter(|path| path.is_absolute())
-            .unwrap_or(exe);
-        let adjacent = exe.with_file_name("M Dict");
-        let mut storage = Self::open(exe.with_file_name("mdict-data"))?;
-        let settings = storage.settings.get_mut().unwrap_or_else(|e| e.into_inner());
-        if settings.folder.is_none() && adjacent.is_dir() {
-            settings.folder = Some(adjacent.to_string_lossy().into_owned());
-        }
-        Ok(storage)
-    }
-
-    fn open(directory: PathBuf) -> std::io::Result<Self> {
-        std::fs::create_dir_all(&directory).map_err(|error| {
-            std::io::Error::new(error.kind(), format!("Could not create {}: {error}", directory.display()))
-        })?;
-        let settings: Settings = match std::fs::read_to_string(directory.join("settings.json")) {
-            Ok(text) => serde_json::from_str(&text)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::default(),
-            Err(error) => return Err(error),
-        };
-        Ok(Self {
-            directory,
-            settings: Mutex::new(settings),
-        })
-    }
-
-    /// Remembers the opened library and returns the dictionary order saved under `key`.
-    fn remember(&self, key: &str, folder: Option<String>, files: Vec<String>) -> Result<Vec<String>, String> {
-        let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        let previous_folder = std::mem::replace(&mut settings.folder, folder);
-        let previous_files = std::mem::replace(&mut settings.files, files);
-        if let Err(error) = self.save(&settings) {
-            settings.folder = previous_folder;
-            settings.files = previous_files;
-            return Err(error);
-        }
-        Ok(settings.dictionary_orders.get(key).cloned().unwrap_or_default())
-    }
-
-    fn save(&self, settings: &Settings) -> Result<(), String> {
-        let text = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
-        let temp = self.directory.join(format!("settings-{}.tmp", std::process::id()));
-        std::fs::write(&temp, text)
-            .and_then(|()| std::fs::rename(&temp, self.directory.join("settings.json")))
-            .map_err(|error| {
-                let _ = std::fs::remove_file(temp);
-                format!("Could not save settings in {}: {error}", self.directory.display())
-            })
-    }
-}
 
 /// The dictionary folder chosen in a previous session, if any.
 #[tauri::command]
@@ -281,7 +192,7 @@ async fn open_folder(
     if library_info.dictionaries.is_empty() {
         return Err(format!("No readable dictionaries in the selected folder. {}", library_info.errors.join("\n")));
     }
-    let dictionary_order = storage.remember(&path, Some(path.clone()), Vec::new())?;
+    let dictionary_order = storage.remember(&order_key(&path), Some(path.clone()), Vec::new())?;
     *LIBRARY.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(loaded));
     Ok(OpenFolderResponse { library: library_info, dictionary_order })
 }
@@ -322,171 +233,51 @@ fn save_preferences(
     }
     let mut settings = storage.settings.lock().unwrap_or_else(|e| e.into_inner());
     let previous_appearance = std::mem::replace(&mut settings.appearance, appearance);
-    let previous_order = folder.as_ref().and_then(|path| settings.dictionary_orders.insert(path.clone(), files));
+    let previous_orders = settings.dictionary_orders.clone();
+    if let Some(key) = folder.as_deref().map(order_key) {
+        // The mobile app has one library, so orders saved for earlier imports are dropped.
+        if cfg!(mobile) {
+            settings.dictionary_orders.retain(|saved, _| *saved == key);
+        }
+        settings.dictionary_orders.insert(key, files);
+    }
     if let Err(error) = storage.save(&settings) {
         settings.appearance = previous_appearance;
-        if let Some(path) = folder {
-            if let Some(order) = previous_order {
-                settings.dictionary_orders.insert(path, order);
-            } else {
-                settings.dictionary_orders.remove(&path);
-            }
-        }
+        settings.dictionary_orders = previous_orders;
         return Err(error);
     }
     Ok(())
 }
 
+/// The name a folder's dictionary order is saved under. Each mobile import is a new
+/// private copy of the folder, so the mobile app keeps a single order.
+fn order_key(folder: &str) -> String {
+    if cfg!(mobile) { "Imported folder".into() } else { folder.into() }
+}
+
 #[tauri::command]
 async fn suggest_words(prefix: String, limit: Option<usize>) -> Vec<String> {
-    library()
-        .map(|lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000)))
-        .unwrap_or_default()
+    in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000))).await
 }
 
 #[tauri::command]
 async fn similar_words(word: String, limit: Option<usize>) -> Vec<String> {
-    library()
-        .map(|lib| lib.similar(&word, limit.unwrap_or(8).min(50)))
-        .unwrap_or_default()
+    in_background(move |lib| lib.similar(&word, limit.unwrap_or(8).min(50))).await
 }
 
 #[tauri::command]
 async fn lookup_word(word: String) -> Vec<Definition> {
-    library().map(|lib| lib.lookup(&word)).unwrap_or_default()
+    in_background(move |lib| lib.lookup(&word)).await
 }
 
-fn percent_decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            let hex = |b: u8| (b as char).to_digit(16);
-            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
-                out.push((high * 16 + low) as u8);
-                i += 3;
-                continue;
-            }
-        }
-        out.push(bytes[i]);
-        i += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
+/// Runs work that reads dictionary files on a blocking thread, keeping the async
+/// command threads free. Without a library, the result is empty.
+async fn in_background<T: Default + Send + 'static>(work: impl FnOnce(&Library) -> T + Send + 'static) -> T {
+    tauri::async_runtime::spawn_blocking(move || library().map(|lib| work(&lib)).unwrap_or_default())
+        .await
+        .unwrap_or_default()
 }
 
-fn mime_type(path: &str) -> &'static str {
-    let extension = path.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
-    match extension.as_str() {
-        "css" => "text/css; charset=utf-8",
-        "js" => "text/javascript; charset=utf-8",
-        "html" | "htm" => "text/html; charset=utf-8",
-        "txt" => "text/plain; charset=utf-8",
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "svg" => "image/svg+xml",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "mp3" => "audio/mpeg",
-        "wav" => "audio/wav",
-        "ogg" | "oga" => "audio/ogg",
-        "m4a" => "audio/mp4",
-        "ttf" => "font/ttf",
-        "otf" => "font/otf",
-        "woff" => "font/woff",
-        "woff2" => "font/woff2",
-        _ => "application/octet-stream",
-    }
-}
-
-// Dictionary scripts run in an opaque-origin frame, with access to local
-// dictionary resources. Keep this policy separate from the app's own CSP.
-const ENTRY_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
-    script-src 'unsafe-inline' mdict: http://mdict.localhost; \
-    style-src 'unsafe-inline' mdict: http://mdict.localhost; \
-    img-src data: blob: mdict: http://mdict.localhost; \
-    font-src data: mdict: http://mdict.localhost; \
-    media-src blob: data: mdict: http://mdict.localhost; \
-    connect-src mdict: http://mdict.localhost; object-src 'none'; form-action 'none'; \
-    base-uri mdict: http://mdict.localhost";
-
-fn entry_document(html: &str) -> String {
-    static ROOT_URL: OnceLock<regex::Regex> = OnceLock::new();
-    static FILE_URL: OnceLock<regex::Regex> = OnceLock::new();
-    // Keep root-relative and legacy file:// resource attributes inside the dictionary.
-    let root_url = ROOT_URL.get_or_init(|| {
-        regex::Regex::new(r#"(?i)(\b(?:src|href)\s*=\s*["'])/([^/])"#).unwrap()
-    });
-    let file_url = FILE_URL.get_or_init(|| {
-        regex::Regex::new(r#"(?i)([\s<](?:src|href|poster|background)\s*=\s*["']?)file:/+"#).unwrap()
-    });
-    let html = root_url.replace_all(html, "${1}${2}");
-    let html = file_url.replace_all(&html, "${1}./");
-    format!(
-        "{}{}{}",
-        include_str!("entry-frame.html"),
-        html,
-        "</body></html>"
-    )
-}
-
-/// Serves `mdict://localhost/<dictionary id>/<resource path>`: files next to
-/// the `.mdx` file first, then resources stored in its `.mdd` files.
-/// A query on the dictionary root serves a definition or About page.
-fn serve_resource(
-    library: Option<&Library>,
-    uri_path: &str,
-    query: Option<&str>,
-) -> tauri::http::Response<Vec<u8>> {
-    let decoded = percent_decode(uri_path.trim_start_matches('/'));
-    let found = decoded.split_once('/').and_then(|(id, path)| {
-        let id = id.parse::<usize>().ok()?;
-        let library = library?;
-        if path.is_empty() {
-            let query = query?;
-            let html = if query == "about" {
-                library.about(id)?
-            } else {
-                let word = percent_decode(query.strip_prefix("entry=")?);
-                library.definition(id, &word)?.html
-            };
-            return Some((
-                entry_document(&html).into_bytes(),
-                "text/html; charset=utf-8",
-            ));
-        }
-        let bytes = library.resource(id, path)?;
-        if audio::is_speex(path) {
-            // Web views cannot play Speex, so convert it to WAV.
-            return match audio::speex_to_wav(&bytes) {
-                Ok(wav) => Some((wav, "audio/wav")),
-                Err(e) => {
-                    eprintln!("{path}: {e}");
-                    None
-                }
-            };
-        }
-        Some((bytes, mime_type(path)))
-    });
-    let builder = tauri::http::Response::builder()
-        .header("Access-Control-Allow-Origin", "*")
-        .header("Content-Security-Policy", ENTRY_CSP)
-        .header("X-Content-Type-Options", "nosniff");
-    match found {
-        Some((bytes, mime)) => builder
-            .status(200)
-            .header("Content-Type", mime)
-            .header(
-                "Cache-Control",
-                if cfg!(mobile) || query.is_some() { "no-store" } else { "max-age=3600" },
-            )
-            .body(bytes),
-        None => builder.status(404).body(Vec::new()),
-    }
-    .unwrap_or_default()
-}
 
 #[tauri::command]
 fn set_window_on_top(_window: tauri::WebviewWindow, _enabled: bool) -> Result<(), String> {
@@ -642,8 +433,8 @@ pub fn run() {
             Ok(())
         })
         .register_asynchronous_uri_scheme_protocol("mdict", |_ctx, request, responder| {
-            std::thread::spawn(move || {
-                responder.respond(serve_resource(
+            tauri::async_runtime::spawn_blocking(move || {
+                responder.respond(protocol::serve_resource(
                     library().as_deref(),
                     request.uri().path(),
                     request.uri().query(),
