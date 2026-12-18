@@ -16,10 +16,10 @@ on:
 permissions:
   contents: read
 
-# github.workflow is the caller's name when Build/Release runs these checks, so a release
-# and a manual run of Checks never cancel each other.
+# A newer manual run of Checks replaces an older one on the same branch. When Build/Release
+# runs these checks (github.workflow is then the caller's name), each run keeps its own.
 concurrency:
-  group: checks-${{ github.workflow }}-${{ github.ref }}
+  group: checks-${{ github.workflow == 'Checks' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -68,6 +68,13 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+
+      # The browsers are downloaded once per Playwright version; their system libraries are
+      # still installed on every run.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1.49.1-${{ runner.os }}
 
       - name: Install the browsers
         run: |
