@@ -307,6 +307,23 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   padding: 8px 6px;
 }
 .index-groups[hidden], .word-list[hidden] { display: none; }
+/* ▲ Earlier words above the word list and ▼ Later words below it. */
+.index-more {
+  flex: none;
+  margin: 6px 6px 0;
+  padding: 5px 8px;
+  border: 1px solid var(--separator);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--link);
+  font-size: 13px;
+  cursor: pointer;
+}
+.index-more + .word-list { padding-top: 4px; }
+.word-list + .index-more { margin: 0 6px 6px; }
+.index-more:hover:not(:disabled) { background: var(--hover); }
+.index-more[hidden] { display: none; }
+.mobile-app .index-more { min-height: 40px; font-size: 15px; }
 .index-group {
   display: flex;
   flex-direction: column;
@@ -333,7 +350,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .word {
   font-size: calc(var(--reading-text-size, 15px) + 1px);
-  position: relative;
   display: block;
   width: 100%;
   padding: 5px 10px;
@@ -344,22 +360,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   cursor: pointer;
 }
 .word > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* The first word of each letter has the letter above it, or # for digits and symbols. */
-.word[data-letter] { margin-top: 30px; }
-.word[data-letter]::before {
-  content: attr(data-letter);
-  position: absolute;
-  top: -25px;
-  right: 2px;
-  left: 2px;
-  padding: 0 8px 2px;
-  border-bottom: 1px solid var(--separator);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 700;
-  line-height: 18px;
-  pointer-events: none;
-}
 .word:hover { background: var(--raised); }
 .word.selected { color: white; background: var(--accent); }
 

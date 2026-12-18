@@ -14,6 +14,8 @@
   const indexDictionary = document.getElementById("index-dictionary");
   const indexPath = document.getElementById("index-path");
   const indexGroups = document.getElementById("index-groups");
+  const earlierWords = document.getElementById("index-earlier");
+  const laterWords = document.getElementById("index-later");
   const definitions = document.getElementById("definitions");
   const folderLabel = document.getElementById("folder-label");
   const statusElement = document.getElementById("dict-status");
@@ -42,8 +44,8 @@
   const moveUpButton = document.getElementById("dictionary-order-up");
   const moveDownButton = document.getElementById("dictionary-order-down");
 
-  const SUGGESTION_LIMIT = 200;
-  // Words added to the word index each time it is scrolled near either end.
+  const SUGGESTION_LIMIT = 100;
+  // Words added to the word index by ▲ Earlier words or ▼ Later words.
   const INDEX_PAGE = 100;
   // A word group with at most this many words lists them instead of smaller groups.
   const GROUP_WORDS = 60;
@@ -84,6 +86,8 @@
   let pathRequest = 0;
   // The path of each word shown, by dictionary filter and word.
   const wordPaths = new Map();
+  // The top word groups, by dictionary filter.
+  const topGroups = new Map();
   let selectedIndex = -1;
   let suggestTimer;
   let suggestRequest = 0;
@@ -291,6 +295,7 @@
       indexFilter = null;
       groupPath = [];
       wordPaths.clear();
+      topGroups.clear();
       fillIndexDictionaries();
       const count = library.dictionaries.length;
       const titles = library.dictionaries
@@ -424,7 +429,18 @@
     return browseGroups || !input.value.trim();
   }
   const isLetter = text => /^\p{L}/u.test(text);
-  const fetchGroups = prefix => call("index_groups", { prefix, dictionary: indexFilter }).catch(() => []);
+  // The top groups need the whole index, so they are kept until other dictionaries are opened.
+  function fetchGroups(prefix) {
+    const fetch = () => call("index_groups", { prefix, dictionary: indexFilter });
+    if (prefix) return fetch().catch(() => []);
+    if (!topGroups.has(indexFilter)) {
+      topGroups.set(indexFilter, fetch().catch(error => {
+        topGroups.delete(indexFilter);
+        return [];
+      }));
+    }
+    return topGroups.get(indexFilter);
+  }
 
   function enterGroup([prefix, count]) {
     groupPath.push({ prefix, words: prefix !== "#" && count <= GROUP_WORDS });
@@ -473,10 +489,10 @@
   function renderGroups(groups, current) {
     suggestions = [];
     selectedIndex = -1;
-    indexEdges.disconnect();
     wordList.replaceChildren();
     wordList.hidden = true;
     indexGroups.hidden = false;
+    updateIndexButtons();
     indexGroups.replaceChildren(...groups.map(([prefix, count]) => {
       const button = document.createElement("button");
       button.type = "button";
@@ -575,36 +591,17 @@
     const item = document.createElement("button");
     item.type = "button";
     item.className = "word";
-    // The inner span shortens long words with "…"; the button itself must not clip,
-    // so that a letter heading can sit above it.
+    // The inner span shortens long words with "…".
     const text = document.createElement("span");
     text.textContent = word;
     item.append(text);
     return item;
   }
 
-  // Groups the word index under letter headings: "A", "B", … and "#" for words starting
-  // with a digit or symbol. Accents are ignored, so "Éclair" is under "E".
-  function letterOf(word) {
-    const [first = ""] = word.trim().normalize("NFD");
-    return /\p{L}/u.test(first) ? first.toLocaleUpperCase() : "#";
-  }
-
-  function markLetters() {
-    let previous = null;
-    for (const item of wordList.children) {
-      const letter = letterOf(item.textContent);
-      if (letter !== previous) item.dataset.letter = letter;
-      else delete item.dataset.letter;
-      previous = letter;
-    }
-  }
-
   // Changes the list without moving the words on screen: the anchor word stays where it is.
   function keepInPlace(anchor, change) {
     const before = anchor?.getBoundingClientRect().top;
     change();
-    markLetters();
     if (anchor?.isConnected) wordList.scrollTop += anchor.getBoundingClientRect().top - before;
   }
 
@@ -612,86 +609,80 @@
     suggestions = words;
     selectedIndex = -1;
     firstMatch = 0;
-    // Without a search, the index starts at its first word. With one, the words before the
-    // matches are added once the list is touched or scrolled, not on every keystroke.
-    indexStart = true;
-    canGoBack = Boolean(prefix);
+    // Without a search, the index starts at its first word.
+    indexStart = !prefix;
     indexEnd = !prefix && words.length < SUGGESTION_LIMIT;
     wordList.hidden = false;
     indexGroups.hidden = true;
     renderIndexPath();
     wordList.replaceChildren(...words.map(wordButton));
-    markLetters();
     wordList.scrollTop = 0;
-    watchIndexEdges();
+    updateIndexButtons();
   }
 
-  // The word index is a window on the whole index: scrolling near either end adds the
-  // neighbouring words, like turning the pages of a printed dictionary. Words far from
-  // view are removed again, so the list stays small.
-  const INDEX_MAX = 600;
+  // The word index is a window on the whole index: ▲ Earlier words and ▼ Later words add
+  // the neighbouring words, like turning the pages of a printed dictionary. Words at the
+  // other end are removed again, so the list stays small.
+  const INDEX_MAX = 300;
   let indexStart = true;
   let indexEnd = true;
-  let canGoBack = false;
   // The search whose words are being added, if any.
   let indexLoading = 0;
   // Position of the first search match, after words added before it.
   let firstMatch = 0;
-  const indexEdges = new IntersectionObserver(entries => {
-    for (const entry of entries) {
-      if (!entry.isIntersecting) continue;
-      if (entry.target === wordList.firstElementChild && !indexStart) extendIndex(false);
-      else if (entry.target === wordList.lastElementChild && !indexEnd) extendIndex(true);
-    }
-  }, { root: wordList, rootMargin: "400px 0px" });
 
-  function watchIndexEdges() {
-    indexEdges.disconnect();
-    if (wordList.firstElementChild) indexEdges.observe(wordList.firstElementChild);
-    if (wordList.lastElementChild) indexEdges.observe(wordList.lastElementChild);
+  function updateIndexButtons() {
+    const list = !wordList.hidden && suggestions.length > 0;
+    earlierWords.hidden = !list || indexStart;
+    laterWords.hidden = !list || indexEnd;
+    earlierWords.disabled = laterWords.disabled = indexLoading !== 0;
   }
+  earlierWords.addEventListener("click", () => extendIndex(false));
+  laterWords.addEventListener("click", () => extendIndex(true));
 
-  function allowGoingBack() {
-    if (!canGoBack) return;
-    canGoBack = false;
-    indexStart = false;
-    watchIndexEdges();
-  }
-  for (const type of ["wheel", "touchstart", "pointerdown"]) {
-    wordList.addEventListener(type, allowGoingBack, { passive: true });
+  // Scrolls the list so that `word` is at its top or bottom edge.
+  function scrollToEdge(word, top) {
+    if (!word?.isConnected) return;
+    const box = wordList.getBoundingClientRect();
+    const item = word.getBoundingClientRect();
+    wordList.scrollTop += top ? item.top - box.top - 6 : item.bottom - box.bottom + 6;
   }
 
   async function extendIndex(forward) {
     const request = suggestRequest;
     if (indexLoading === request || !suggestions.length) return;
     indexLoading = request;
+    updateIndexButtons();
     const from = forward ? suggestions[suggestions.length - 1] : suggestions[0];
     const words = await call("browse_words", { from, forward, limit: INDEX_PAGE, dictionary: indexFilter })
       .catch(() => null);
     if (indexLoading === request) indexLoading = 0;
-    // A failed request is tried again when the edge next comes into view.
-    if (request !== suggestRequest || !words) return;
+    if (request !== suggestRequest || !words) {
+      updateIndexButtons();
+      return;
+    }
     if (words.length < INDEX_PAGE) {
       if (forward) indexEnd = true;
       else indexStart = true;
     }
     if (forward) {
+      // The new words follow the last one shown, which moves to the top.
+      const last = wordList.lastElementChild;
       suggestions.push(...words);
       wordList.append(...words.map(wordButton));
-      markLetters();
       trimIndex(true);
+      if (words.length) scrollToEdge(last, true);
     } else if (words.length) {
-      // Keep the words on screen in place while earlier ones are added above them.
-      keepInPlace(wordList.firstElementChild, () => {
-        suggestions.unshift(...words);
-        wordList.prepend(...words.map(wordButton));
-      });
+      // The new words come before the first one shown, which moves to the bottom.
+      const first = wordList.firstElementChild;
+      suggestions.unshift(...words);
+      wordList.prepend(...words.map(wordButton));
       firstMatch += words.length;
       if (selectedIndex >= 0) selectedIndex += words.length;
       trimIndex(false);
+      scrollToEdge(first, false);
     }
-    // Observing again also reports an edge that came into view during the request.
-    watchIndexEdges();
+    updateIndexButtons();
   }
 
   // Removes words beyond INDEX_MAX from the end away from the one just extended.
@@ -708,7 +699,6 @@
       indexStart = false;
     } else {
       for (let i = 0; i < excess; i++) wordList.lastElementChild.remove();
-      markLetters();
       suggestions.length = INDEX_MAX;
       if (selectedIndex >= INDEX_MAX) selectedIndex = -1;
       indexEnd = false;
@@ -738,9 +728,11 @@
 
   // Holding an arrow key moves through the list at once and looks up where it stops.
   let moveTimer;
-  function moveSelection(delta) {
+  async function moveSelection(delta) {
     if (!suggestions.length) return;
-    if (selectedIndex === 0 && delta < 0) allowGoingBack();
+    // Moving past either end adds the next words, as ▲ and ▼ do.
+    if (selectedIndex === 0 && delta < 0 && !indexStart) await extendIndex(false);
+    else if (selectedIndex === suggestions.length - 1 && delta > 0 && !indexEnd) await extendIndex(true);
     const last = suggestions.length - 1;
     const next = selectedIndex < 0 ? Math.max(0, Math.min(last, firstMatch))
       : Math.max(0, Math.min(last, selectedIndex + delta));

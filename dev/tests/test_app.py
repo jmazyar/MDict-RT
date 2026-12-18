@@ -193,38 +193,47 @@ def main():
         page.wait_for_timeout(500)
         check("the search button looks up the word", headword(page) == "two")
 
-        # The word index scrolls through the whole index in both directions.
+        # The word index goes through the whole index both ways with ▲ Earlier words and ▼ Later words.
         page.fill("#dict-query", "w05")
         page.wait_for_timeout(600)
         words = lambda: page.locator(".word").all_inner_texts()
-        top = lambda: page.evaluate("""(() => { const list = document.getElementById('word-list');
-            const box = list.getBoundingClientRect();
-            return document.elementFromPoint(box.left + 20, box.top + 45)?.textContent; })()""")
-        check("a search starts the word index at the first match", words()[0] == "w0500")
-        check("the first word has its letter above it",
-              page.eval_on_selector(".word", "item => item.dataset.letter") == "W"
-              and page.eval_on_selector_all(".word[data-letter]", "items => items.length") == 1)
-        page.dispatch_event("#word-list", "wheel")
-        page.wait_for_timeout(600)
-        check("touching the list adds the words before the matches", words()[0] == "w0400" and len(words()) == 200)
-        check("and keeps the first match at the top", top() == "w0500")
+        at = lambda edge: page.evaluate("""edge => { const box = document.getElementById('word-list').getBoundingClientRect();
+            return document.elementFromPoint(box.left + 20, edge === 'top' ? box.top + 15 : box.bottom - 15)?.textContent; }""", edge)
+        def more(button):
+            page.click(button)
+            page.wait_for_timeout(400)
+        check("a search starts the word index at the first match", words()[0] == "w0500" and len(words()) == 100)
+        check("with ▲ and ▼ for the words around it", page.is_visible("#index-earlier") and page.is_visible("#index-later"))
         page.focus("#dict-query")
         page.keyboard.press("ArrowDown")
         check("Down picks the first match", page.inner_text(".word.selected") == "w0500")
-        page.eval_on_selector("#word-list", "list => list.scrollTop = list.scrollHeight")
+        more("#index-earlier")
+        check("▲ adds the words before", words()[0] == "w0400" and len(words()) == 200)
+        check("and shows them above the first word", at("bottom") == "w0500"
+              and page.inner_text(".word.selected") == "w0500")
+        more("#index-later")
+        check("▼ adds the words after", words()[-1] == "w0699" and len(words()) == 300)
+        check("and shows them below the last word", at("top") == "w0599")
+        more("#index-later")
+        check("the word index stays small", words()[0] == "w0500" and words()[-1] == "w0799" and at("top") == "w0699")
+        for _ in range(10):
+            if not page.is_visible("#index-later"):
+                break
+            more("#index-later")
+        check(f"▼ goes to the end of the index ({len(words())} words)",
+              len(words()) <= 300 and words()[-1] == "w0999" and not page.is_visible("#index-later"))
+        for _ in range(15):
+            if not page.is_visible("#index-earlier"):
+                break
+            more("#index-earlier")
+        check("and ▲ to its start", len(words()) <= 300 and words()[0] == "w0000"
+              and not page.is_visible("#index-earlier") and page.is_visible("#index-later"))
+        page.fill("#dict-query", "w05")
         page.wait_for_timeout(600)
-        check("scrolling down adds the following words", words()[-1] == "w0699")
-        page.eval_on_selector("#word-list", "list => list.scrollTop = 0")
-        page.wait_for_timeout(600)
-        check("scrolling up adds the earlier words", words()[0] == "w0300" and top() == "w0400")
-        for _ in range(8):
-            page.eval_on_selector("#word-list", "list => list.scrollTop = list.scrollHeight")
-            page.wait_for_timeout(300)
-        check(f"the word index stays small ({len(words())} words)", len(words()) <= 600 and words()[-1] == "w0999")
-        for _ in range(8):
-            page.eval_on_selector("#word-list", "list => list.scrollTop = 0")
-            page.wait_for_timeout(300)
-        check("and words removed earlier come back", len(words()) <= 600 and words()[0] == "w0000")
+        page.keyboard.press("ArrowDown")
+        page.keyboard.press("ArrowUp")
+        page.wait_for_timeout(400)
+        check("Up from the first word adds the earlier words", page.inner_text(".word.selected") == "w0499")
         page.fill("#dict-query", "")
         page.wait_for_timeout(600)
 
