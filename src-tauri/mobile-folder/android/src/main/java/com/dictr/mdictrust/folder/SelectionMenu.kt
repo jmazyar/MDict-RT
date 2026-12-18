@@ -40,6 +40,9 @@ class SelectionMenu private constructor(
     // Items hidden and added for the current menu, so a longer selection can restore it.
     private val hidden = mutableListOf<MenuItem>()
     private val added = mutableListOf<MenuItem>()
+    // The menu items and selection last handled, so unchanged frames are skipped quickly.
+    private var seen: List<MenuItem> = emptyList()
+    private var seenWord: Boolean? = null
 
     fun selectionChanged(text: String) {
         selection = text
@@ -62,8 +65,7 @@ class SelectionMenu private constructor(
         if (mode?.type != ActionMode.TYPE_FLOATING) return
         val watching = this.mode != null
         this.mode = mode
-        hidden.clear()
-        added.clear()
+        forget()
         update()
         if (!watching) Choreographer.getInstance().postFrameCallback(frameCheck)
     }
@@ -71,34 +73,41 @@ class SelectionMenu private constructor(
     override fun onActionModeFinished(mode: ActionMode?) {
         if (mode === this.mode) {
             this.mode = null
-            hidden.clear()
-            added.clear()
+            forget()
             Choreographer.getInstance().removeFrameCallback(frameCheck)
         }
         original.onActionModeFinished(mode)
     }
 
+    private fun forget() {
+        hidden.clear()
+        added.clear()
+        seen = emptyList()
+        seenWord = null
+    }
+
     private fun update() {
         val current = mode ?: return
         runCatching {
-            val menu = current.menu
-            if (rebuilt(menu)) {
+            val items = items(current.menu)
+            val word = isWord(selection)
+            if (word == seenWord && items.size == seen.size && items.indices.all { items[it] === seen[it] }) {
+                return@runCatching
+            }
+            // A rebuilt menu no longer holds the items added to it.
+            if (added.any { item -> items.none { it === item } }) {
                 hidden.clear()
                 added.clear()
             }
-            if (isWord(selection) && !editable(menu)) {
-                if (added.isEmpty()) arrange(current)
+            if (word && !editable(items)) {
+                if (added.isEmpty()) arrange(current, items)
             } else {
                 restore(current)
-                hideOwnItem(current)
+                hideOwnItem(current, items)
             }
+            seen = items(current.menu)
+            seenWord = word
         }
-    }
-
-    // True when the menu no longer holds the items added to it.
-    private fun rebuilt(menu: Menu): Boolean {
-        val items = items(menu)
-        return added.any { item -> items.none { it === item } }
     }
 
     private fun items(menu: Menu) = (0 until menu.size()).map { menu.getItem(it) }
@@ -107,23 +116,22 @@ class SelectionMenu private constructor(
         runCatching { activity.resources.getResourceEntryName(item.itemId) }.getOrDefault("")
 
     // Menus for editable text, such as the search box, have Paste or Cut.
-    private fun editable(menu: Menu) = items(menu).any {
+    private fun editable(items: List<MenuItem>) = items.any {
         it.itemId == android.R.id.paste || it.itemId == android.R.id.cut ||
-            name(it).contains("paste") || name(it).endsWith("cut")
+            name(it).let { name -> name.contains("paste") || name.endsWith("cut") }
     }
 
     private fun isOwnItem(item: MenuItem) = item.intent?.component?.packageName == activity.packageName
 
-    private fun hideOwnItem(mode: ActionMode) {
-        val own = items(mode.menu).filter { it.isVisible && isOwnItem(it) && it !in added }
+    private fun hideOwnItem(mode: ActionMode, items: List<MenuItem>) {
+        val own = items.filter { it.isVisible && isOwnItem(it) && it !in added }
         if (own.isEmpty()) return
         own.forEach { it.isVisible = false }
         mode.invalidateContentRect()
     }
 
-    private fun arrange(mode: ActionMode) {
+    private fun arrange(mode: ActionMode, items: List<MenuItem>) {
         val menu = mode.menu
-        val items = items(menu)
         // Copies hidden by an earlier arrangement stay in the menu, so visible items come first.
         val visibleFirst = items.sortedByDescending { it.isVisible }
         val ownLookUp = visibleFirst.firstOrNull { isOwnItem(it) }

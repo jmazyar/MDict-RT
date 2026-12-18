@@ -171,7 +171,9 @@ fn data() -> &'static Dataset {
     DATA.get_or_init(Dataset::load)
 }
 
-#[tauri::command]
+// `async` runs these off the main thread, so a search or the first load of the data
+// does not freeze the window.
+#[tauri::command(async)]
 pub(crate) fn search_components(
     query: String,
     variant: bool,
@@ -266,12 +268,12 @@ pub(crate) fn search_components(
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn get_keyboard() -> Vec<KeyboardCategory> {
     data().keyboard.clone()
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub(crate) fn decompose(word: String) -> String {
     let dataset = data();
     dataset.minimum_components(&word)
