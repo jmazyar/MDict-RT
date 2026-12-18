@@ -24,8 +24,14 @@ const BLOCK_CACHE_SIZE: usize = 16;
 /// A cached record block. Requests for a block that is still being read wait for that
 /// read instead of reading and decompressing it again.
 type BlockSlot = Arc<OnceLock<Result<Arc<Vec<u8>>, String>>>;
-/// Upper bound for a single record, to guard against corrupt files.
+/// Upper bound for a single record or block, to guard against corrupt files. Phones and
+/// browsers have less memory to spare.
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+pub(crate) const MAX_RECORD_SIZE: u64 = 64 * 1024 * 1024;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 pub(crate) const MAX_RECORD_SIZE: u64 = 256 * 1024 * 1024;
+/// Upper bound for all the headwords of one file together, after decompression.
+pub(crate) const MAX_KEY_DATA: u64 = 4 * MAX_RECORD_SIZE;
 
 pub struct KeyEntry {
     pub offset: u64,
@@ -207,7 +213,8 @@ impl MdictFile {
     }
 
     fn read_range(&self, start: u64, end: u64) -> Res<Vec<u8>> {
-        let mut out = Vec::with_capacity((end - start) as usize);
+        let mut out = Vec::new();
+        reserve(&mut out, (end - start) as usize)?;
         let mut pos = start;
         while pos < end {
             let index = self
@@ -335,7 +342,9 @@ fn read_legacy_index(
     let mut keys = Vec::new();
     let mut pos = 0usize;
     let mut key_block_info = Vec::with_capacity(key_block_sizes.len());
+    let mut key_total = 0;
     for (compressed, decompressed) in key_block_sizes {
+        add_key_data(&mut key_total, decompressed)?;
         let end = pos
             .checked_add(compressed as usize)
             .filter(|end| *end <= key_data.len())
@@ -371,8 +380,12 @@ fn read_legacy_index(
             decompressed_offset,
             decompressed_size,
         });
-        file_offset += compressed_size;
-        decompressed_offset += decompressed_size;
+        file_offset = file_offset
+            .checked_add(compressed_size)
+            .ok_or("record block offsets overflow")?;
+        decompressed_offset = decompressed_offset
+            .checked_add(decompressed_size)
+            .ok_or("record block offsets overflow")?;
     }
 
     Ok(ArchiveIndex { keys, blocks, key_block_info, total_size: decompressed_offset })
@@ -403,11 +416,29 @@ fn read_array<const N: usize>(reader: &mut impl Read) -> Res<[u8; N]> {
     Ok(buf)
 }
 
+/// Makes room for `len` more bytes, or fails when the memory is not available: a failed
+/// allocation would otherwise end the app.
+fn reserve(buf: &mut Vec<u8>, len: usize) -> Res<()> {
+    buf.try_reserve_exact(len)
+        .map_err(|_| "not enough memory to read this dictionary".into())
+}
+
+/// Counts a key block towards MAX_KEY_DATA.
+pub(crate) fn add_key_data(total: &mut u64, decompressed: u64) -> Res<()> {
+    *total = total.saturating_add(decompressed);
+    if *total > MAX_KEY_DATA {
+        return Err("the headword index is too large".into());
+    }
+    Ok(())
+}
+
 fn read_vec(reader: &mut impl Read, len: u64, file_len: u64) -> Res<Vec<u8>> {
     if len > file_len {
         return Err("file is truncated or corrupt".into());
     }
-    let mut buf = vec![0u8; len as usize];
+    let mut buf = Vec::new();
+    reserve(&mut buf, len as usize)?;
+    buf.resize(len as usize, 0);
     reader
         .read_exact(&mut buf)
         .map_err(|e| format!("unexpected end of file: {e}"))?;
@@ -450,8 +481,16 @@ fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Re
     }
     match codec {
         0 => Ok(payload.to_vec()),
-        1 => lzokay_native::decompress_all(payload, Some(decompressed_size))
-            .map_err(|e| format!("LZO decompression failed: {e}")),
+        1 => {
+            // Even long runs of one byte shrink at most about 255 to 1 in LZO, so a larger
+            // declared size is damage, not data.
+            if decompressed_size / 1024 > payload.len() {
+                return Err("declared block size does not match its data".into());
+            }
+            reserve(&mut Vec::new(), decompressed_size)?;
+            lzokay_native::decompress_all(payload, Some(decompressed_size))
+                .map_err(|e| format!("LZO decompression failed: {e}"))
+        }
         2 => zlib(payload),
         other => Err(format!("unknown compression type {other}")),
     }
@@ -826,6 +865,18 @@ mod tests {
     fn reads_v2_mdd() {
         let options = Options { v2: true, utf16: true, encrypt_index: false, compression: 2, title: "Res" };
         roundtrip(options, true);
+    }
+
+    #[test]
+    fn refuses_sizes_that_only_a_damaged_file_declares() {
+        // LZO cannot inflate 10 bytes to 1 MB, so the block is not allocated.
+        assert!(decompress_payload(1, &[0; 10], 1 << 20).is_err());
+        assert!(decompress_payload(0, b"abc", (MAX_RECORD_SIZE + 1) as usize).is_err());
+        let mut total = 0;
+        assert!(add_key_data(&mut total, MAX_KEY_DATA).is_ok());
+        assert!(add_key_data(&mut total, 1).is_err());
+        let mut buf = Vec::new();
+        assert!(reserve(&mut buf, usize::MAX).is_err());
     }
 
     #[test]

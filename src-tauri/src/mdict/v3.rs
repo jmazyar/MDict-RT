@@ -2,8 +2,8 @@
 //! own blocks, so lookup does not need to load the redundant index sections.
 
 use super::{
-    decompress_payload, read_array, read_vec, split_keys, ArchiveIndex, RecordBlock, Res,
-    MAX_RECORD_SIZE,
+    add_key_data, decompress_payload, read_array, read_vec, split_keys, ArchiveIndex, RecordBlock,
+    Res, MAX_RECORD_SIZE,
 };
 use encoding_rs::UTF_8;
 use ripemd::{Digest, Ripemd128};
@@ -104,7 +104,9 @@ pub(super) fn read_index(
     let record_section = record_section.ok_or("missing MDict 3.0 record data")?;
     let mut keys = Vec::new();
     let mut key_block_info = Vec::new();
+    let mut key_total = 0;
     visit_blocks(reader, key_section, |reader, block| {
+        add_key_data(&mut key_total, block.decompressed_size)?;
         let raw = read_vec(reader, block.compressed_size, block.compressed_size)?;
         let data = decoder.decode(&raw, block.decompressed_size as usize)?;
         split_keys(&data, 8, false, UTF_8, &mut keys)?;

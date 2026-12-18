@@ -13,20 +13,24 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
   <a href="https://jmazyar.github.io/MDict-RT/"><img alt="Open in your browser" src="https://img.shields.io/badge/Open%20in%20your%20browser-654FF0?style=for-the-badge&logo=webassembly&logoColor=white"></a>
 </p>
 
-![MDict-RT on the desktop, showing a word from three dictionaries](docs/screenshots/desktop.png)
-
 <p align="center">
-  <img src="docs/screenshots/phone.png" width="200" alt="A definition on a phone">
-  <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
-  <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
+  <img src="docs/screenshots/desktop.png" height="360" alt="MDict-RT on the desktop, showing a word from three dictionaries">
+  <img src="docs/screenshots/phone.png" height="360" alt="A definition on a phone">
 </p>
 
 <details>
 <summary>More screenshots</summary>
 
-![The dark theme on the desktop](docs/screenshots/desktop-dark.png)
-
-![Settings](docs/screenshots/settings.png)
+<p align="center">
+  <img src="docs/screenshots/desktop-dark.png" width="720" alt="The dark theme on the desktop">
+</p>
+<p align="center">
+  <img src="docs/screenshots/settings.png" width="720" alt="Settings">
+</p>
+<p align="center">
+  <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
+  <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
+</p>
 
 </details>
 
@@ -69,7 +73,7 @@ If you have an `M Dict` folder next to the executable, the app opens it the firs
 
 1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
 2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
-3. Type a word. Matching headwords appear in the word index on the left; press Enter or the blue search button, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. The ← and → buttons at the left of the search box go back and forward through the words you looked up.
+3. Type a word. The word list on the left shows the headwords that start with what you type; press Enter or the blue search button, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Typing always wins: a word you were moving to with the arrow keys is not looked up once you type. Clicking into the search box edits it as usual. The ← and → buttons at the left of the search box go back and forward through the words you looked up.
 
 Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
 
@@ -86,15 +90,15 @@ Your choice is remembered and reopened on the next start. Once dictionaries are 
 - Use **Always on top** to keep the window above other windows. **Hide to tray** hides the window. Click the tray icon to bring it back. The tray menu also has **Show MDict-RT** and **Quit**.
 - Entries can use inline scripts and styles, plus local dictionary resources, for controls such as expandable sections.
 
-MDict-RT reads MDX dictionaries and MDD resource archives in MDict 1.x, 2.x, and 3.0 formats. The reader supports zlib, LZO, uncompressed blocks, and built-in index and block encryption. Dictionaries that require a registration code remain unsupported. Dictionary Tools creates archives in MDict 2.0 format.
+MDict-RT reads MDX dictionaries and MDD resource archives in MDict 1.x, 2.x, and 3.0 formats. The reader supports zlib, LZO, uncompressed blocks, and built-in index and block encryption. Dictionaries that require a registration code remain unsupported. A damaged file is reported instead of being read: single blocks and records are limited to 256 MB on the desktop and 64 MB on phones and in the web version, and a file's headwords to four times that. Dictionary Tools creates archives in MDict 2.0 format.
 
 The **Character Components** tab contains the built-in Chinese character component search: pick components from the on-screen keyboard, or type them, to find characters that contain them.
 
 ### Word index
 
-- **Word groups:** with an empty search box, the index shows groups instead of a list: **#** for words that start with a digit or symbol, then one group for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …). A group with 60 words or fewer lists its words. An index with more than 80 first letters, as in Chinese, stays a plain list.
-- **Path:** the path above the index, such as **All › A › Ab**, shows the groups you chose; choose a step to go back up. While a word is open or typed, the path shows the groups that word is in. Choose a step to see that group without closing the word. Typing or following a link goes back to the list.
-- **Word list:** the list is a window on the whole index. **▲ Earlier words** above it and **▼ Later words** below it add the 100 words before or after, as do the Up and Down keys past either end. The list keeps at most 300 words.
+- **Word groups:** with an empty search box, the index shows groups instead of a list: **#** for words that start with a digit or symbol, then one group for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …). A group with 50 words or fewer lists its words. This works the same with **All dictionaries** as with one. An index with more than 400 first letters, as in Chinese, stays a plain list.
+- **Path:** the path above the index, such as **All › A › Ab**, shows the groups you chose; choose a step to go back up. While a word is open, the path shows the groups that word is in; while you type, it is hidden. Choose a step to see that group without closing the word. Typing or following a link goes back to the list.
+- **Word list:** the list shows 50 words of the whole index at a time. **▲** above it shows the 50 words before them and **▼** below it the 50 after, like turning pages; so do the Up and Down keys past either end.
 - **Words from:** when more than one dictionary is loaded, this menu above the index limits the groups and the list to one dictionary, to go through its entries one by one. That dictionary's definition is then shown first.
 
 ## Web version
