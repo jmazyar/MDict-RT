@@ -100,6 +100,7 @@ const methods = {
   saved_folder: () => null,
   open_folder: ({ path }) => open(path),
   suggest_words: ({ prefix, limit }) => call("suggest", prefix, limit),
+  browse_words: ({ from, forward, limit }) => call("browse", from, forward, limit ?? 100),
   similar_words: ({ word, limit }) => call("similar", word, limit ?? 8),
   lookup_word: ({ word }) => call("lookup", word),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),

@@ -128,6 +128,10 @@ def main():
             page.click(".spelling-suggestions >> text=apple")
             page.wait_for_timeout(1000)
             check("choosing a similar word looks it up", page.inner_text(".headword") == "apple")
+            browse = lambda word, forward: page.evaluate(
+                "([from, forward]) => mdictWeb.invoke('browse_words', { from, forward, limit: 5 })", [word, forward])
+            check("the word index scrolls both ways",
+                  browse("apple", True) == ["pear"] and browse("pear", False) == ["apple"] and browse("pear", True) == [])
             look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")

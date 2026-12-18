@@ -54,28 +54,34 @@ fn is_mobile_app() -> bool {
 }
 
 /// Focuses the lookup field through the native webview so the keyboard can open.
+/// At startup this is skipped when something else already has focus; with `always`,
+/// as after Back, the field is focused anyway.
 #[cfg(mobile)]
 #[tauri::command]
-async fn focus_startup_lookup(window: tauri::WebviewWindow) -> Result<(), String> {
-    const FOCUS: &str = r#"(() => {
+async fn focus_startup_lookup(window: tauri::WebviewWindow, always: Option<bool>) -> Result<(), String> {
+    let script = format!(
+        r#"(() => {{
         const field = document.getElementById("dict-query");
         if (!field || document.getElementById("choose-folder").disabled ||
-            (document.activeElement !== document.body && document.activeElement !== field)) {
+            (!{always} && document.activeElement !== document.body && document.activeElement !== field)) {{
             return false;
-        }
+        }}
         field.focus();
         return document.activeElement === field;
-    })()"#;
+    }})()"#,
+        always = always.unwrap_or(false)
+    );
+    let script = script.as_str();
 
     #[cfg(target_os = "android")]
     {
-        tauri_plugin_mdict_folder::focus_lookup(window.app_handle(), FOCUS)
+        tauri_plugin_mdict_folder::focus_lookup(window.app_handle(), script)
             .await
             .map(|_| ())
     }
     #[cfg(target_os = "ios")]
     {
-        window.eval(FOCUS).map_err(|error| error.to_string())
+        window.eval(script).map_err(|error| error.to_string())
     }
 }
 
@@ -258,6 +264,12 @@ fn order_key(folder: &str) -> String {
 #[tauri::command]
 async fn suggest_words(prefix: String, limit: Option<usize>) -> Vec<String> {
     in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000))).await
+}
+
+/// Words before or after `from` in the word index, for scrolling it.
+#[tauri::command]
+async fn browse_words(from: String, forward: bool, limit: Option<usize>) -> Vec<String> {
+    in_background(move |lib| lib.browse(&from, forward, limit.unwrap_or(100).min(500))).await
 }
 
 #[tauri::command]
@@ -475,6 +487,7 @@ pub fn run() {
             get_appearance,
             save_preferences,
             suggest_words,
+            browse_words,
             similar_words,
             lookup_word,
             set_window_on_top,

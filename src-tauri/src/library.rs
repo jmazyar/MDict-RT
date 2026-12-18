@@ -440,6 +440,39 @@ impl Library {
             .collect()
     }
 
+    /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
+    /// after it, or with `forward` false the ones before it. Used to scroll the word index.
+    pub fn browse(&self, from: &str, forward: bool, limit: usize) -> Vec<String> {
+        let from = normalize_word(from);
+        let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
+        for dictionary in &self.dictionaries {
+            let index = &dictionary.index;
+            let words: Box<dyn Iterator<Item = &(String, u32)> + '_> = if forward {
+                Box::new(index[index.partition_point(|(key, _)| key.as_str() <= from.as_str())..].iter())
+            } else {
+                Box::new(index[..index.partition_point(|(key, _)| key.as_str() < from.as_str())].iter().rev())
+            };
+            let mut taken = 0;
+            for (key, i) in words {
+                if taken >= limit {
+                    break;
+                }
+                if !key.is_empty() && !merged.contains_key(key.as_str()) {
+                    merged.insert(key.as_str(), &dictionary.mdx.keys[*i as usize].text);
+                    taken += 1;
+                }
+            }
+        }
+        let words = merged.into_values().map(|word| word.trim().to_string());
+        if forward {
+            words.take(limit).collect()
+        } else {
+            let mut words: Vec<_> = words.rev().take(limit).collect();
+            words.reverse();
+            words
+        }
+    }
+
     /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
     /// two missing, extra, or wrong letters or swapped neighbours (one for short words).
     /// Closer spellings come first, then words found in more dictionaries.
@@ -658,6 +691,11 @@ mod tests {
         assert_eq!(library.suggest("ap", 10), vec!["Apple", "apples"]);
         assert_eq!(library.suggest("B", 10), vec!["Banana"]);
         assert_eq!(library.suggest("", 3), vec!["Apple", "apples", "Banana"]);
+        assert_eq!(library.browse("apples", true, 10), vec!["Banana", "cherry"]);
+        assert_eq!(library.browse("Banana", true, 1), vec!["cherry"]);
+        assert_eq!(library.browse("cherry", false, 2), vec!["apples", "Banana"]);
+        assert_eq!(library.browse("bz", false, 10), vec!["Apple", "apples", "Banana"]);
+        assert!(library.browse("apple", false, 10).is_empty());
 
         assert_eq!(library.resource(0, "img/a.png").as_deref(), Some(&b"PNG"[..]));
         assert_eq!(library.resource(0, "/IMG/A.PNG").as_deref(), Some(&b"PNG"[..]));

@@ -176,53 +176,73 @@
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
       <form method="dialog">
         <h2 id="settings-heading">Settings</h2>
-        <div class="appearance-settings">
-          <label for="settings-theme">Theme</label>
-          <select id="settings-theme">
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-          <label for="settings-text-size">Reading text size</label>
-          <select id="settings-text-size">
-            <option value="13">Small</option>
-            <option value="15">Default</option>
-            <option value="18">Large</option>
-            <option value="22">Extra large</option>
-          </select>
-          <label for="settings-dictionary-name">Dictionary names in definitions</label>
-          <select id="settings-dictionary-name">
-            <option value="title">Dictionary title</option>
-            <option value="filename">Filename</option>
-          </select>
-          <label for="settings-tap-lookup">Tapping/Clicking a word in an entry looks it up</label>
-          <input id="settings-tap-lookup" type="checkbox" />
-        </div>
-        <section id="settings-library" class="settings-library" aria-label="Dictionaries" hidden>
-          <div class="settings-library-info">
-            <span>Dictionaries</span>
-            <small id="library-summary"></small>
-            <small id="folder-label" class="folder-label"></small>
+        <section class="settings-group" aria-labelledby="settings-appearance">
+          <h3 id="settings-appearance">Appearance</h3>
+          <div class="settings-card">
+            <div class="settings-row">
+              <label for="settings-theme">Theme</label>
+              <select id="settings-theme">
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <label for="settings-text-size">Reading text size</label>
+              <select id="settings-text-size">
+                <option value="13">Small</option>
+                <option value="15">Default</option>
+                <option value="18">Large</option>
+                <option value="22">Extra large</option>
+              </select>
+            </div>
+            <div class="settings-row">
+              <label for="settings-dictionary-name">Dictionary names in definitions</label>
+              <select id="settings-dictionary-name">
+                <option value="filename">Filename</option>
+                <option value="title">Dictionary title</option>
+              </select>
+            </div>
           </div>
         </section>
-        <fieldset id="dictionary-order-settings">
-          <legend>Dictionary order</legend>
-          <select id="dictionary-order-list" aria-label="Dictionary order" size="10"></select>
-          <div class="dictionary-order-actions">
-            <button id="dictionary-order-up" type="button">Move up</button>
-            <button id="dictionary-order-down" type="button">Move down</button>
-            <select id="dictionary-order-sort" aria-label="Sort dictionaries">
-              <option value="path">Folder and filename (default)</option>
-              <option value="" disabled hidden>Current order</option>
-              <option value="title">Title (A–Z)</option>
-              <option value="title-desc">Title (Z–A)</option>
-              <option value="filename">Filename (A–Z)</option>
-              <option value="filename-desc">Filename (Z–A)</option>
-              <option value="entries">Most entries first</option>
-              <option value="entries-desc">Fewest entries first</option>
-            </select>
+        <section class="settings-group" aria-labelledby="settings-lookup">
+          <h3 id="settings-lookup">Looking up</h3>
+          <div class="settings-card">
+            <div class="settings-row">
+              <label for="settings-tap-lookup">Tapping/Clicking a word in an entry looks it up</label>
+              <input id="settings-tap-lookup" type="checkbox" role="switch" />
+            </div>
           </div>
-        </fieldset>
-        <div class="dictionary-order-actions">
+        </section>
+        <section id="settings-library" class="settings-group" aria-labelledby="settings-dictionaries" hidden>
+          <h3 id="settings-dictionaries">Dictionaries</h3>
+          <div class="settings-card">
+            <div class="settings-row settings-library">
+              <div class="settings-library-info">
+                <span id="library-summary"></span>
+                <small id="folder-label" class="folder-label"></small>
+              </div>
+            </div>
+            <fieldset id="dictionary-order-settings" class="settings-row dictionary-order">
+              <legend>Order</legend>
+              <select id="dictionary-order-list" aria-label="Dictionary order" size="6"></select>
+              <div class="dictionary-order-actions">
+                <button id="dictionary-order-up" type="button">Move up</button>
+                <button id="dictionary-order-down" type="button">Move down</button>
+                <select id="dictionary-order-sort" aria-label="Sort dictionaries">
+                  <option value="path">Folder and filename (default)</option>
+                  <option value="" disabled hidden>Current order</option>
+                  <option value="title">Title (A–Z)</option>
+                  <option value="title-desc">Title (Z–A)</option>
+                  <option value="filename">Filename (A–Z)</option>
+                  <option value="filename-desc">Filename (Z–A)</option>
+                  <option value="entries">Most entries first</option>
+                  <option value="entries-desc">Fewest entries first</option>
+                </select>
+              </div>
+            </fieldset>
+          </div>
+        </section>
+        <div class="settings-footer">
           <button value="cancel">Cancel</button>
           <button value="save" class="primary">Save settings</button>
         </div>
