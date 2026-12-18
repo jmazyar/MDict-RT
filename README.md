@@ -155,7 +155,7 @@ Get installers and portable packages from the [latest release](https://github.co
 
 ### Run a build or release manually
 
-Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow**. Choose a branch or tag to build, enter a tag or leave it empty, pick a mode, then check the platforms you want. All platforms are selected by default. [Open the release workflow](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml).
+Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow**. Choose a branch or tag to build, enter a tag or leave it empty, pick a mode, then tick what to run: **Run the tests**, **Update README screenshots**, and the platforms. Everything is ticked by default. To only run the tests or update the screenshots, choose **Build only** and untick every platform. [Open the release workflow](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml).
 
 | Mode | Tag | Where to find the packages |
 | --- | --- | --- |
@@ -164,7 +164,12 @@ Releases are started by hand only; pushing a tag does not start a build. Open **
 
 With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref. With a blank tag, **Publish release** takes the newest published release and adds one to its last number, so `v0.0.1` is followed by `v0.0.2`. A tag such as `v0.2` sets the native package version to `0.2.0`. For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement. Avoid pushing changes to `.github/workflows` while a release is building: GitHub then refuses to let the run create the new tag. The run says so, and you can either start it again from the latest commit or push the tag yourself and re-run the failed jobs.
 
-Every run also starts a **Tests** job with the Rust unit tests and the browser tests. **Publish release** creates the release only when the tests and all selected builds pass. Rust and Gradle build caches make repeated runs faster.
+| Option | What it does |
+| --- | --- |
+| **Run the tests** | The **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. Always on for **Publish release**, which creates the release only when the tests and all selected builds pass. |
+| **Update README screenshots** | Also runs the tests, takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. With **Publish release**, the README pictures then show the version being published. |
+
+The screenshots are also kept with every run that tests, as the **screenshots** artifact. Rust and Gradle build caches make repeated runs faster.
 
 ### Add release notes with an annotated tag
 
@@ -228,9 +233,9 @@ To test the app page and the web version in Chromium, Firefox, and WebKit:
 docker compose -f dev/compose.yaml run --rm browser-tests
 ```
 
-Build/Release runs the same checks as the Checks workflow below before it creates a release. The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
+The browser tests are in `dev/tests`. `test_app.py` checks the app page with a stand-in for the Tauri backend, and `test_web.py` checks the web version in `docs/web` with small generated dictionaries.
 
-To run every check on GitHub instead, open **Actions → Checks → Run workflow**. It runs the Rust unit tests, builds the web version from the current code, runs the browser tests, and takes the README screenshots with sample dictionaries (`dev/tests/screenshots.py`). The screenshots are kept with the run as **screenshots**. Tick **Update README screenshots** to also commit them to `docs/screenshots`, in your name; they are only committed when every check passes. **Publish release** in Build/Release does the same, so the README pictures show the newest release.
+To run every check on GitHub instead, open **Actions → Build/Release → Run workflow**, choose **Build only**, and untick the platforms; see [Run a build or release manually](#run-a-build-or-release-manually).
 
 To open a shell in the build container:
 
@@ -254,7 +259,9 @@ docker compose -f dev/compose.yaml down --volumes
 | `src-tauri/src/protocol.rs` | Serves definitions and dictionary files to the entry frames |
 | `src-tauri/src/settings.rs` | Saved settings: the library, dictionary order, and appearance |
 | `src-tauri/src/entry-frame.html` | The frame each definition is shown in |
+| `src-tauri/resources/` | Character Components data; `build.rs` compresses the large `dt.json` into the app |
 | `src-tauri/mobile-folder/` | Android and iOS code: folder picker, text selection menu, and Back handling |
 | `src-tauri/ios-share/` | The iOS Share extension and the script that adds it to the Xcode project |
 | `web/` | The web version: WebAssembly reader, browser backend, and site build script |
-| `dev/` | Docker files and browser tests |
+| `dev/` | Docker files, browser tests, and the README screenshot script |
+| `.github/workflows/release.yml` | Build/Release: tests, README screenshots, platform builds, and releases |
