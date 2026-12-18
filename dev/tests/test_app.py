@@ -261,6 +261,22 @@ def main():
         page.wait_for_timeout(400)
         check("typing shows the word list again", page.is_visible("#word-list") and not page.is_visible("#index-groups"))
         page.select_option("#index-dictionary", value="")
+        look_up(page, "w0505")
+        page.wait_for_timeout(400)
+        check("an open word shows the groups it is in", page.is_visible("#word-list")
+              and path() == ["All", "W0", "W05", "W050"])
+        page.locator("#index-path button", has_text="W05").first.click()
+        page.wait_for_timeout(400)
+        check("a step of its path shows that group", groups()[0] == "W050" and page.is_visible("#index-groups")
+              and page.input_value("#dict-query") == "w0505" and headword(page) == "w0505")
+        choose("W051")
+        page.locator(".word", has_text="w0512").click()
+        page.wait_for_timeout(400)
+        check("a word chosen there is looked up and shown in the search box",
+              headword(page) == "w0512" and page.input_value("#dict-query") == "w0512" and page.is_visible("#word-list"))
+        page.fill("#dict-query", "w07")
+        page.wait_for_timeout(400)
+        check("typing leaves the groups", words()[0] == "w0700" and path() == ["All", "W0", "W07"])
         page.fill("#dict-query", "")
         page.wait_for_timeout(400)
 
@@ -308,6 +324,9 @@ def main():
         page.click("#show-mobile-definitions")
         page.locator("#dict-query").press_sequentially("tw")
         check("typing shows the word index", page.is_visible("#word-index"))
+        page.wait_for_timeout(400)
+        check("the phone shows the path too",
+              page.locator("#index-path button").all_inner_texts() == ["All", "T"])
         page.click("#show-mobile-definitions")
         page.evaluate("document.activeElement.blur()")
         page.wait_for_timeout(800)
@@ -343,7 +362,10 @@ def main():
         check("Back from a definition goes to the word search",
               back() and page.is_visible("#word-index") and not hidden())
         page.wait_for_timeout(200)
-        check("ready to type", page.evaluate("document.activeElement.id") == "dict-query")
+        check("ready to type a new word, with the old one selected", page.evaluate("""(() => {
+            const input = document.getElementById('dict-query');
+            return document.activeElement === input && input.value.length > 0
+              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()"""))
         check("and then leaves the app", back() is False)
         look_up(page, "zzz")
         check("a word with no entry shows the search area", not hidden())
