@@ -32,6 +32,10 @@ pub(crate) const MAX_RECORD_SIZE: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_RECORD_SIZE: u64 = 256 * 1024 * 1024;
 /// Upper bound for all the headwords of one file together, after decompression.
 pub(crate) const MAX_KEY_DATA: u64 = 4 * MAX_RECORD_SIZE;
+/// Upper bound for the file header, which holds the title, description and style sheet.
+const MAX_HEADER_SIZE: u64 = 16 * 1024 * 1024;
+/// Upper bound for one compressed record block: its data plus some room for poor compression.
+const MAX_COMPRESSED_RECORD: u64 = MAX_RECORD_SIZE + 1024 * 1024;
 
 pub struct KeyEntry {
     pub offset: u64,
@@ -95,7 +99,7 @@ impl MdictFile {
         is_mdd: bool,
     ) -> Res<Self> {
         let header_len = u32::from_be_bytes(read_array(&mut reader)?) as u64;
-        let header = read_vec(&mut reader, header_len, file_len)?;
+        let header = read_vec(&mut reader, at_most(header_len, MAX_HEADER_SIZE)?, file_len)?;
         let header_checksum = u32::from_le_bytes(read_array(&mut reader)?);
         let header_text = if header.starts_with(&[0xff, 0xfe])
             || header.starts_with(&[0xfe, 0xff])
@@ -334,11 +338,11 @@ fn read_legacy_index(
     let key_info_size = read_number(&key_header, &mut pos, number_width)?;
     let key_blocks_size = read_number(&key_header, &mut pos, number_width)?;
 
-    let key_info = read_vec(reader, key_info_size, file_len)?;
+    let key_info = read_vec(reader, at_most(key_info_size, MAX_KEY_DATA)?, file_len)?;
     let key_block_sizes =
         parse_key_block_info(&key_info, v2, encrypted, utf16, number_width)?;
 
-    let key_data = read_vec(reader, key_blocks_size, file_len)?;
+    let key_data = read_vec(reader, at_most(key_blocks_size, MAX_KEY_DATA)?, file_len)?;
     let mut keys = Vec::new();
     let mut pos = 0usize;
     let mut key_block_info = Vec::with_capacity(key_block_sizes.len());
@@ -363,7 +367,7 @@ fn read_legacy_index(
     let _num_entries = read_number(&record_header, &mut pos, number_width)?;
     let record_info_size = read_number(&record_header, &mut pos, number_width)?;
     let _record_blocks_size = read_number(&record_header, &mut pos, number_width)?;
-    let record_info = read_vec(reader, record_info_size, file_len)?;
+    let record_info = read_vec(reader, at_most(record_info_size, MAX_KEY_DATA)?, file_len)?;
 
     let mut file_offset = reader
         .stream_position()
@@ -372,8 +376,8 @@ fn read_legacy_index(
     let mut blocks = Vec::new();
     let mut pos = 0;
     for _ in 0..num_record_blocks {
-        let compressed_size = read_number(&record_info, &mut pos, number_width)?;
-        let decompressed_size = read_number(&record_info, &mut pos, number_width)?;
+        let compressed_size = at_most(read_number(&record_info, &mut pos, number_width)?, MAX_COMPRESSED_RECORD)?;
+        let decompressed_size = at_most(read_number(&record_info, &mut pos, number_width)?, MAX_RECORD_SIZE)?;
         blocks.push(RecordBlock {
             file_offset,
             compressed_size,
@@ -432,6 +436,14 @@ pub(crate) fn add_key_data(total: &mut u64, decompressed: u64) -> Res<()> {
     Ok(())
 }
 
+/// A size read from the file, refused when it is larger than any real file needs.
+fn at_most(size: u64, limit: u64) -> Res<u64> {
+    if size > limit {
+        return Err("file is corrupt: a section is larger than supported".into());
+    }
+    Ok(size)
+}
+
 fn read_vec(reader: &mut impl Read, len: u64, file_len: u64) -> Res<Vec<u8>> {
     if len > file_len {
         return Err("file is truncated or corrupt".into());
@@ -455,14 +467,14 @@ fn read_number(data: &[u8], pos: &mut usize, width: usize) -> Res<u64> {
 
 /// Inflates zlib data, refusing output larger than MAX_RECORD_SIZE so that a damaged
 /// file cannot use up the memory.
-fn zlib(data: &[u8]) -> Res<Vec<u8>> {
+fn zlib(data: &[u8], limit: u64) -> Res<Vec<u8>> {
     let mut out = Vec::new();
     flate2::read::ZlibDecoder::new(data)
-        .take(MAX_RECORD_SIZE + 1)
+        .take(limit + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("zlib decompression failed: {e}"))?;
-    if out.len() as u64 > MAX_RECORD_SIZE {
-        return Err("decompressed block is too large".into());
+    if out.len() as u64 > limit {
+        return Err("decompressed block is larger than declared".into());
     }
     Ok(out)
 }
@@ -491,7 +503,8 @@ fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Re
             lzokay_native::decompress_all(payload, Some(decompressed_size))
                 .map_err(|e| format!("LZO decompression failed: {e}"))
         }
-        2 => zlib(payload),
+        // More data than the block declares is damage, and would get past MAX_KEY_DATA.
+        2 => zlib(payload, decompressed_size as u64),
         other => Err(format!("unknown compression type {other}")),
     }
 }
@@ -544,9 +557,9 @@ fn parse_key_block_info(
             return Err("unsupported key index compression".into());
         }
         if encrypted & 2 != 0 {
-            zlib(&decrypt_key_info(raw)[8..])?
+            zlib(&decrypt_key_info(raw)[8..], MAX_RECORD_SIZE)?
         } else {
-            zlib(&raw[8..])?
+            zlib(&raw[8..], MAX_RECORD_SIZE)?
         }
     } else {
         raw.to_vec()
@@ -872,6 +885,13 @@ mod tests {
         // LZO cannot inflate 10 bytes to 1 MB, so the block is not allocated.
         assert!(decompress_payload(1, &[0; 10], 1 << 20).is_err());
         assert!(decompress_payload(0, b"abc", (MAX_RECORD_SIZE + 1) as usize).is_err());
+        // A zlib block that inflates to more than it declares.
+        let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        std::io::Write::write_all(&mut packed, &[0; 4096]).unwrap();
+        let packed = packed.finish().unwrap();
+        assert!(decompress_payload(2, &packed, 4096).is_ok());
+        assert!(decompress_payload(2, &packed, 100).is_err());
+        assert!(at_most(MAX_HEADER_SIZE + 1, MAX_HEADER_SIZE).is_err());
         let mut total = 0;
         assert!(add_key_data(&mut total, MAX_KEY_DATA).is_ok());
         assert!(add_key_data(&mut total, 1).is_err());

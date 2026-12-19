@@ -84,7 +84,6 @@ pub struct DictionaryInfo {
 
 #[derive(Clone, Serialize)]
 pub struct LibraryInfo {
-    pub folder: String,
     pub dictionaries: Vec<DictionaryInfo>,
     pub errors: Vec<String>,
 }
@@ -92,7 +91,6 @@ pub struct LibraryInfo {
 #[derive(Clone, Serialize)]
 pub struct Definition {
     pub dict_id: usize,
-    pub title: String,
     #[serde(skip_serializing)]
     pub html: String,
 }
@@ -119,6 +117,11 @@ pub struct Library {
 
 pub fn normalize_word(word: &str) -> String {
     word.trim().to_lowercase()
+}
+
+/// A prefix keeps its spaces: the word group "in " holds "in a way", not "inch".
+fn prefix_key(prefix: &str) -> String {
+    prefix.to_lowercase()
 }
 
 fn normalize_resource(path: &str) -> String {
@@ -395,7 +398,6 @@ impl Library {
 
     pub fn info(&self) -> LibraryInfo {
         LibraryInfo {
-            folder: self.folder.to_string_lossy().into_owned(),
             dictionaries: self
                 .dictionaries
                 .iter()
@@ -431,7 +433,7 @@ impl Library {
     /// Headwords starting with `prefix`, merged across the searched dictionaries.
     /// An empty prefix browses from the beginning of the index.
     pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let prefix = normalize_word(prefix);
+        let prefix = prefix_key(prefix);
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let start = dictionary
@@ -492,7 +494,7 @@ impl Library {
     /// such as "ab", "ac", … under "a", with the number of different headwords in each.
     /// A headword equal to `prefix` is its own group, named `prefix`.
     pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
-        let prefix = normalize_word(prefix);
+        let prefix = prefix_key(prefix);
         let ranges: Vec<&[(String, u32)]> = self
             .searched(dictionary)
             .map(|d| {
@@ -597,7 +599,6 @@ impl Library {
         let entries = dictionary.definitions(word, 0, &mut HashSet::new());
         (!entries.is_empty()).then(|| Definition {
             dict_id: id,
-            title: dictionary.title.clone(),
             html: entries.join("<hr class=\"dt-entry-separator\">"),
         })
     }
@@ -684,7 +685,7 @@ mod tests {
     fn merges_the_word_index_of_several_dictionaries() {
         let dir = std::env::temp_dir().join(format!("mdict-rt-groups-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        for (title, words) in [("First", ["apple", "apricot", "banana"]), ("Second", ["Apple", "avocado", "cherry"])] {
+        for (title, words) in [("First", ["ap pie", "apple", "apricot", "banana"]), ("Second", ["Apple", "avocado", "cherry", "date"])] {
             let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title };
             let entries: Vec<(&str, &[u8])> = words.iter().map(|word| (*word, &b"<p>x</p>"[..])).collect();
             std::fs::write(dir.join(format!("{title}.mdx")), build(&entries, &options)).unwrap();
@@ -693,11 +694,15 @@ mod tests {
         let second = library.info().dictionaries.iter().find(|d| d.title == "Second").unwrap().id;
         let group = |prefix: &str, count: usize| (prefix.to_string(), count);
         // "apple" is in both dictionaries and is counted once.
-        assert_eq!(library.groups("", None), vec![group("a", 3), group("b", 1), group("c", 1)]);
-        assert_eq!(library.groups("a", None), vec![group("ap", 2), group("av", 1)]);
+        assert_eq!(library.groups("", None), vec![group("a", 4), group("b", 1), group("c", 1), group("d", 1)]);
+        assert_eq!(library.groups("a", None), vec![group("ap", 3), group("av", 1)]);
         assert_eq!(library.groups("a", Some(second)), vec![group("ap", 1), group("av", 1)]);
-        assert_eq!(library.suggest("a", 10, None).len(), 3);
-        assert_eq!(library.browse("apricot", true, 10, Some(second)), vec!["avocado", "cherry"]);
+        assert_eq!(library.suggest("a", 10, None).len(), 4);
+        // A group can end in a space: "ap " holds "ap pie", not "apple".
+        assert_eq!(library.groups("ap", None), vec![group("ap ", 1), group("app", 1), group("apr", 1)]);
+        assert_eq!(library.groups("ap ", None), vec![group("ap p", 1)]);
+        assert_eq!(library.suggest("ap ", 10, None), vec!["ap pie"]);
+        assert_eq!(library.browse("apricot", true, 10, Some(second)), vec!["avocado", "cherry", "date"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 

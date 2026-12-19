@@ -2,6 +2,8 @@ import init, { Archive, decodeSpeex } from "./wasm/mdict_web_reader.js";
 
 let ready;
 const normalize = value => value.trim().toLowerCase();
+// A prefix keeps its spaces: the word group "in " holds "in a way", not "inch".
+const prefixKey = value => value.toLowerCase();
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const relativePath = file => file.webkitRelativePath.split("/").slice(1).join("/") || file.name;
 let dictionaries = [];
@@ -108,7 +110,7 @@ function openLibrary(files) {
 const searched = dictionary => dictionary == null ? dictionaries : dictionaries.filter(({ id }) => id === dictionary);
 
 function suggest(prefix, limit, dictionary) {
-  const key = normalize(prefix);
+  const key = prefixKey(prefix);
   const words = new Map();
   for (const { index } of searched(dictionary)) {
     let taken = 0;
@@ -150,7 +152,7 @@ function browse(from, forward, limit, dictionary) {
 // Matches Library::groups: the dictionaries' sorted headwords are merged, smallest first,
 // so each headword is counted once without remembering the ones already seen.
 function groups(prefix, dictionary) {
-  const key = normalize(prefix);
+  const key = prefixKey(prefix);
   const inRange = range => range.at < range.index.length && range.index[range.at].key.startsWith(key);
   const word = range => range.index[range.at].key;
   // A min-heap of the dictionaries, by their next headword.
@@ -251,6 +253,9 @@ function spellingDistance(a, b, max) {
   return previous[b.length] <= max ? previous[b.length] : null;
 }
 
+// How many @@@LINK= redirects are followed for one entry, as in the app.
+const MAX_REDIRECTS = 5;
+
 function definition(dictionary, word, seen = new Set(), depth = 0) {
   const key = normalize(word);
   const { archive, index } = dictionary;
@@ -262,7 +267,7 @@ function definition(dictionary, word, seen = new Set(), depth = 0) {
     const text = archive.text(id);
     const redirect = text.trimStart().match(/^@@@LINK=([^\r\n]+)/);
     if (!redirect) definitions.push(text);
-    else if (depth < 8) definitions.push(...definition(dictionary, redirect[1], seen, depth + 1));
+    else if (depth < MAX_REDIRECTS) definitions.push(...definition(dictionary, redirect[1], seen, depth + 1));
   }
   return definitions;
 }
@@ -303,10 +308,13 @@ const commands = {
   browse,
   groups,
   similar,
+  // As in the app, a dictionary counts only when the word has a definition there, not just a
+  // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
   lookup: word => {
     const key = normalize(word);
-    return dictionaries.filter(({ index }) => index[lowerBound(index, key)]?.key === key)
-      .map(({ id, title }) => ({ dict_id: id, title }));
+    return dictionaries.filter(dictionary => dictionary.index[lowerBound(dictionary.index, key)]?.key === key
+      && definition(dictionary, word).length > 0)
+      .map(({ id }) => ({ dict_id: id }));
   },
   page: (id, word) => {
     const dictionary = dictionaries[id];

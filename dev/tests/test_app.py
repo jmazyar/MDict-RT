@@ -367,6 +367,11 @@ def main():
         check("a linked word keeps it hidden", headword(page) == "two" and hidden())
         page.click("#show-mobile-search")
         check("Search shows it", not hidden())
+        page.wait_for_timeout(200)
+        check("Search is ready to type, with the word selected", page.evaluate("""(() => {
+            const input = document.getElementById('dict-query');
+            return document.activeElement === input && input.value.length > 0
+              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()"""))
         page.click("#show-word-index")
         page.locator(".word", has_text="three").click()
         page.wait_for_timeout(400)

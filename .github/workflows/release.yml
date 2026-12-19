@@ -218,7 +218,7 @@ jobs:
         with:
           node-version: '22'
 
-      # The web tests then check the web version built from this commit, not the copy in docs/web.
+      # Writes docs/web, which the web tests check.
       - name: Build the web version
         run: |
           cargo build --locked --release --target wasm32-unknown-unknown --manifest-path web/reader/Cargo.toml
