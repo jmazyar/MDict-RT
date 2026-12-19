@@ -1,5 +1,7 @@
 /target/
 /dist/
+# Built by web/build.mjs; the workflow builds and publishes it.
+/docs/web/
 /src-tauri/target/
 /node_modules/
 /src-tauri/gen/android/

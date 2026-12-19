@@ -187,9 +187,10 @@
       && !dictionaryPanel.querySelector(".topbar :focus")) setReadingMode(true);
   }, { passive: true });
 
+  // Like Back from a definition: the keyboard opens with the word selected, ready to type.
   document.getElementById("show-mobile-search").addEventListener("click", () => {
     setReadingMode(false);
-    input.focus();
+    focusSearch();
   });
 
   function showMobileIndex(visible) {
