@@ -82,6 +82,9 @@ pub struct MdictFile {
     stylesheet: HashMap<String, (String, String)>,
     cache: Mutex<VecDeque<(usize, BlockSlot)>>,
     v3: Option<v3::BlockDecoder>,
+    /// The file and its length, opened on the first record read and kept for the next ones.
+    #[cfg(not(target_arch = "wasm32"))]
+    file: Mutex<Option<(File, u64)>>,
 }
 
 impl MdictFile {
@@ -176,6 +179,8 @@ impl MdictFile {
             stylesheet,
             cache: Mutex::new(VecDeque::new()),
             v3: decoder,
+            #[cfg(not(target_arch = "wasm32"))]
+            file: Mutex::new(None),
         })
     }
 
@@ -275,16 +280,23 @@ impl MdictFile {
     fn read_block(&self, index: usize) -> Res<Vec<u8>> {
         let info = &self.blocks[index];
         #[cfg(not(target_arch = "wasm32"))]
-        let (mut file, file_len) = {
-            let file = File::open(&self.source).map_err(|e| format!("cannot open file: {e}"))?;
-            let len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-            (file, len)
+        let raw = {
+            let mut open = self.file.lock().unwrap_or_else(|e| e.into_inner());
+            if open.is_none() {
+                let file = File::open(&self.source).map_err(|e| format!("cannot open file: {e}"))?;
+                let len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
+                *open = Some((file, len));
+            }
+            let (file, file_len) = open.as_mut().expect("opened above");
+            let raw = read_at(file, info.file_offset, info.compressed_size, *file_len);
+            if raw.is_err() {
+                // Opened again next time, in case the file was replaced.
+                *open = None;
+            }
+            raw?
         };
         #[cfg(target_arch = "wasm32")]
-        let (mut file, file_len) = (self.source.clone(), self.source.len());
-        file.seek(SeekFrom::Start(info.file_offset))
-            .map_err(|e| format!("cannot seek in file: {e}"))?;
-        let raw = read_vec(&mut file, info.compressed_size, file_len)?;
+        let raw = read_at(&mut self.source.clone(), info.file_offset, info.compressed_size, self.source.len())?;
         let size = info.decompressed_size as usize;
         match &self.v3 {
             Some(decoder) => decoder.decode(&raw, size),
@@ -454,6 +466,12 @@ fn at_most(size: u64, limit: u64) -> Res<u64> {
     Ok(size)
 }
 
+fn read_at(file: &mut (impl Read + Seek), offset: u64, len: u64, file_len: u64) -> Res<Vec<u8>> {
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| format!("cannot seek in file: {e}"))?;
+    read_vec(file, len, file_len)
+}
+
 fn read_vec(reader: &mut impl Read, len: u64, file_len: u64) -> Res<Vec<u8>> {
     if len > file_len {
         return Err("file is truncated or corrupt".into());
@@ -477,9 +495,12 @@ fn read_number(data: &[u8], pos: &mut usize, width: usize) -> Res<u64> {
 
 /// Inflates zlib data, refusing output larger than MAX_RECORD_SIZE so that a damaged
 /// file cannot use up the memory.
-fn zlib(data: &[u8], limit: u64) -> Res<Vec<u8>> {
+fn zlib(data: &[u8], limit: u64, exact: bool) -> Res<Vec<u8>> {
     let mut out = Vec::new();
-    flate2::read::ZlibDecoder::new(data)
+    if exact {
+        reserve(&mut out, limit as usize)?;
+    }
+    flate2::bufread::ZlibDecoder::new(data)
         .take(limit + 1)
         .read_to_end(&mut out)
         .map_err(|e| format!("zlib decompression failed: {e}"))?;
@@ -536,7 +557,7 @@ fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Re
                 .map_err(|e| format!("LZO decompression failed: {e}"))
         }
         // More data than the block declares is damage, and would get past MAX_KEY_DATA.
-        2 => zlib(payload, decompressed_size as u64),
+        2 => zlib(payload, decompressed_size as u64, true),
         other => Err(format!("unknown compression type {other}")),
     }
 }
@@ -589,9 +610,9 @@ fn parse_key_block_info(
             return Err("unsupported key index compression".into());
         }
         if encrypted & 2 != 0 {
-            zlib(&decrypt_key_info(raw)[8..], MAX_RECORD_SIZE)?
+            zlib(&decrypt_key_info(raw)[8..], MAX_RECORD_SIZE, false)?
         } else {
-            zlib(&raw[8..], MAX_RECORD_SIZE)?
+            zlib(&raw[8..], MAX_RECORD_SIZE, false)?
         }
     } else {
         raw.to_vec()

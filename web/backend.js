@@ -121,9 +121,14 @@ function dataUrl(blob) {
   });
 }
 
+// Sounds a dictionary plays from a website, downloaded with Dictionary Tools as online/<server>/<path>.
+const ONLINE_SOUND = /^(?:sound:\/\/)?https?:\/\/([a-z0-9.-]+)(?::\d+)?(\/[^?#]*\.(?:mp3|wav|ogg|oga|m4a|aac|spx))(?:[?#].*)?$/i;
+
 const assetRoot = new URL("https://mdict.invalid/");
 function localPath(value, from = "") {
   try {
+    const online = ONLINE_SOUND.exec(value.trim());
+    if (online) return decodeURIComponent(`online/${online[1].toLowerCase()}${online[2]}`);
     const base = new URL(from.split("/").map(encodeURIComponent).join("/"), assetRoot);
     const path = value.trim().replaceAll("\\", "/").replace(/^file:\/+/i, "./");
     const url = new URL(path, base);
@@ -244,6 +249,9 @@ function entryResources() {
   function localPath(value) {
     const path = String(value).trim().replaceAll("\\", "/").replace(/^file:\/+/i, "");
     if (!path) return null;
+    // Sounds downloaded with Dictionary Tools (see ONLINE_SOUND).
+    const online = /^https?:\/\/([a-z0-9.-]+)(?::\d+)?(\/[^?#]*\.(?:mp3|wav|ogg|oga|m4a|aac|spx))(?:[?#].*)?$/i.exec(path);
+    if (online) return `online/${online[1].toLowerCase()}${online[2]}`;
     try {
       const url = new URL(path.replace(/^\/(?!\/)/, ""), base);
       if (url.origin !== base.origin) return null;

@@ -64,6 +64,7 @@
   const copySelection = document.getElementById("definition-copy");
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
+  const settingsOnlineSounds = document.getElementById("settings-online-sounds");
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
   const systemMenu = () => mobile && !web;
   // The newest selected text, here or in an entry. Android's "Look up" uses it, because
@@ -77,6 +78,7 @@
   let expandAll = false;
   let showingAbout = false;
   let currentFolder = null;
+  let currentSource = null;
   let suggestions = [];
   // The dictionary the word index lists ("Words from"), or null for all of them.
   let indexFilter = null;
@@ -100,7 +102,7 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, online_sounds: false };
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
   const dictionaryFilename = file => filename(file).replace(/\.mdx$/i, "");
@@ -117,6 +119,7 @@
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
+      online_sounds: value?.online_sounds === true,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
@@ -200,6 +203,14 @@
     showIndex.setAttribute("aria-pressed", String(visible));
     showDefinitions.setAttribute("aria-pressed", String(!visible));
   }
+
+  // Dictionary Tools added a file beside a dictionary, such as downloaded sounds: reload
+  // only when that dictionary is open.
+  window.mdictReloadLibrary = dictionaryPath => {
+    const path = String(dictionaryPath).replaceAll("\\", "/").toLowerCase();
+    const open = library?.dictionaries.some(d => path.endsWith(d.file.replaceAll("\\", "/").toLowerCase()));
+    if (open && currentSource) openLibrary(currentSource);
+  };
 
   // Called by the Android back gesture and the iOS left-edge swipe.
   // Returning false leaves the app on Android and does nothing on iOS.
@@ -292,6 +303,7 @@
     try {
       library = files ? await call("open_files", { paths: files }) : await call("open_folder", { path: folder });
       currentFolder = folder;
+      currentSource = source;
       folderLabel.textContent = mobile ? "On this device" : files?.length === 1 ? files[0] : folder;
       folderLabel.title = mobile ? "" : files?.join("\n") ?? folder;
       audio.pause();
@@ -917,7 +929,8 @@
       const label = document.createTextNode("");
       header.appendChild(label);
       header.title = "Collapse or expand";
-      if (query === "about" && dictionary.icon) {
+      // The desktop app finds the icon only when an About page asks for it.
+      if (query === "about" && (dictionary.icon || !web)) {
         const icon = document.createElement("img");
         icon.alt = "";
         icon.addEventListener("error", () => {
@@ -934,7 +947,7 @@
             icon.src = url;
           }).catch(() => icon.remove());
         } else {
-          icon.src = resourceUrl(dictionary.id, dictionary.icon);
+          icon.src = `${dictionaryBase(dictionary.id)}?icon`;
         }
         header.prepend(icon);
         header.classList.add("with-icon");
@@ -1036,6 +1049,13 @@
         bounds.top + parseFloat(style.paddingTop) + value.y,
         frame
       );
+    } else if (type === "online-sound" && typeof value?.path === "string" && typeof value?.url === "string"
+        && value.path.length <= 8192 && value.url.length <= 8192) {
+      // A sound the dictionary plays from a website: the downloaded copy, or the website
+      // itself only when the setting allows the internet.
+      const path = safeDecode(value.path).replaceAll("\\", "/").replace(/^\/+/, "");
+      const online = appearance.online_sounds && /^https?:\/\//i.test(value.url) ? value.url : null;
+      playSound(resourceUrl(dictId, path), () => web.getResource(dictId, path), online);
     } else if (typeof value === "string" && value.length <= 8192) {
       if (type === "lookup") lookup(safeDecode(value));
       if (type === "sound") {
@@ -1077,11 +1097,17 @@
 
   // Only the newest sound plays, even when an earlier one finishes loading later.
   let playRequest = 0;
-  async function playSound(url, read) {
+  async function playSound(url, read, online = null) {
     const request = ++playRequest;
     try {
       audio.pause();
-      const source = await audioBlobUrl(url, read);
+      let source;
+      try {
+        source = await audioBlobUrl(url, read);
+      } catch (error) {
+        if (!online) throw error;
+        source = online;
+      }
       if (request !== playRequest) return;
       audio.src = source;
       await audio.play();
@@ -1334,6 +1360,7 @@
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
+    settingsOnlineSounds.checked = appearance.online_sounds;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary =>
       Object.assign(new Option(dictionary.title, dictionary.file), { title: dictionary.file })));
@@ -1378,6 +1405,7 @@
       text_size: Number(settingsTextSize.value),
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
+      online_sounds: settingsOnlineSounds.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files });
@@ -1402,11 +1430,14 @@
   // ---------------------------------------------------------------- startup
 
   (async () => {
+    // Asked together, so startup does not wait for one answer after another.
+    const appearance = call("get_appearance").catch(() => null);
+    const savedFolder = call("saved_folder").catch(() => null);
     mobile = await mobileApp;
-    applyAppearance(await call("get_appearance").catch(() => null));
+    applyAppearance(await appearance);
     if (mobile && !web) chooseFilesButton.hidden = true;
     const savedFiles = mobile || web ? [] : await call("saved_files");
-    const saved = savedFiles.length ? savedFiles : await call("saved_folder");
+    const saved = savedFiles.length ? savedFiles : await savedFolder;
     if (saved) {
       await openLibrary(saved);
     } else {

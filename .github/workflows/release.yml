@@ -67,6 +67,9 @@ concurrency:
 jobs:
   plan:
     runs-on: ubuntu-latest
+    permissions:
+      # To commit Cargo.lock when it no longer matches Cargo.toml.
+      contents: write
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
@@ -78,8 +81,30 @@ jobs:
       screenshots: ${{ steps.plan.outputs.screenshots }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
+      - name: Update Cargo.lock
+        env:
+          ACTOR: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+        shell: bash
+        run: |
+          # Adds crates newly named in Cargo.toml and drops removed ones; other versions stay as locked.
+          for manifest in src-tauri/Cargo.toml web/reader/Cargo.toml; do
+            cargo update --workspace --manifest-path "$manifest"
+          done
+          if git diff --quiet -- src-tauri/Cargo.lock web/reader/Cargo.lock; then
+            echo "Cargo.lock is up to date."
+            exit 0
+          fi
+          git diff --stat -- src-tauri/Cargo.lock web/reader/Cargo.lock
+          if [[ "$GITHUB_REF_TYPE" != branch ]]; then
+            echo "::error::Cargo.lock does not match Cargo.toml. Run the workflow from a branch to update it."
+            exit 1
+          fi
+          git config user.name "$ACTOR"
+          git config user.email "$ACTOR_ID+$ACTOR@users.noreply.github.com"
+          git commit -m "Update Cargo.lock" -- src-tauri/Cargo.lock web/reader/Cargo.lock
+          git push origin "HEAD:$GITHUB_REF_NAME"
+          echo "::notice::Cargo.lock was updated and committed as $(git rev-parse --short HEAD)."
       - name: Plan the release
         id: plan
         env:
@@ -195,12 +220,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
 
       - name: Install Linux libraries for the app
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev pkg-config
 
       - name: Add the WebAssembly target
         run: rustup target add wasm32-unknown-unknown
@@ -285,6 +311,7 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The branch tip: the pictures are committed on top of whatever is there now.
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
@@ -322,6 +349,8 @@ jobs:
       MACOS_TARGET: ${{ matrix.platform == 'macos-arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
@@ -331,7 +360,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
-            librsvg2-dev libxdo-dev patchelf xdg-utils
+            librsvg2-dev libxdo-dev libssl-dev pkg-config patchelf xdg-utils
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -416,6 +445,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
@@ -508,6 +539,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
@@ -569,6 +602,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
@@ -636,6 +671,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
       - name: Find or create the draft release
         id: release
@@ -706,6 +742,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:

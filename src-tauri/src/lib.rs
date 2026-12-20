@@ -7,6 +7,8 @@ mod library;
 mod mdict;
 #[cfg(any(mobile, test))]
 mod mobile_import;
+#[cfg(desktop)]
+mod online_sounds;
 mod protocol;
 mod settings;
 
@@ -24,6 +26,13 @@ use tauri_plugin_dialog::DialogExt;
 // ---------------------------------------------------------------------------
 
 static LIBRARY: RwLock<Option<Arc<Library>>> = RwLock::new(None);
+
+/// Makes a loaded library the current one, then reads its `.mdd` files in the background.
+fn store_library(loaded: Library) {
+    let library = Arc::new(loaded);
+    *LIBRARY.write().unwrap_or_else(|e| e.into_inner()) = Some(library.clone());
+    std::thread::spawn(move || library.prepare_resources());
+}
 
 fn library() -> Option<Arc<Library>> {
     LIBRARY.read().unwrap_or_else(|e| e.into_inner()).clone()
@@ -199,7 +208,7 @@ async fn open_folder(
         return Err(format!("No readable dictionaries in the selected folder. {}", library_info.errors.join("\n")));
     }
     let dictionary_order = storage.remember(&order_key(&path), Some(path.clone()), Vec::new())?;
-    *LIBRARY.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(loaded));
+    store_library(loaded);
     Ok(OpenFolderResponse { library: library_info, dictionary_order })
 }
 
@@ -218,7 +227,7 @@ async fn open_files(
     let folder = saved_folder(storage.clone());
     // The page saves the order of individual files under this name.
     let dictionary_order = storage.remember("Selected files", folder, paths)?;
-    *LIBRARY.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(loaded));
+    store_library(loaded);
     Ok(OpenFolderResponse { library: library_info, dictionary_order })
 }
 
@@ -481,6 +490,12 @@ pub fn run() {
             archive_tools::extract_archive,
             #[cfg(desktop)]
             archive_tools::open_archive_project,
+            #[cfg(desktop)]
+            online_sounds::scan_online_sounds,
+            #[cfg(desktop)]
+            online_sounds::download_online_sounds,
+            #[cfg(desktop)]
+            online_sounds::cancel_online_sounds,
             is_mobile_app,
             #[cfg(desktop)]
             character_components::search_components,

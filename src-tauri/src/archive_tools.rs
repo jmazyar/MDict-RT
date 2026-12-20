@@ -114,6 +114,8 @@ pub struct ArchiveProject {
     title: String,
     description: String,
     settings: ProjectSettings,
+    /// Entries or resources left out of an extraction because they could not be read.
+    damaged: usize,
 }
 
 #[tauri::command]
@@ -133,6 +135,7 @@ fn open_project(directory: PathBuf) -> Result<ArchiveProject> {
         title: fs::read_to_string(directory.join("title.txt"))?,
         description: fs::read_to_string(directory.join("about.html"))?,
         directory, source, icon, settings,
+        damaged: 0,
     })
 }
 
@@ -213,13 +216,49 @@ pub async fn create_archive(request: CreateRequest) -> std::result::Result<PathB
 
 #[tauri::command]
 pub async fn extract_archive(source: PathBuf, destination: PathBuf) -> std::result::Result<ArchiveProject, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        extract(&source, &destination).and_then(open_project).map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || -> std::result::Result<ArchiveProject, String> {
+        let (directory, damaged) = extract(&source, &destination).map_err(|error| error.to_string())?;
+        open_project(directory).map(|project| ArchiveProject { damaged, ..project }).map_err(|error| error.to_string())
     })
         .await.map_err(|error| error.to_string())?
 }
 
-fn valid_component(name: &str) -> bool {
+/// Starts a resource project for files that another tool adds, such as downloaded sounds.
+/// Resources are stored uncompressed: sound files do not get smaller.
+pub(crate) fn new_resource_project(
+    directory: &Path, name: &str, title: &str, description: &str, headers: BTreeMap<String, String>, notes: Vec<String>,
+) -> Result<()> {
+    fs::create_dir_all(directory.join("resources"))?;
+    fs::write(directory.join("title.txt"), title)?;
+    fs::write(directory.join("about.html"), description)?;
+    let settings = ProjectSettings {
+        schema: 1,
+        format: "mdd".into(),
+        name: name.into(),
+        options: ArchiveOptions { compression: BlockCompression::Store, headers, ..Default::default() },
+        notes,
+    };
+    serde_json::to_writer_pretty(File::create(directory.join("project.json"))?, &settings)?;
+    Ok(())
+}
+
+/// Builds a resource project into `destination`, replacing an earlier build there.
+pub(crate) fn build_resource_project(directory: &Path, destination: &Path) -> Result<PathBuf> {
+    let project = open_project(directory.to_path_buf())?;
+    let _ = fs::remove_file(destination.join(format!("{}.mdd", project.settings.name)));
+    create(CreateRequest {
+        source: project.source,
+        destination: destination.to_path_buf(),
+        format: project.settings.format,
+        name: project.settings.name,
+        title: project.title,
+        description: project.description,
+        icon: None,
+        options: Some(project.settings.options),
+    })
+}
+
+pub(crate) fn valid_component(name: &str) -> bool {
     let base = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
     let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
         || ["COM", "LPT"].iter().any(|prefix| {
@@ -243,7 +282,10 @@ fn relative_resource(key: &str) -> Result<PathBuf> {
     Ok(path)
 }
 
-fn extract(source: &Path, destination: &Path) -> Result<PathBuf> {
+/// Extracts an archive into a project folder. Entries or resources in damaged blocks are left
+/// out and listed in `damaged.txt`, so building the project repairs the dictionary without
+/// them; the number left out is returned with the folder.
+fn extract(source: &Path, destination: &Path) -> Result<(PathBuf, usize)> {
     let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
     let mdd = match extension.as_str() {
         "mdx" => false,
@@ -255,26 +297,47 @@ fn extract(source: &Path, destination: &Path) -> Result<PathBuf> {
     let archive = MdictFile::open(source, mdd)?;
     let out = destination.join(format!("{stem}-{extension}"));
     fs::create_dir(&out)?;
-    let result = (|| -> Result<()> {
-        if mdd {
+    let result = (|| -> Result<usize> {
+        let damaged = if mdd {
             let resources = out.join("resources");
             fs::create_dir(&resources)?;
-            extract_resources(&archive, &resources)?;
+            extract_resources(&archive, &resources)?
         } else {
-            extract_entries(&archive, &out)?;
+            extract_entries(&archive, &out)?
+        };
+        if !damaged.is_empty() && damaged.len() == archive.keys.len() {
+            return Err("None of the entries could be read. The file is too damaged to repair.".into());
         }
         fs::write(out.join("title.txt"), archive.attribute("Title").unwrap_or(""))?;
         fs::write(out.join("about.html"), archive.attribute("Description").unwrap_or(""))?;
         extract_icon(&archive, source, stem, mdd, &out)?;
-        let settings = inspect_settings(&archive, stem, &extension)?;
+        let mut settings = inspect_settings(&archive, stem, &extension)?;
+        if !damaged.is_empty() {
+            let mut list = String::from("These could not be read from the damaged file and were left out:\n\n");
+            for (name, error) in &damaged {
+                list.push_str(&format!("{name}\t{error}\n"));
+            }
+            fs::write(out.join("damaged.txt"), list)?;
+            settings.notes.insert(0, format!(
+                "{} {} could not be read from the damaged file and {} left out; see damaged.txt. \
+                 Building the archive gives a working dictionary without {}.",
+                damaged.len(),
+                if mdd { if damaged.len() == 1 { "resource" } else { "resources" } }
+                else if damaged.len() == 1 { "entry" } else { "entries" },
+                if damaged.len() == 1 { "was" } else { "were" },
+                if damaged.len() == 1 { "it" } else { "them" },
+            ));
+        }
         serde_json::to_writer_pretty(File::create_new(out.join("project.json"))?, &settings)?;
-        Ok(())
+        Ok(damaged.len())
     })();
-    if let Err(error) = result {
-        let _ = fs::remove_dir_all(&out);
-        return Err(error);
+    match result {
+        Ok(damaged) => Ok((out, damaged)),
+        Err(error) => {
+            let _ = fs::remove_dir_all(&out);
+            Err(error)
+        }
     }
-    Ok(out)
 }
 
 fn extract_icon(archive: &MdictFile, source: &Path, stem: &str, mdd: bool, out: &Path) -> Result<()> {
@@ -314,19 +377,36 @@ fn extract_icon(archive: &MdictFile, source: &Path, stem: &str, mdd: bool, out: 
     Ok(())
 }
 
-fn extract_resources(archive: &MdictFile, out: &Path) -> Result<()> {
+/// The resources that could not be read, with the reason, are returned instead of stopping.
+fn extract_resources(archive: &MdictFile, out: &Path) -> Result<Vec<(String, String)>> {
+    let mut damaged = Vec::new();
     for (index, key) in archive.keys.iter().enumerate() {
         let path = out.join(relative_resource(&key.text)?);
+        let data = match archive.record_bytes(index) {
+            Ok(data) => data,
+            Err(error) => {
+                damaged.push((key.text.clone(), error));
+                continue;
+            }
+        };
         fs::create_dir_all(path.parent().ok_or("Invalid resource path.")?)?;
-        File::create_new(path)?.write_all(&archive.record_bytes(index)?)?;
+        File::create_new(path)?.write_all(&data)?;
     }
-    Ok(())
+    Ok(damaged)
 }
 
-fn extract_entries(archive: &MdictFile, out: &Path) -> Result<()> {
+/// The entries that could not be read, with the reason, are returned instead of stopping.
+fn extract_entries(archive: &MdictFile, out: &Path) -> Result<Vec<(String, String)>> {
     let mut text = BufWriter::new(File::create_new(out.join("entries.txt"))?);
+    let mut damaged = Vec::new();
     for (index, key) in archive.keys.iter().enumerate() {
-        let record = archive.source_text(index)?;
+        let record = match archive.source_text(index) {
+            Ok(record) => record,
+            Err(error) => {
+                damaged.push((key.text.clone(), error));
+                continue;
+            }
+        };
         if key.text.contains(['\n', '\r']) || key.text.trim().is_empty()
             || key.text.trim() == "</>" || record.lines().any(|line| line.trim() == "</>")
         {
@@ -340,7 +420,7 @@ fn extract_entries(archive: &MdictFile, out: &Path) -> Result<()> {
         writeln!(text, "</>")?;
     }
     text.flush()?;
-    Ok(())
+    Ok(damaged)
 }
 
 enum Payload {
@@ -741,6 +821,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn repairs_a_dictionary_with_a_damaged_block() {
+        let root = std::env::temp_dir().join(format!("mdict-repair-{}", std::process::id()));
+        fs::create_dir_all(&root).unwrap();
+        // Varied text, so that the records do not all fit in one compressed block.
+        let mut source = String::new();
+        for i in 0..40 {
+            source.push_str(&format!("word{i:02}\n<p>"));
+            for j in 0..60 {
+                source.push_str(&format!("{} ", (i * 7919 + j * 104_729) % 100_003));
+            }
+            source.push_str("</p>\n</>\n");
+        }
+        let text = root.join("source.txt");
+        fs::write(&text, source).unwrap();
+        let mdx = create(CreateRequest {
+            source: text, destination: root.clone(), format: "mdx".into(), name: "Damaged".into(),
+            title: "Damaged".into(), description: String::new(), icon: None,
+            options: Some(ArchiveOptions {
+                compression: BlockCompression::ZlibBest, record_block_kib: 1, ..Default::default()
+            }),
+        }).unwrap();
+        // The last record block ends the file; spoil its compressed data.
+        let mut bytes = fs::read(&mdx).unwrap();
+        let end = bytes.len();
+        for byte in &mut bytes[end - 40..end - 4] {
+            *byte ^= 0x5a;
+        }
+        fs::write(&mdx, bytes).unwrap();
+
+        let (project, damaged) = extract(&mdx, &root).unwrap();
+        assert!(damaged > 0 && damaged < 40, "{damaged}");
+        let report = fs::read_to_string(project.join("damaged.txt")).unwrap();
+        assert!(report.contains("word39"));
+        let entries = fs::read_to_string(project.join("entries.txt")).unwrap();
+        assert!(entries.contains("word00") && !entries.contains("word39"));
+        let project = open_project(project).unwrap();
+        assert!(project.settings.notes[0].contains("damaged.txt"));
+        let repaired = create(CreateRequest {
+            source: project.source, destination: root.clone(), format: "mdx".into(), name: "Repaired".into(),
+            title: project.title, description: project.description, icon: None,
+            options: Some(project.settings.options),
+        }).unwrap();
+        let repaired = MdictFile::open(&repaired, false).unwrap();
+        assert_eq!(repaired.keys.len(), 40 - damaged);
+        assert!((0..repaired.keys.len()).all(|i| repaired.record_text(i).is_ok()));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reads_entries_from_the_source_when_writing() {
         let path = std::env::temp_dir().join(format!("mdict-entries-{}.txt", std::process::id()));
         fs::write(&path, "\u{feff}one\r\n<p>First\r</p>\r\nline two\r\n</>\r\n\r\ntwo\n\n</>").unwrap();
@@ -841,7 +970,7 @@ mod tests {
         assert_eq!(archive.keys[0].text, "zebra");
         assert_eq!(archive.record_text(1).unwrap(), "One\nTwo");
 
-        let extracted = extract(&mdx, &root).unwrap();
+        let extracted = extract(&mdx, &root).unwrap().0;
         assert!(extracted.join("icon.svg").is_file());
         assert!(fs::read_to_string(extracted.join("entries.txt")).unwrap().contains("Äpfel\nOne\nTwo\n</>"));
         assert!(extract(&mdx, &root).is_err());
@@ -870,9 +999,9 @@ mod tests {
         fs::remove_file(root.join("Example.svg")).unwrap();
         let second_export = root.join("without-sidecar");
         fs::create_dir(&second_export).unwrap();
-        let embedded = open_project(extract(&mdx, &second_export).unwrap()).unwrap();
+        let embedded = open_project(extract(&mdx, &second_export).unwrap().0).unwrap();
         assert_eq!(fs::read(embedded.icon.unwrap()).unwrap(), b"bundled cover");
-        let extracted = extract(&mdd, &root).unwrap();
+        let extracted = extract(&mdd, &root).unwrap().0;
         assert_eq!(fs::read(extracted.join("resources/images/fruit.bin")).unwrap(), [0, 1, 255]);
         let project = open_project(extracted).unwrap();
         assert_eq!(project.settings.format, "mdd");

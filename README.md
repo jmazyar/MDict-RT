@@ -43,9 +43,9 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
 - [Settings](#settings)
 - [Phones](#phones)
 - [Web version](#web-version)
-- [Dictionary Tools](#dictionary-tools)
-- [Character Components](#character-components)
 - [Supported dictionaries](#supported-dictionaries)
+
+The desktop app has two more tabs, for making and repairing dictionaries and for finding Chinese characters by their parts: see [Dictionary Tools and Character Components](TOOLS.md).
 
 ## Download
 
@@ -103,6 +103,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
+- **Online pronunciations** (off by default): MDict-RT works completely offline, and looking up words never connects to the internet. Some dictionaries play their pronunciations from a website; turn this on to let those play from there.
 - **Dictionaries → Order:** move dictionaries up or down, or sort them by title, filename, folder, or number of entries. The order is remembered for each dictionary folder and used for lookups and About pages.
 
 ## Phones
@@ -134,34 +135,9 @@ Character Components and Dictionary Tools are only in the desktop app.
 - Select your files again after reloading the page.
 - Character Components and Dictionary Tools are only in the desktop app.
 
-## Dictionary Tools
-
-Open **Dictionary Tools** in the desktop app to make your own MDX and MDD files, or to take existing ones apart and edit them.
-
-- **Extract to a project** turns a dictionary into a folder you can edit, and opens it in the editor. It contains the title, the About page, an icon if there is one, and the entries in `entries.txt` (for MDX) or the files under `resources/` (for MDD).
-- Edit the files in the project folder, change the title, About page, icon, and options in the editor, then choose **Build archive**. **Open project…** reopens a project later.
-- To start from scratch, choose MDX with a UTF-8 text file, or MDD with a folder of files. In the text file, each entry is a headword on its own line, then its definition, then a line with `</>`:
-
-```text
-apple
-<p>A fruit.</p>
-</>
-pear
-<p>Another fruit.</p>
-</>
-```
-
-- A dictionary with several MDD files (`Example.mdd`, `Example.1.mdd`, …): extract each one separately, and build them back with their original names into the same folder as the `.mdx`.
-- **Advanced settings** has the compression, block sizes, text encoding, index encryption, and other header options. A project keeps the settings of the file it came from where it can, and tells you when one has to change.
-- The tools never overwrite files: choose a new name or an empty folder for the output. Files in an MDD must be between 1 byte and 256 MB.
-
-## Character Components
-
-The **Character Components** tab in the desktop app finds Chinese characters by their parts. Pick components from the on-screen keyboard, or type them, to see the characters that contain them.
-
 ## Supported dictionaries
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- A damaged file is reported instead of opened, so it cannot slow down or crash the app.
-- Dictionary Tools creates files in MDict 2.0 format, which other MDict apps can read.
+- Pronunciations that a dictionary plays from a website stay silent, because MDict-RT works offline. Turn on **Online pronunciations** in Settings to play them from the website, or [download them once with Dictionary Tools](TOOLS.md#downloading-online-pronunciations) to play them offline.
+- If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](TOOLS.md#repairing-a-damaged-dictionary).

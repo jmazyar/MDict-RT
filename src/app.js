@@ -181,8 +181,11 @@ document.querySelectorAll(".tab").forEach(tab =>
   })
 );
 
-mobileApp.then(mobile => {
-  if (mobile) return;
+// The character table is large: it is only unpacked when the tab is first opened.
+let componentsReady = false;
+document.querySelector('.tab[data-tab="components"]')?.addEventListener("click", () => {
+  if (componentsReady) return;
+  componentsReady = true;
   setupBlocks();
   loadKeyboard();
 });

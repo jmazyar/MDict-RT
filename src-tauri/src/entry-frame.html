@@ -18,6 +18,58 @@
 <script>
   (() => {
     const send = (type, value) => parent.postMessage({ type, value }, "*");
+
+    // Some dictionaries play their sounds from a website. The frame has no internet access:
+    // the page plays the copy downloaded with Dictionary Tools, stored as online/<server>/<path>.
+    // The page plays it from the website only when the Online pronunciations setting is on.
+    const onlineSound = address => {
+      const url = String(address).trim().replace(/^sound:\/\//i, "");
+      const found = /^https?:\/\/([a-z0-9.-]+)(?::\d+)?(\/[^?#]*\.(?:mp3|wav|ogg|oga|m4a|aac|spx))(?:[?#].*)?$/i.exec(url);
+      return found && { path: `online/${found[1].toLowerCase()}${found[2]}`, url };
+    };
+    const requested = new WeakMap();
+    const media = element => element instanceof HTMLMediaElement || element instanceof HTMLSourceElement;
+    for (const type of [HTMLMediaElement, HTMLSourceElement]) {
+      const src = Object.getOwnPropertyDescriptor(type.prototype, "src");
+      Object.defineProperty(type.prototype, "src", {
+        ...src,
+        set(value) {
+          const path = onlineSound(value);
+          if (path) requested.set(this, path);
+          else {
+            requested.delete(this);
+            src.set.call(this, value);
+          }
+        },
+      });
+    }
+    const setAttribute = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function (name, value) {
+      const path = media(this) && String(name).toLowerCase() === "src" && onlineSound(value);
+      if (path) requested.set(this, path);
+      else {
+        if (media(this) && String(name).toLowerCase() === "src") requested.delete(this);
+        setAttribute.call(this, name, value);
+      }
+    };
+    const NativeAudio = window.Audio;
+    window.Audio = function Audio(src) {
+      const audio = new NativeAudio();
+      audio.preload = "auto";
+      if (src !== undefined) audio.src = src;
+      return audio;
+    };
+    window.Audio.prototype = NativeAudio.prototype;
+    const play = HTMLMediaElement.prototype.play;
+    HTMLMediaElement.prototype.play = function () {
+      // Audio written as markup by a script keeps its address in the attribute.
+      const source = this.querySelector("source");
+      const path = requested.get(this) ?? requested.get(source)
+        ?? onlineSound(this.getAttribute("src") ?? "") ?? onlineSound(source?.getAttribute("src") ?? "");
+      if (!path) return play.call(this);
+      send("online-sound", path);
+      return Promise.resolve();
+    };
     let nativeMenu = false;
     let tapLookup = false;
     window.addEventListener("message", event => {
@@ -54,7 +106,10 @@
         return;
       }
 
-      if (lower.startsWith("sound://")) {
+      const online = onlineSound(href);
+      if (online) {
+        send("online-sound", online);
+      } else if (lower.startsWith("sound://")) {
         send("sound", href.slice(8));
       } else if (lower.startsWith("entry://") || lower.startsWith("bword://")) {
         const word = href.slice(8);

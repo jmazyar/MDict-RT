@@ -27,6 +27,10 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 # Unpacks the Character Components table. Tauri already uses it for the page files.
 brotli = { version = "9", default-features = false, features = ["std"] }
+# Downloads a dictionary's online sounds (Dictionary Tools). Tauri already includes reqwest;
+# the system's own TLS keeps the app small.
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn"] }
+tokio = { version = "1", features = ["time"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-ksni"] }

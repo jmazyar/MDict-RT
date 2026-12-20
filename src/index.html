@@ -111,40 +111,74 @@
         </section>
       </section>
       <section id="tab-tools" class="tab-panel dictionary-tools" aria-label="Dictionary tools">
+        <header class="tools-intro">
+          <h1>Dictionary Tools</h1>
+          <p>Unpack a dictionary to edit it, repair a damaged one, download its online pronunciations, or build a new <code>.mdx</code> or <code>.mdd</code> file.</p>
+        </header>
         <form id="archive-extract" class="archive-form">
-          <h2>Extract to a project</h2>
-          <p>Extract an archive to edit its files and rebuild it.</p>
-          <label>Archive (.mdx or .mdd)
-            <span class="archive-path"><input name="source" readonly /><button data-pick="archive" type="button">Browse…</button></span>
+          <div class="archive-heading">
+            <span class="tool-step" aria-hidden="true">1</span>
+            <div>
+              <h2>Open a dictionary file</h2>
+              <p class="tool-hint">Extract it into a project folder you can edit, then rebuild it on the right.</p>
+            </div>
+          </div>
+          <label>Dictionary file (.mdx or .mdd)
+            <span class="archive-path"><input name="source" readonly placeholder="No file chosen" /><button data-pick="archive" type="button">Browse…</button></span>
           </label>
-          <label>Output folder
-            <span class="archive-path"><input name="destination" readonly /><button data-pick="folder" type="button">Browse…</button></span>
+          <label>Work folder
+            <span class="archive-path"><input name="destination" readonly placeholder="Where projects and downloads are saved" /><button data-pick="folder" type="button">Browse…</button></span>
           </label>
-          <button class="primary" type="submit">Extract</button>
+          <div class="tool-actions">
+            <button class="primary" type="submit">Extract to a project</button>
+          </div>
           <p role="status"></p>
+          <section id="online-sounds" class="online-sounds" hidden aria-labelledby="online-sounds-heading">
+            <h3 id="online-sounds-heading">Online pronunciations</h3>
+            <p id="online-sounds-summary"></p>
+            <progress id="online-sounds-progress" max="1" value="0" hidden></progress>
+            <div class="tool-actions">
+              <button id="online-sounds-download" class="primary" type="button">Download sounds</button>
+              <button id="online-sounds-cancel" type="button" hidden>Cancel</button>
+            </div>
+            <p id="online-sounds-status" class="online-status"></p>
+          </section>
         </form>
         <form id="archive-create" class="archive-form">
           <div class="archive-heading">
-            <h2>Build an archive</h2>
+            <span class="tool-step" aria-hidden="true">2</span>
+            <div>
+              <h2>Build an archive</h2>
+              <p class="tool-hint">From a project, a source text file, or a folder of resources.</p>
+            </div>
             <button id="archive-open-project" type="button">Open project…</button>
           </div>
           <p id="archive-project-path"></p>
           <p id="archive-project-notes"></p>
-          <label>Format
-            <select name="format"><option value="mdx">MDX (entries)</option><option value="mdd">MDD (resources)</option></select>
-          </label>
-          <label><span id="archive-source-label">MDX source text (.txt)</span>
-            <span class="archive-path"><input name="source" readonly /><button data-pick="source" type="button">Browse…</button></span>
-          </label>
-          <label>Output folder
-            <span class="archive-path"><input name="destination" readonly /><button data-pick="folder" type="button">Browse…</button></span>
-          </label>
-          <label>Output name <input name="name" required placeholder="My Dictionary" /></label>
-          <label>Dictionary title <input name="title" /></label>
-          <label>About (plain text or HTML) <textarea name="description" rows="3"></textarea></label>
-          <label id="archive-icon">Icon (optional)
-            <span class="archive-path"><input name="icon" readonly /><button data-pick="icon" type="button">Browse…</button><button id="archive-clear-icon" type="button">Clear</button></span>
-          </label>
+          <fieldset class="tool-group">
+            <legend>Source</legend>
+            <label>Format
+              <select name="format"><option value="mdx">MDX (entries)</option><option value="mdd">MDD (resources)</option></select>
+            </label>
+            <label><span id="archive-source-label">MDX source text (.txt)</span>
+              <span class="archive-path"><input name="source" readonly placeholder="Not chosen" /><button data-pick="source" type="button">Browse…</button></span>
+            </label>
+          </fieldset>
+          <fieldset class="tool-group">
+            <legend>Output</legend>
+            <label>Output folder
+              <span class="archive-path"><input name="destination" readonly placeholder="Not chosen" /><button data-pick="folder" type="button">Browse…</button></span>
+            </label>
+            <label>File name <input name="name" required placeholder="My Dictionary" /></label>
+          </fieldset>
+          <fieldset class="tool-group">
+            <legend>Details</legend>
+            <label>Dictionary title <input name="title" /></label>
+            <label>About (plain text or HTML) <textarea name="description" rows="3"></textarea></label>
+            <label id="archive-icon">Icon (optional)
+              <span class="archive-path"><input name="icon" readonly placeholder="None" /><button data-pick="icon" type="button">Browse…</button><button id="archive-clear-icon" type="button">Clear</button></span>
+            </label>
+          </fieldset>
           <details class="archive-advanced">
             <summary>Advanced settings</summary>
             <fieldset class="archive-options">
@@ -153,19 +187,19 @@
               </label>
               <label>Record compression
                 <select name="compression">
-                <option value="store">Store (no compression)</option>
-                <option value="zlib_fast">Zlib (fast)</option>
-                <option value="zlib">Zlib (balanced)</option>
-                <option value="zlib_best">Zlib (maximum)</option>
+                  <option value="store">Store (no compression)</option>
+                  <option value="zlib_fast">Zlib (fast)</option>
+                  <option value="zlib">Zlib (balanced)</option>
+                  <option value="zlib_best">Zlib (maximum)</option>
                 </select>
               </label>
               <label>Key compression
                 <select name="key_compression">
                   <option value="">Same as records</option>
-                <option value="store">Store (no compression)</option>
-                <option value="zlib_fast">Zlib (fast)</option>
-                <option value="zlib">Zlib (balanced)</option>
-                <option value="zlib_best">Zlib (maximum)</option>
+                  <option value="store">Store (no compression)</option>
+                  <option value="zlib_fast">Zlib (fast)</option>
+                  <option value="zlib">Zlib (balanced)</option>
+                  <option value="zlib_best">Zlib (maximum)</option>
                 </select>
               </label>
               <label>Index block size (KiB)
@@ -185,7 +219,9 @@
               </label>
             </fieldset>
           </details>
-          <button class="primary" type="submit">Build archive</button>
+          <div class="tool-actions">
+            <button class="primary" type="submit">Build archive</button>
+          </div>
           <p role="status"></p>
         </form>
       </section>
@@ -227,6 +263,17 @@
             <div class="settings-row">
               <label for="settings-tap-lookup">Tapping/Clicking a word in an entry looks it up</label>
               <input id="settings-tap-lookup" type="checkbox" role="switch" />
+            </div>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-internet">
+          <h3 id="settings-internet">Internet</h3>
+          <div class="settings-card">
+            <div class="settings-row">
+              <label for="settings-online-sounds">Online pronunciations
+                <small id="settings-online-sounds-note">Off: definitions never connect to the internet. On: sounds that a dictionary plays from a website, and that are not downloaded, play from there.</small>
+              </label>
+              <input id="settings-online-sounds" type="checkbox" role="switch" aria-describedby="settings-online-sounds-note" />
             </div>
           </div>
         </section>

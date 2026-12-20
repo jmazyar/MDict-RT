@@ -551,6 +551,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .settings-row + .settings-row { border-top: 1px solid var(--separator); }
 .settings-row > label { flex: 1 1 auto; min-width: 0; }
+.settings-row > label small { display: block; margin-top: 3px; color: var(--secondary); font-size: 12px; line-height: 1.4; }
 .settings-row > select { flex: 0 0 auto; width: min(190px, 48%); }
 
 /* The tap-to-look-up checkbox is drawn as an on/off switch. */
@@ -642,58 +643,130 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .definition-menu button:hover,
 .definition-menu button:focus-visible { background: var(--raised); }
 
+/* Dictionary Tools: two cards side by side, each a numbered step with grouped fields. */
 .dictionary-tools {
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
   align-items: start;
-  gap: 16px;
+  align-content: start;
+  gap: 18px;
   overflow: auto;
-  padding: 16px 20px;
+  padding: 20px 24px 28px;
 }
+.tools-intro { grid-column: 1 / -1; }
+.tools-intro h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
+.tools-intro p { margin: 0; max-width: 760px; color: var(--muted); font-size: 14px; line-height: 1.5; }
+.tools-intro code { font-size: 13px; }
 .archive-form {
   display: grid;
-  gap: 12px;
+  gap: 14px;
   min-width: 0;
-  padding: 16px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
+  padding: 18px 20px 20px;
+  border: 1px solid var(--separator);
+  border-radius: 14px;
   background: var(--surface);
+  box-shadow: 0 1px 2px var(--shadow), 0 8px 24px var(--shadow);
 }
-.archive-form h2 { margin: 0; font-size: 18px; }
-.archive-form label { display: grid; gap: 4px; font-size: 14px; }
+.archive-heading { display: flex; align-items: flex-start; gap: 12px; }
+.archive-heading > div { flex: 1; min-width: 0; }
+.archive-heading > button { flex: none; }
+.tool-step {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--accent-soft-text);
+  background: var(--accent-soft);
+  font-size: 14px;
+  font-weight: 700;
+}
+.archive-form h2 { margin: 2px 0 2px; font-size: 17px; font-weight: 600; }
+.archive-form p.tool-hint { color: var(--secondary); }
+.archive-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .archive-form [hidden] { display: none; }
+.tool-group {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px 14px 14px;
+  border: 1px solid var(--separator);
+  border-radius: 10px;
+  background: var(--panel);
+}
+.tool-group legend {
+  padding: 0 6px;
+  margin-left: -6px;
+  color: var(--secondary);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
 .archive-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 10px;
   margin: 0;
-  padding: 8px;
+  padding: 4px 14px 14px;
   border: 0;
 }
-.archive-path { display: flex; gap: 6px; }
 .archive-form input, .archive-form textarea, .archive-form select, .archive-form button {
-  padding: 6px 8px;
+  padding: 7px 10px;
   border: 1px solid var(--border);
-  border-radius: 6px;
-  color: inherit;
+  border-radius: 8px;
+  color: var(--text);
   background: var(--surface);
   font: inherit;
+  font-size: 14px;
+  font-weight: 400;
 }
-.archive-path input { flex: 1; min-width: 0; }
+.archive-form input:focus-visible, .archive-form textarea:focus-visible, .archive-form select:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-ring);
+}
+.archive-form input[readonly] { color: var(--muted); background: var(--subtle); }
+.archive-form input::placeholder { color: var(--secondary); }
+/* A path and its buttons read as one control. */
+.archive-path { display: flex; }
+.archive-path input { flex: 1; min-width: 0; border-radius: 8px 0 0 8px; }
+.archive-path button { margin-left: -1px; border-radius: 0; background: var(--control); }
+.archive-path button:last-child { border-radius: 0 8px 8px 0; }
 .archive-form button { cursor: pointer; white-space: nowrap; }
-.archive-form button[type="submit"] { justify-self: start; }
-.archive-form p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.archive-form button:not(.primary):hover:not(:disabled) { background: var(--hover); }
+.archive-form button.primary { padding: 8px 16px; border: 0; color: white; background: var(--accent); font-weight: 600; }
+.archive-form button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.tool-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.archive-form p { margin: 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
 .archive-form p:empty { display: none; }
-.archive-form p.error { color: var(--danger); }
-
-.archive-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.archive-advanced { border: 1px solid var(--border); border-radius: 6px; }
-.archive-advanced summary { padding: 10px; cursor: pointer; font-weight: 600; font-size: 14px; }
+.archive-form p[role="status"], .online-status {
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--accent-soft-text);
+  background: var(--accent-soft);
+}
+.archive-form p.error { color: var(--danger); background: var(--danger-bg); }
+.archive-advanced { border: 1px solid var(--separator); border-radius: 10px; background: var(--panel); }
+.archive-advanced summary { padding: 11px 14px; cursor: pointer; font-weight: 600; font-size: 13px; color: var(--muted); }
 .archive-options input[type="number"] { min-width: 0; }
+.archive-options small { color: var(--secondary); font-weight: 400; }
 .archive-headers, .archive-checks { grid-column: 1 / -1; }
-.archive-checks { display: flex; flex-wrap: wrap; gap: 8px 14px; }
-.archive-checks label { display: flex; gap: 4px; align-items: center; }
+.archive-checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.archive-checks label { display: flex; gap: 6px; align-items: center; font-weight: 400; color: var(--text); }
 #archive-project-path, #archive-project-notes { color: var(--muted); }
+#archive-project-path:not(:empty) { font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
 #archive-project-notes { white-space: pre-line; }
+.online-sounds {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--hover);
+}
+.online-sounds h3 { margin: 0; font-size: 15px; }
+.online-sounds progress { width: 100%; height: 8px; accent-color: var(--accent); }
 
 .mobile-dictionary-nav { display: none; }
 

@@ -1,6 +1,6 @@
 # Maintaining MDict-RT
 
-Everything for developers and maintainers: how to test, build, and release MDict-RT, how it works inside, and how the repository is laid out. The [README](../README.md) is only for people who use the app.
+Everything for developers and maintainers: how to test, build, and release MDict-RT, how it works inside, and how the repository is laid out. The [README](../README.md) and [TOOLS.md](../TOOLS.md) are only for people who use the app.
 
 - [Tests](#tests)
 - [Build/Release workflow](#buildrelease-workflow)
@@ -42,6 +42,8 @@ Version tags:
 - A tag such as `v0.2` sets the native package version to `0.2.0`.
 - For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
 
+`Cargo.lock` is kept in step by the workflow: its first job runs `cargo update --workspace` for `src-tauri` and `web/reader`, which adds crates newly named in a `Cargo.toml` and drops removed ones without upgrading anything else. When that changes a lock file, it commits **Update Cargo.lock** to the branch in your name, and every later job builds that commit. So a new dependency needs no local `cargo` run; pull afterwards to get the commit. Started from a tag, the run stops instead, since it cannot commit there. The tests use `--locked`, so they still catch a lock file that does not match.
+
 Avoid pushing changes to `.github/workflows` while a release is building: GitHub then refuses to let the run create the new tag. The run says so, and you can either start it again from the latest commit or push the tag yourself and re-run the failed jobs.
 
 For a mobile test build, select **Android** or **iOS** and **Build only**. The artifacts are ZIPs: **MDict-RT-Android-arm64** for most Android phones, **MDict-RT-Android-x86_64** for an x86-64 device or emulator. Extract the ZIP and install the APK inside. **iOS** gives **MDict-RT-iOS** (the unsigned `.ipa`) and **MDict-RT-iOS-simulator**. Releases attach the APKs and the `.ipa` directly.
@@ -80,7 +82,7 @@ iOS only runs apps signed with a certificate from Apple, so there is no do-it-yo
 
 ## Building on your own computer
 
-GitHub Actions builds every platform, so none of this is needed for a release. To build locally, install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and Tauri CLI 2.13.
+GitHub Actions builds every platform, so none of this is needed for a release. To build locally, install the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) and Tauri CLI 2.13. On Linux, also install OpenSSL's development files (`libssl-dev` and `pkg-config` on Debian and Ubuntu), used to download online pronunciations.
 
 Desktop, from the repository root; the packages are written to `src-tauri/target/release/bundle/`:
 
@@ -123,8 +125,10 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 
 - The reader (`src-tauri/src/mdict.rs`, `mdict/v3.rs`) handles MDX and MDD in MDict 1.x, 2.x, and 3.0: zlib, LZO, and uncompressed blocks, and index and block encryption. Dictionaries that need a registration code are not supported. The web version compiles the same reader to WebAssembly (`web/reader`).
 - Limits against damaged files: one block or record is at most 256 MB on the desktop and 64 MB on phones and on the web (`MAX_RECORD_SIZE`); a file's headwords together four times that (`MAX_KEY_DATA`); the header 16 MB. Every block must unpack to exactly its declared size. Allocations use `try_reserve`, so a size that cannot be allocated is an error, not a crash.
+- A damaged index stops the file from opening. A damaged block only fails the records in it: lookups show an error for those entries, and Dictionary Tools extraction (`extract` in `archive_tools.rs`) skips them, lists them in `damaged.txt` with the reason, and adds a project note, so building the project repairs the dictionary. Extraction fails only if nothing can be read.
 - Decompressed record blocks are cached per file: at most 16 blocks and 16 MB on the desktop, 4 MB on phones and on the web, always keeping the newest block.
 - Dictionaries are read in parallel, at most 4 at a time on the desktop and 2 on phones (`MAX_LOAD_THREADS` in `library.rs`). `.mdx` files are found up to 6 folders deep (`MAX_SCAN_DEPTH`).
+- Opening a library reads only the `.mdx` headwords. Each dictionary's `.mdd` files are indexed on first use, and a background thread reads them all right after loading (`prepare_resources`), so the word list is ready sooner and the first pictures and sounds do not wait. A dictionary's icon is only looked for when its About page asks for it (`mdict://…/<id>/?icon`). Each file is opened once on its first record read and kept open.
 - `@@@LINK=` redirects are followed up to 5 steps, in the app and on the web.
 - Dictionary Tools writes MDict 2.0. When building an MDX it keeps only the headwords and the position of each definition in `entries.txt`, and reads each definition again while writing.
 
@@ -132,6 +136,9 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 
 - Each definition is shown in its own frame (`src-tauri/src/entry-frame.html`), served through the `mdict://` protocol (`protocol.rs`), which only serves files inside the dictionary's folder. Dictionary scripts and styles run inside the frame. On the web the frames use `srcdoc`, and the page's `frame-src 'none'` policy, added by `web/build.mjs`, stops their scripts from opening other pages.
 - `sound://` links and audio players play MP3, WAV, OGG, and M4A from the MDD files. Speex (`.spx`) is decoded to WAV (`audio.rs`, and `decodeSpeex` in the web reader), since web views cannot play it; a decoder panic is caught, which is why the release profile keeps `panic = "unwind"`.
+
+- Online pronunciations (`online_sounds.rs`, desktop only): `scan_online_sounds` reads every entry for `http(s)` audio addresses, plus the sound calls of dictionaries whose scripts build the address (`RULES`: Sample Dictionary of English and Example, recognised by the server named in their `.js` files). Each sound gets a key `<server>/<path>`. `download_online_sounds` fetches them 4 at a time with `reqwest` (native TLS: SChannel, Secure Transport, OpenSSL on Linux) into `<work folder>/<name>-sounds/resources/online/`, a normal MDD project, skipping files already there, so it resumes. 403, 404, and 410 count as missing (`missing.txt`); 25 network failures in a row stop the run. The project is built into `<name>.<N>.mdd` beside the dictionary, marked with the `MDictRTOnlineSounds` header so the next download replaces the same file. Examplecripts ask for WAV files; the MP3 of the same sound is stored under the WAV's name, and `protocol.rs` serves audio with the type found in its first bytes (`audio_type`).
+- To play them, `entry-frame.html` catches a script that sets an online `src` on an audio element (property, `setAttribute`, `new Audio`, or markup) and, when `play()` is called, posts `online-sound` with the local path `online/<server>/<path>` and the original address; `sound://http…` links and `<a href>` to audio files do the same. The page plays the downloaded copy from the `.mdd`. Only if there is none and **Settings → Internet → Online pronunciations** (`online_sounds`, off by default) is on does it play the address itself; the app's CSP allows `https:`/`http:` media for that, while the entry frames' own policy still blocks all network access. The setting does not cover Dictionary Tools: `download_online_sounds` connects only when the user presses **Download sounds**. Nothing else in the app uses the network.
 
 ### Settings and storage
 
@@ -151,7 +158,7 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 
 - Release builds are optimised for size (`opt-level = "z"`), with thin LTO, one codegen unit, and stripped symbols. The crates that unpack blocks, decode text, and decode Speex keep `opt-level = "s"`, so lookups stay fast.
 - The window icon is the first PNG in `bundle.icon`, embedded as raw pixels outside Windows, so it is the 256 px `icons/icon-256.png` (taken from `icon.ico`), not the 512 px `icon.png`.
-- The Character Components table is stored brotli-compressed; Tauri already ships brotli's decoder for the page files.
+- The Character Components table is stored brotli-compressed; Tauri already ships brotli's decoder for the page files. It is unpacked only when the tab is first opened.
 - The web reader is run through `wasm-opt -Oz` by `web/build.mjs`.
 
 ## Project layout
@@ -161,6 +168,7 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 | `src/` | The app page: `dictionary.js` for the dictionary, `app.js` for Character Components, `archive-tools.js` for Dictionary Tools |
 | `src-tauri/src/lib.rs` | App startup and the commands the page calls |
 | `src-tauri/src/library.rs`, `mdict.rs`, `mdict/` | Opening dictionaries, word lookup, suggestions, and the MDict file reader |
+| `src-tauri/src/archive_tools.rs`, `online_sounds.rs` | Dictionary Tools: extracting, building, and repairing archives, and downloading online pronunciations |
 | `src-tauri/src/protocol.rs` | Serves definitions and dictionary files to the entry frames |
 | `src-tauri/src/settings.rs` | Saved settings: the library, dictionary order, and appearance |
 | `src-tauri/src/entry-frame.html` | The frame each definition is shown in |

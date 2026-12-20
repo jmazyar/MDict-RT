@@ -50,6 +50,20 @@ fn mime_type(path: &str) -> &'static str {
     }
 }
 
+/// What a sound file holds, whatever its name says: downloaded sounds can be an MP3 kept
+/// under the name of the WAV file the dictionary asks for.
+pub(crate) fn audio_type(bytes: &[u8]) -> Option<&'static str> {
+    match bytes {
+        [b'I', b'D', b'3', ..] => Some("audio/mpeg"),
+        [0xff, second, ..] if second & 0xf6 == 0xf0 => Some("audio/aac"),
+        [0xff, second, ..] if second & 0xe0 == 0xe0 && second & 0x06 != 0 => Some("audio/mpeg"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'A', b'V', b'E', ..] => Some("audio/wav"),
+        [b'O', b'g', b'g', b'S', ..] => Some("audio/ogg"),
+        [_, _, _, _, b'f', b't', b'y', b'p', ..] => Some("audio/mp4"),
+        _ => None,
+    }
+}
+
 // Dictionary scripts run in an opaque-origin frame, with access to local
 // dictionary resources. Keep this policy separate from the app's own CSP.
 const ENTRY_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
@@ -95,6 +109,10 @@ pub(crate) fn serve_resource(
         let library = library?;
         if path.is_empty() {
             let query = query?;
+            if query == "icon" {
+                let (name, bytes) = library.icon(id)?;
+                return Some((bytes, mime_type(&name)));
+            }
             let html = if query == "about" {
                 library.about(id)?
             } else {
@@ -117,7 +135,11 @@ pub(crate) fn serve_resource(
                 }
             };
         }
-        Some((bytes, mime_type(path)))
+        let mime = match mime_type(path) {
+            mime if mime.starts_with("audio/") => audio_type(&bytes).unwrap_or(mime),
+            mime => mime,
+        };
+        Some((bytes, mime))
     });
     let builder = tauri::http::Response::builder()
         .header("Access-Control-Allow-Origin", "*")

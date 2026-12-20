@@ -14,11 +14,14 @@ pub(crate) struct Appearance {
     pub(crate) show_filenames: bool,
     /// Tapping a word in a definition looks it up.
     pub(crate) tap_lookup: bool,
+    /// Sounds a dictionary plays from a website may play from there. Off by default: looking up
+    /// words never connects to the internet. (Dictionary Tools downloads only when asked to.)
+    pub(crate) online_sounds: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false }
+        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, online_sounds: false }
     }
 }
 

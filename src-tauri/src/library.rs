@@ -84,7 +84,6 @@ pub struct DictionaryInfo {
     pub file: String,
     pub entries: usize,
     pub resource_files: usize,
-    pub icon: Option<String>,
 }
 
 #[derive(Clone, Serialize)]
@@ -105,11 +104,36 @@ pub struct Dictionary {
     path: PathBuf,
     dir: PathBuf,
     mdx: MdictFile,
-    mdds: Vec<MdictFile>,
     /// (normalized headword, index into `mdx.keys`), sorted by headword.
     index: Vec<(String, u32)>,
+    mdd_paths: Vec<PathBuf>,
+    /// Read when first needed, so the headwords are ready without waiting for large `.mdd` files.
+    resources: OnceLock<Resources>,
+}
+
+struct Resources {
+    mdds: Vec<MdictFile>,
     /// normalized resource path -> (index into `mdds`, index into its keys).
-    resources: HashMap<String, (u32, u32)>,
+    paths: HashMap<String, (u32, u32)>,
+}
+
+impl Resources {
+    fn load(paths: &[PathBuf]) -> Self {
+        let mut mdds = Vec::new();
+        for path in paths {
+            match MdictFile::open(path, true) {
+                Ok(mdd) => mdds.push(mdd),
+                Err(e) => eprintln!("{}: {e}", path.display()),
+            }
+        }
+        let mut paths = HashMap::with_capacity(mdds.iter().map(|mdd| mdd.keys.len()).sum());
+        for (m, mdd) in mdds.iter().enumerate() {
+            for (k, key) in mdd.keys.iter().enumerate() {
+                paths.entry(normalize_resource(&key.text)).or_insert((m as u32, k as u32));
+            }
+        }
+        Self { mdds, paths }
+    }
 }
 
 pub struct Library {
@@ -130,9 +154,16 @@ fn prefix_key(prefix: &str) -> String {
 }
 
 fn normalize_resource(path: &str) -> String {
-    path.replace('/', "\\")
-        .trim_start_matches('\\')
-        .to_lowercase()
+    let path = path.trim_start_matches(['/', '\\']);
+    let mut out = String::with_capacity(path.len());
+    for ch in path.chars() {
+        if ch == '/' {
+            out.push('\\');
+        } else {
+            out.extend(ch.to_lowercase());
+        }
+    }
+    out
 }
 
 impl Dictionary {
@@ -151,14 +182,8 @@ impl Dictionary {
             .map(str::to_string)
             .unwrap_or_else(|| stem.clone());
 
-        let mut warnings = Vec::new();
-        let mut mdds = Vec::new();
-        for mdd_path in find_resource_files(&dir, &stem) {
-            match MdictFile::open(&mdd_path, true) {
-                Ok(mdd) => mdds.push(mdd),
-                Err(e) => warnings.push(format!("{}: {e}", mdd_path.display())),
-            }
-        }
+        let warnings = Vec::new();
+        let mdd_paths = find_resource_files(&dir, &stem);
 
         let mut index: Vec<(String, u32)> = mdx
             .keys
@@ -168,24 +193,15 @@ impl Dictionary {
             .collect();
         index.sort_unstable();
 
-        let mut resources = HashMap::new();
-        for (m, mdd) in mdds.iter().enumerate() {
-            for (k, key) in mdd.keys.iter().enumerate() {
-                resources
-                    .entry(normalize_resource(&key.text))
-                    .or_insert((m as u32, k as u32));
-            }
-        }
-
         Ok((
             Self {
                 title,
                 path: path.to_path_buf(),
                 dir,
                 mdx,
-                mdds,
                 index,
-                resources,
+                mdd_paths,
+                resources: OnceLock::new(),
             },
             warnings,
         ))
@@ -238,8 +254,13 @@ impl Dictionary {
             return Some(bytes);
         }
 
-        let &(mdd, key) = self.resources.get(&normalize_resource(relative))?;
-        self.mdds[mdd as usize].record_bytes(key as usize).ok()
+        let resources = self.resources();
+        let &(mdd, key) = resources.paths.get(&normalize_resource(relative))?;
+        resources.mdds[mdd as usize].record_bytes(key as usize).ok()
+    }
+
+    fn resources(&self) -> &Resources {
+        self.resources.get_or_init(|| Resources::load(&self.mdd_paths))
     }
 
     fn local_resource(&self, relative: &str) -> Option<PathBuf> {
@@ -277,7 +298,7 @@ impl Dictionary {
             return Some(icon.file_name()?.to_str()?.into());
         }
         icon_candidates(&self.mdx, stem).into_iter().find(|path| {
-            self.local_resource(path).is_some() || self.resources.contains_key(&normalize_resource(path))
+            self.local_resource(path).is_some() || self.resources().paths.contains_key(&normalize_resource(path))
         })
     }
 
@@ -405,6 +426,22 @@ impl Library {
         }
     }
 
+    /// Reads the `.mdd` files of every dictionary, in the background after loading, so the
+    /// first definitions with pictures or sounds do not wait for them.
+    pub fn prepare_resources(&self) {
+        for dictionary in &self.dictionaries {
+            dictionary.resources();
+        }
+    }
+
+    /// The dictionary's icon, for its About page: a picture beside it or in its `.mdd`.
+    pub fn icon(&self, dict_id: usize) -> Option<(String, Vec<u8>)> {
+        let dictionary = self.dictionaries.get(dict_id)?;
+        let name = dictionary.icon()?;
+        let bytes = dictionary.resource(&name)?;
+        Some((name, bytes))
+    }
+
     pub fn info(&self) -> LibraryInfo {
         LibraryInfo {
             dictionaries: self
@@ -421,8 +458,7 @@ impl Library {
                         .to_string_lossy()
                         .into_owned(),
                     entries: d.mdx.keys.len(),
-                    resource_files: d.mdds.len(),
-                    icon: d.icon(),
+                    resource_files: d.mdd_paths.len(),
                 })
                 .collect(),
             errors: self.errors.clone(),
@@ -626,7 +662,7 @@ impl Library {
         Some(format!(
             "<p>{} entries · {} resource files</p><p>No description is included with this dictionary.</p>",
             dictionary.mdx.keys.len(),
-            dictionary.mdds.len()
+            dictionary.mdd_paths.len()
         ))
     }
 }
@@ -744,10 +780,10 @@ mod tests {
         assert_eq!(info.dictionaries.len(), 1);
         assert_eq!(info.dictionaries[0].title, "Fruits");
         assert_eq!(info.dictionaries[0].resource_files, 1);
-        assert_eq!(info.dictionaries[0].icon.as_deref(), Some("icon.png"));
+        assert_eq!(library.icon(0), Some(("icon.png".to_string(), b"MDD-ICON".to_vec())));
         assert_eq!(library.resource(0, "icon.png").as_deref(), Some(&b"MDD-ICON"[..]));
         std::fs::write(sub.join("Fruits.2020.ICO"), b"SIDECAR-ICON").unwrap();
-        assert_eq!(library.info().dictionaries[0].icon.as_deref(), Some("Fruits.2020.ICO"));
+        assert_eq!(library.icon(0).unwrap().0, "Fruits.2020.ICO");
 
         let found = library.lookup("APPLE");
         assert_eq!(found.len(), 1);

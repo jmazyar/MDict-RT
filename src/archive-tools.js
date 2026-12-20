@@ -10,6 +10,93 @@
 
   advanced.addEventListener("invalid", () => { advanced.open = true; }, true);
 
+  // Online pronunciations: shown only for a dictionary that plays sounds from a website.
+  const sounds = document.getElementById("online-sounds");
+  const soundsSummary = document.getElementById("online-sounds-summary");
+  const soundsProgress = document.getElementById("online-sounds-progress");
+  const soundsStatus = document.getElementById("online-sounds-status");
+  const soundsDownload = document.getElementById("online-sounds-download");
+  const soundsCancel = document.getElementById("online-sounds-cancel");
+  let soundsSource = "";
+  let downloading = false;
+
+  function setSoundsStatus(message, error = false) {
+    soundsStatus.textContent = message;
+    soundsStatus.classList.toggle("error", error);
+  }
+
+  async function checkOnlineSounds(source) {
+    soundsSource = source;
+    sounds.hidden = true;
+    setSoundsStatus("");
+    if (!/\.mdx$/i.test(source)) return;
+    const checking = "Checking the dictionary for online pronunciations…";
+    showStatus(extract, checking);
+    let scan;
+    try {
+      scan = await invoke("scan_online_sounds", { source });
+    } catch {
+      return;
+    } finally {
+      const status = extract.querySelector("[role=status]");
+      if (status.textContent === checking) showStatus(extract, "");
+    }
+    if (source !== soundsSource || !scan.sounds) return;
+    const servers = scan.servers.map(([server]) => server).join(", ");
+    soundsSummary.textContent =
+      `${scan.sounds.toLocaleString()} pronunciation${scan.sounds === 1 ? "" : "s"} in this dictionary play from ${servers}. ` +
+      "Download them once to hear them offline: they are saved as an extra .mdd file beside the dictionary. " +
+      "Downloading connects to that website. For personal use only.";
+    if (scan.downloaded) {
+      setSoundsStatus(`Already downloaded to ${scan.downloaded}. Download again to add any that are missing.`);
+    }
+    sounds.hidden = false;
+  }
+
+  soundsDownload.addEventListener("click", async () => {
+    const destination = extract.elements.destination.value;
+    if (!destination) {
+      setSoundsStatus("Choose a work folder first: the sounds are collected there before the .mdd is made.", true);
+      return;
+    }
+    const channel = new window.__TAURI__.core.Channel();
+    channel.onmessage = ({ done, total, failed, building }) => {
+      soundsProgress.max = total;
+      soundsProgress.value = done;
+      setSoundsStatus(building
+        ? "Making the .mdd file…"
+        : `${done.toLocaleString()} of ${total.toLocaleString()} sounds` + (failed ? ` (${failed.toLocaleString()} failed)` : ""));
+    };
+    downloading = true;
+    soundsDownload.disabled = true;
+    soundsCancel.hidden = false;
+    soundsProgress.hidden = false;
+    soundsProgress.removeAttribute("value");
+    setSoundsStatus("Finding the sounds…");
+    try {
+      const result = await invoke("download_online_sounds", { source: soundsSource, destination, progress: channel });
+      const notes = [];
+      if (result.missing) notes.push(`${result.missing.toLocaleString()} are no longer on the server (listed in missing.txt in the work folder)`);
+      if (result.failed) notes.push(`${result.failed.toLocaleString()} could not be downloaded now; download again to retry them`);
+      setSoundsStatus(`${result.saved.toLocaleString()} sounds saved to ${result.path}.` +
+        (notes.length ? ` ${notes.join("; ")}.` : "") +
+        (result.beside_dictionary ? "" : " The dictionary's folder could not be written: move this file next to the dictionary."));
+      if (result.beside_dictionary) window.mdictReloadLibrary?.(soundsSource);
+    } catch (error) {
+      setSoundsStatus(String(error), true);
+    } finally {
+      downloading = false;
+      soundsDownload.disabled = false;
+      soundsCancel.hidden = true;
+      soundsProgress.hidden = true;
+    }
+  });
+
+  soundsCancel.addEventListener("click", () => {
+    setSoundsStatus("Stopping…");
+    invoke("cancel_online_sounds");
+  });
+
   function showStatus(form, message, error = false) {
     const status = form.querySelector("[role=status]");
     status.textContent = message;
@@ -107,6 +194,7 @@
           if (!path) return;
           const field = type === "folder" ? "destination" : type === "icon" ? "icon" : "source";
           form.elements[field].value = path;
+          if (form === extract && field === "source" && !downloading) checkOnlineSounds(path);
         } catch (error) {
           showStatus(form, String(error), true);
         }
@@ -133,7 +221,10 @@
           showStatus(form, `Saved to ${path}`);
         } else {
           const project = await invoke("extract_archive", { source, destination });
-          showStatus(extract, `Extracted to ${project.directory}`);
+          // A damaged file is extracted without what could not be read; building it repairs it.
+          showStatus(extract, project.damaged
+            ? `Extracted to ${project.directory}. ${project.damaged} damaged ${project.damaged === 1 ? "item was" : "items were"} left out (listed in damaged.txt); build the archive to get a repaired dictionary.`
+            : `Extracted to ${project.directory}`);
           loadProject(project, destination);
         }
       } catch (error) {
