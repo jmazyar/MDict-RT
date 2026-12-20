@@ -10,6 +10,11 @@ use std::sync::{Mutex, OnceLock};
 
 /// How deep sub-folders are searched for `.mdx` files.
 const MAX_SCAN_DEPTH: usize = 6;
+/// How many dictionaries are read at once.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_LOAD_THREADS: usize = 2;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+const MAX_LOAD_THREADS: usize = 4;
 /// How many `@@@LINK=` redirects are followed for one entry.
 const MAX_REDIRECTS: usize = 5;
 pub(crate) const ICON_FORMATS: &[&str] = &["png", "ico", "svg", "webp", "jpg", "jpeg", "gif", "bmp"];
@@ -356,7 +361,11 @@ impl Library {
     fn load_dictionaries(folder: &Path, files: &[PathBuf]) -> Self {
         // Each thread takes the next file as soon as it is done, so one large dictionary does
         // not hold up the others.
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(files.len());
+        // A few at a time: each one holds its compressed headwords while it reads them, so
+        // reading many large files at once can use a lot of memory, above all on a phone.
+        let threads = std::thread::available_parallelism().map_or(2, |n| n.get())
+            .min(MAX_LOAD_THREADS)
+            .min(files.len());
         let next = AtomicUsize::new(0);
         let slots: Vec<Mutex<Option<Result<(Dictionary, Vec<String>), String>>>> =
             files.iter().map(|_| Mutex::new(None)).collect();

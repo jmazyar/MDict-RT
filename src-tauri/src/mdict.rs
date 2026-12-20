@@ -20,6 +20,13 @@ type Res<T> = Result<T, String>;
 
 /// Number of decompressed record blocks kept in memory per file.
 const BLOCK_CACHE_SIZE: usize = 16;
+/// Bytes of decompressed record blocks kept per file. Blocks are usually small, but a damaged
+/// or unusual file can have blocks of many megabytes, and a library can hold many files.
+/// The most recent block is always kept.
+#[cfg(any(target_arch = "wasm32", target_os = "android", target_os = "ios"))]
+const BLOCK_CACHE_BYTES: u64 = 4 * 1024 * 1024;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+const BLOCK_CACHE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A cached record block. Requests for a block that is still being read wait for that
 /// read instead of reading and decompressing it again.
@@ -250,14 +257,17 @@ impl MdictFile {
                 None => BlockSlot::default(),
             };
             cache.push_front((index, slot.clone()));
-            cache.truncate(BLOCK_CACHE_SIZE);
+            trim_cache(&mut cache);
             slot
         };
         let result = slot.get_or_init(|| self.read_block(index).map(Arc::new)).clone();
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
         if result.is_err() {
             // A failed read is not kept, so a later request tries again.
-            let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
             cache.retain(|(_, cached)| !Arc::ptr_eq(cached, &slot));
+        } else {
+            // Its size is known now.
+            trim_cache(&mut cache);
         }
         result
     }
@@ -479,11 +489,33 @@ fn zlib(data: &[u8], limit: u64) -> Res<Vec<u8>> {
     Ok(out)
 }
 
+/// Keeps the most recently used blocks, within BLOCK_CACHE_SIZE and BLOCK_CACHE_BYTES. Blocks
+/// still being read count as empty.
+fn trim_cache(cache: &mut VecDeque<(usize, BlockSlot)>) {
+    let mut used = 0;
+    let mut keep = 0;
+    for (n, (_, slot)) in cache.iter().enumerate() {
+        let size = slot.get().and_then(|block| block.as_ref().ok()).map_or(0, |block| block.len() as u64);
+        if n > 0 && (n >= BLOCK_CACHE_SIZE || used + size > BLOCK_CACHE_BYTES) {
+            break;
+        }
+        used += size;
+        keep = n + 1;
+    }
+    cache.truncate(keep);
+}
+
 fn decompress_block(block: &[u8], decompressed_size: usize) -> Res<Vec<u8>> {
     if block.len() < 8 {
         return Err("compressed block is too small".into());
     }
-    decompress_payload(block[0], &block[8..], decompressed_size)
+    let data = decompress_payload(block[0], &block[8..], decompressed_size)?;
+    // As in MDict 3.0: a block that does not hold exactly what it declares is damaged, and
+    // the offsets of the records in it would be wrong.
+    if data.len() != decompressed_size {
+        return Err("block size does not match its declared size".into());
+    }
+    Ok(data)
 }
 
 fn decompress_payload(codec: u8, payload: &[u8], decompressed_size: usize) -> Res<Vec<u8>> {
@@ -897,6 +929,33 @@ mod tests {
         assert!(add_key_data(&mut total, 1).is_err());
         let mut buf = Vec::new();
         assert!(reserve(&mut buf, usize::MAX).is_err());
+        // A whole block must hold exactly what it declares, smaller or larger.
+        let stored = [&[0u8; 8][..], b"abc"].concat();
+        assert_eq!(decompress_block(&stored, 3).unwrap(), b"abc");
+        assert!(decompress_block(&stored, 5).is_err());
+        let zlib_block = [&[2u8, 0, 0, 0, 0, 0, 0, 0][..], &packed].concat();
+        assert!(decompress_block(&zlib_block, 4096).is_ok());
+        assert!(decompress_block(&zlib_block, 5000).is_err());
+    }
+
+    #[test]
+    fn keeps_cached_blocks_within_the_memory_limit() {
+        let slot = |len: usize| {
+            let slot = BlockSlot::default();
+            slot.set(Ok(Arc::new(vec![0; len]))).unwrap();
+            slot
+        };
+        let big = (BLOCK_CACHE_BYTES / 2 + 1) as usize;
+        let mut cache: VecDeque<_> = [(0, slot(big)), (1, slot(big)), (2, slot(10))].into_iter().collect();
+        trim_cache(&mut cache);
+        assert_eq!(cache.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [0]);
+        // The newest block is kept even when it alone is over the limit.
+        let mut cache: VecDeque<_> = [(3, slot(BLOCK_CACHE_BYTES as usize + 1)), (4, slot(10))].into_iter().collect();
+        trim_cache(&mut cache);
+        assert_eq!(cache.len(), 1);
+        let mut cache: VecDeque<_> = (0..BLOCK_CACHE_SIZE + 4).map(|i| (i, slot(10))).collect();
+        trim_cache(&mut cache);
+        assert_eq!(cache.len(), BLOCK_CACHE_SIZE);
     }
 
     #[test]
