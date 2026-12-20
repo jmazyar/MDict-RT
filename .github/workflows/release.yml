@@ -50,7 +50,7 @@ on:
         type: boolean
         default: true
       ios:
-        description: iOS Simulator
+        description: iOS (unsigned iPhone app for sideloading, and Simulator)
         type: boolean
         default: true
       web:
@@ -504,7 +504,7 @@ jobs:
   ios:
     needs: plan
     if: contains(fromJSON(needs.plan.outputs.selected), 'ios')
-    name: iOS simulator build
+    name: iOS builds
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -516,7 +516,7 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           brew install xcodegen
-          rustup target add aarch64-apple-ios-sim
+          rustup target add aarch64-apple-ios-sim aarch64-apple-ios
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -534,10 +534,31 @@ jobs:
           test -n "$app"
           test -d "$app/PlugIns/ShareExtension.appex" || { echo "::error::The Share extension is missing from the app."; exit 1; }
           ditto -c -k --keepParent "$app" MDict-RT-iOS-simulator.zip
+      # An iPhone only runs apps signed with a certificate from Apple, so, unlike the Android
+      # APKs, this app is left unsigned: a sideloading tool such as AltStore, SideStore, or
+      # Sideloadly signs it with the user's own Apple ID when installing it.
+      - name: Build for iPhone, unsigned
+        run: |
+          # Tauri may stop when it tries to export a signed .ipa; the app is in the archive by then.
+          tauri ios build --ci --no-sign --target aarch64 ||
+            echo "::notice::Tauri did not export an .ipa without signing; packing the archived app instead."
+          app="$(find src-tauri/gen/apple -type d -path '*.xcarchive/Products/Applications/*.app' -print -quit)"
+          test -n "$app" || { echo "::error::The iPhone build produced no app."; exit 1; }
+          test -d "$app/PlugIns/ShareExtension.appex" || { echo "::error::The Share extension is missing from the iPhone app."; exit 1; }
+          # An .ipa is a ZIP with the app in a Payload folder.
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/MDict-RT-iOS.ipa" Payload)
       - uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-iOS-simulator
           path: MDict-RT-iOS-simulator.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v7
+        with:
+          name: MDict-RT-iOS
+          path: MDict-RT-iOS.ipa
           if-no-files-found: error
           compression-level: 0
 

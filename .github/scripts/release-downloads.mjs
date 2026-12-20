@@ -12,11 +12,11 @@ const platforms = [
   { name: "Linux", icon: "🐧", note: "The AppImage bundles its libraries. The portable archive is smaller but needs GTK 3, WebKitGTK 4.1, and Ayatana AppIndicator; extract it and run `./mdict-rt`." },
   { name: "macOS", icon: "🍎", note: "Open the DMG and copy the app out before running it. The app is ad-hoc signed and not notarized, so Control-click it and choose **Open** the first time." },
   { name: "Android", icon: "🤖", note: "Most phones and tablets need the ARM64 APK. The x86-64 APK is for emulators and x86 devices." },
-  { name: "iOS", icon: "📱", note: "A build for the iOS Simulator on Apple Silicon Macs. Extract the ZIP and drag the app into Simulator." },
+  { name: "iOS", icon: "📱", note: "The iPhone app is unsigned: install it with a sideloading tool such as [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/), which signs it with your Apple ID. With a free Apple ID the app must be refreshed every 7 days, which AltStore and SideStore do for you. The Simulator ZIP is for Apple Silicon Macs: extract it and drag the app into Simulator." },
   { name: "Web", icon: "🌐", note: "Prebuilt static site. Serve it with any HTTP server, or use the [online version](https://jmazyar.github.io/MDict-RT/)." },
   { name: "Other", icon: "📦", note: "" },
 ];
-const archOrder = ["x64", "Apple Silicon", "Intel", "Universal", "ARM64", "x86-64", "Browser", "—"];
+const archOrder = ["iPhone and iPad", "x64", "Apple Silicon", "Intel", "Universal", "ARM64", "x86-64", "Browser", "—"];
 
 // Returns [platform, architecture, type, rank]; a lower rank is listed first.
 function describe(name) {
@@ -38,7 +38,8 @@ function describe(name) {
     if (/x64|x86_64/.test(filename)) return ["Android", "x86-64", "APK", 1];
     return ["Android", "—", "APK", 2];
   }
-  if (filename.includes("ios-simulator") && filename.endsWith(".zip")) return ["iOS", "Apple Silicon", "Simulator app", 0];
+  if (filename.endsWith(".ipa")) return ["iOS", "iPhone and iPad", "Unsigned app (sideload)", 0];
+  if (filename.includes("ios-simulator") && filename.endsWith(".zip")) return ["iOS", "Apple Silicon", "Simulator app", 1];
   if (filename === "mdict-rt-web.zip") return ["Web", "Browser", "Static site ZIP", 0];
   return ["Other", "—", "Additional file", 0];
 }

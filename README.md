@@ -1,6 +1,6 @@
 # <img src="src-tauri/icons/icon.png" width="36" height="36" alt="" align="top"> MDict-RT
 
-MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windows, macOS, Linux, Android, and your web browser. It is created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
+MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windows, macOS, Linux, Android, iPhone and iPad, and your web browser. It is created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
 
 [![Latest release](https://img.shields.io/github/v/release/jmazyar/MDict-RT?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/MDict-RT/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
@@ -55,7 +55,7 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
 | **Linux** | [x64 or ARM64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
 | **macOS** | [Apple Silicon or Intel DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
-| **iOS** | Not yet available for iPhone; a [simulator build](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) runs on a Mac with Xcode | |
+| **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
 | **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Offline copy (ZIP)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
 
 The links always download the newest version. For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first. Older versions are under [all releases](https://github.com/jmazyar/MDict-RT/releases).
@@ -66,6 +66,7 @@ The links always download the newest version. For installers, AppImages, and DMG
 - **macOS:** open the DMG and copy MDict-RT to your Applications folder before opening it.
 - **Linux:** the AppImage runs on most systems. The smaller portable archive needs GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator libraries; extract it and run `./mdict-rt`.
 - **Android:** download the APK and open it. Your phone may ask you to allow installing apps from your browser or file manager.
+- **iPhone and iPad:** MDict-RT is not in the App Store. Download the `.ipa` and install it with a sideloading tool such as [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/), which signs it with your Apple ID. With a free Apple ID, Apple lets an app installed this way run for 7 days at a time; AltStore and SideStore renew it for you. The Simulator build is for trying the app in Xcode's Simulator on an Apple Silicon Mac.
 
 MDict-RT keeps its settings in an `mdict-data` folder beside the app, so a portable copy can be carried on a USB drive with its settings. If that folder cannot be written, for example after installing to Program Files, settings are kept in your user profile instead. Put a folder named `M Dict` with your dictionaries beside the app, and it is opened the first time you start MDict-RT.
 

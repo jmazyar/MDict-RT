@@ -44,7 +44,7 @@ Version tags:
 
 Avoid pushing changes to `.github/workflows` while a release is building: GitHub then refuses to let the run create the new tag. The run says so, and you can either start it again from the latest commit or push the tag yourself and re-run the failed jobs.
 
-For a mobile test build, select **Android** or **iOS Simulator** and **Build only**. The artifacts are ZIPs: **MDict-RT-Android-arm64** for most Android phones, **MDict-RT-Android-x86_64** for an x86-64 device or emulator. Extract the ZIP and install the APK inside. Releases attach the APKs directly.
+For a mobile test build, select **Android** or **iOS** and **Build only**. The artifacts are ZIPs: **MDict-RT-Android-arm64** for most Android phones, **MDict-RT-Android-x86_64** for an x86-64 device or emulator. Extract the ZIP and install the APK inside. **iOS** gives **MDict-RT-iOS** (the unsigned `.ipa`) and **MDict-RT-iOS-simulator**. Releases attach the APKs and the `.ipa` directly.
 
 ## Release notes with an annotated tag
 
@@ -76,7 +76,7 @@ The web build writes the site to `docs/web`, which is not kept in the repository
 
 The workflow signs APKs with a temporary key by default, so a new build cannot update an existing install. To support updates, set the repository Actions secrets `ANDROID_KEYSTORE_BASE64` (a base64-encoded PKCS#12 keystore with the alias `mdict`) and `ANDROID_KEYSTORE_PASSWORD`, then keep using that key for every later build.
 
-A physical iPhone build or App Store upload requires an Apple development team and signing. Google Play uploads require a signed Android release bundle.
+iOS only runs apps signed with a certificate from Apple, so there is no do-it-yourself key as on Android. The workflow builds the iPhone app unsigned (`tauri ios build --no-sign --target aarch64`, packed from the Xcode archive into `MDict-RT-iOS.ipa`), and users install it with AltStore, SideStore, or Sideloadly, which sign it with their own Apple ID; with a free Apple ID it runs for 7 days at a time. Signed builds for TestFlight or the App Store would need an Apple Developer Program membership, a distribution certificate and provisioning profile as secrets, and Apple's review. Google Play uploads require a signed Android release bundle.
 
 ## Building on your own computer
 
