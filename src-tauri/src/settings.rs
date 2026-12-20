@@ -35,6 +35,9 @@ pub(crate) struct Settings {
     pub(crate) dictionary_orders: HashMap<String, Vec<String>>,
     #[serde(default)]
     pub(crate) appearance: Appearance,
+    /// Dictionaries hidden in Settings, by library like `dictionary_orders`.
+    #[serde(default)]
+    pub(crate) hidden_dictionaries: HashMap<String, Vec<String>>,
 }
 
 pub(crate) struct PortableStorage {

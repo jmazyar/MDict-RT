@@ -74,9 +74,9 @@ function choose(input) {
   });
 }
 
-function readOrder(folder) {
+function readList(name, folder) {
   try {
-    return JSON.parse(localStorage.getItem(`mdict-web-order:${folder}`)) || [];
+    return JSON.parse(localStorage.getItem(`mdict-web-${name}:${folder}`)) || [];
   } catch {
     return [];
   }
@@ -92,7 +92,9 @@ async function open(folder) {
   assetCacheSize = 0;
   const missing_resources = selection.picked
     ? library.dictionaries.filter(item => !item.resource_files).map(item => item.title) : [];
-  return { ...library, dictionary_order: readOrder(folder), missing_resources };
+  const hidden_dictionaries = readList("hidden", folder);
+  await call("hide", library.dictionaries.filter(item => hidden_dictionaries.includes(item.file)).map(item => item.id));
+  return { ...library, dictionary_order: readList("order", folder), hidden_dictionaries, missing_resources };
 }
 
 const methods = {
@@ -106,8 +108,10 @@ const methods = {
   similar_words: ({ word, limit }) => call("similar", word, limit ?? 8),
   lookup_word: ({ word }) => call("lookup", word),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
-  save_preferences: ({ appearance, folder, files }) => {
+  set_hidden_dictionaries: ({ ids }) => call("hide", ids),
+  save_preferences: ({ appearance, folder, files, hidden }) => {
     if (folder) localStorage.setItem(`mdict-web-order:${folder}`, JSON.stringify(files));
+    if (folder) localStorage.setItem(`mdict-web-hidden:${folder}`, JSON.stringify(hidden ?? []));
     localStorage.setItem("mdict-web-appearance", JSON.stringify(appearance));
   },
 };

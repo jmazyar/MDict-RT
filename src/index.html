@@ -118,11 +118,9 @@
         <form id="archive-extract" class="archive-form">
           <div class="archive-heading">
             <span class="tool-step" aria-hidden="true">1</span>
-            <div>
-              <h2>Open a dictionary file</h2>
-              <p class="tool-hint">Extract it into a project folder you can edit, then rebuild it on the right.</p>
-            </div>
+            <h2>Open a dictionary file</h2>
           </div>
+          <p class="tool-hint">Extract it into a project folder you can edit, then rebuild it with <strong>Build an archive</strong>.</p>
           <label>Dictionary file (.mdx or .mdd)
             <span class="archive-path"><input name="source" readonly placeholder="No file chosen" /><button data-pick="archive" type="button">Browse…</button></span>
           </label>
@@ -147,38 +145,36 @@
         <form id="archive-create" class="archive-form">
           <div class="archive-heading">
             <span class="tool-step" aria-hidden="true">2</span>
-            <div>
-              <h2>Build an archive</h2>
-              <p class="tool-hint">From a project, a source text file, or a folder of resources.</p>
-            </div>
+            <h2>Build an archive</h2>
             <button id="archive-open-project" type="button">Open project…</button>
           </div>
+          <p class="tool-hint">From an extracted project, a source text file, or a folder of resources.</p>
           <p id="archive-project-path"></p>
           <p id="archive-project-notes"></p>
-          <fieldset class="tool-group">
-            <legend>Source</legend>
+          <div class="tool-group" role="group" aria-labelledby="tool-group-source">
+            <h3 id="tool-group-source">Source</h3>
             <label>Format
               <select name="format"><option value="mdx">MDX (entries)</option><option value="mdd">MDD (resources)</option></select>
             </label>
             <label><span id="archive-source-label">MDX source text (.txt)</span>
               <span class="archive-path"><input name="source" readonly placeholder="Not chosen" /><button data-pick="source" type="button">Browse…</button></span>
             </label>
-          </fieldset>
-          <fieldset class="tool-group">
-            <legend>Output</legend>
+          </div>
+          <div class="tool-group" role="group" aria-labelledby="tool-group-output">
+            <h3 id="tool-group-output">Output</h3>
             <label>Output folder
               <span class="archive-path"><input name="destination" readonly placeholder="Not chosen" /><button data-pick="folder" type="button">Browse…</button></span>
             </label>
             <label>File name <input name="name" required placeholder="My Dictionary" /></label>
-          </fieldset>
-          <fieldset class="tool-group">
-            <legend>Details</legend>
+          </div>
+          <div class="tool-group" role="group" aria-labelledby="tool-group-details">
+            <h3 id="tool-group-details">Details</h3>
             <label>Dictionary title <input name="title" /></label>
             <label>About (plain text or HTML) <textarea name="description" rows="3"></textarea></label>
             <label id="archive-icon">Icon (optional)
               <span class="archive-path"><input name="icon" readonly placeholder="None" /><button data-pick="icon" type="button">Browse…</button><button id="archive-clear-icon" type="button">Clear</button></span>
             </label>
-          </fieldset>
+          </div>
           <details class="archive-advanced">
             <summary>Advanced settings</summary>
             <fieldset class="archive-options">
@@ -266,17 +262,6 @@
             </div>
           </div>
         </section>
-        <section class="settings-group" aria-labelledby="settings-internet">
-          <h3 id="settings-internet">Internet</h3>
-          <div class="settings-card">
-            <div class="settings-row">
-              <label for="settings-online-sounds">Online pronunciations
-                <small id="settings-online-sounds-note">Off: definitions never connect to the internet. On: sounds that a dictionary plays from a website, and that are not downloaded, play from there.</small>
-              </label>
-              <input id="settings-online-sounds" type="checkbox" role="switch" aria-describedby="settings-online-sounds-note" />
-            </div>
-          </div>
-        </section>
         <section id="settings-library" class="settings-group" aria-labelledby="settings-dictionaries" hidden>
           <h3 id="settings-dictionaries">Dictionaries</h3>
           <div class="settings-card">
@@ -287,11 +272,12 @@
               </div>
             </div>
             <fieldset id="dictionary-order-settings" class="settings-row dictionary-order">
-              <legend>Order</legend>
+              <legend>Order and visibility</legend>
               <select id="dictionary-order-list" aria-label="Dictionary order" size="6"></select>
               <div class="dictionary-order-actions">
                 <button id="dictionary-order-up" type="button">Move up</button>
                 <button id="dictionary-order-down" type="button">Move down</button>
+                <button id="dictionary-order-hide" type="button">Hide</button>
                 <select id="dictionary-order-sort" aria-label="Sort dictionaries">
                   <option value="path">Folder and filename (default)</option>
                   <option value="" disabled hidden>Current order</option>
@@ -304,6 +290,15 @@
                 </select>
               </div>
             </fieldset>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-internet">
+          <h3 id="settings-internet">Internet</h3>
+          <div class="settings-card">
+            <div class="settings-row">
+              <label for="settings-online-sounds">Play online pronunciations</label>
+              <input id="settings-online-sounds" type="checkbox" role="switch" />
+            </div>
           </div>
         </section>
         <div class="settings-footer">

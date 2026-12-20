@@ -551,7 +551,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .settings-row + .settings-row { border-top: 1px solid var(--separator); }
 .settings-row > label { flex: 1 1 auto; min-width: 0; }
-.settings-row > label small { display: block; margin-top: 3px; color: var(--secondary); font-size: 12px; line-height: 1.4; }
 .settings-row > select { flex: 0 0 auto; width: min(190px, 48%); }
 
 /* The tap-to-look-up checkbox is drawn as an on/off switch. */
@@ -604,6 +603,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   color: var(--accent-soft-text);
 }
 .dictionary-order-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#dictionary-order-list option.hidden-dictionary { color: var(--secondary); font-style: italic; }
 .dictionary-order-actions select { flex: 1 1 200px; min-width: 0; }
 
 .settings-footer {
@@ -645,12 +645,21 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 
 /* Dictionary Tools: two cards side by side, each a numbered step with grouped fields. */
 .dictionary-tools {
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
   align-items: start;
   align-content: start;
-  gap: 18px;
+  gap: 20px;
   overflow: auto;
-  padding: 20px 24px 28px;
+  /* At most 1160px wide, centred, with the scroll bar still at the window's edge. */
+  padding: 22px max(24px, calc((100% - 1160px) / 2)) 32px;
+}
+@media (max-width: 900px) {
+  .dictionary-tools { grid-template-columns: minmax(0, 1fr); }
+}
+/* The dictionary file stays in view while the longer build form scrolls. */
+#archive-extract { position: sticky; top: 0; }
+@media (max-width: 900px) {
+  #archive-extract { position: static; }
 }
 .tools-intro { grid-column: 1 / -1; }
 .tools-intro h1 { margin: 0 0 4px; font-size: 22px; font-weight: 600; }
@@ -666,8 +675,8 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   background: var(--surface);
   box-shadow: 0 1px 2px var(--shadow), 0 8px 24px var(--shadow);
 }
-.archive-heading { display: flex; align-items: flex-start; gap: 12px; }
-.archive-heading > div { flex: 1; min-width: 0; }
+.archive-heading { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.archive-heading h2 { flex: 1; min-width: 0; }
 .archive-heading > button { flex: none; }
 .tool-step {
   flex: none;
@@ -681,38 +690,38 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   font-size: 14px;
   font-weight: 700;
 }
-.archive-form h2 { margin: 2px 0 2px; font-size: 17px; font-weight: 600; }
-.archive-form p.tool-hint { color: var(--secondary); }
-.archive-form label { display: grid; gap: 5px; font-size: 13px; font-weight: 500; color: var(--muted); }
+.archive-form h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.archive-form p.tool-hint { margin: -6px 0 2px 40px; color: var(--secondary); }
+.archive-form label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 500; color: var(--muted); }
 .archive-form [hidden] { display: none; }
+/* Groups of fields are separated by a line, with a small heading. */
 .tool-group {
   display: grid;
   gap: 10px;
-  margin: 0;
-  padding: 12px 14px 14px;
-  border: 1px solid var(--separator);
-  border-radius: 10px;
-  background: var(--panel);
+  min-width: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--separator);
 }
-.tool-group legend {
-  padding: 0 6px;
-  margin-left: -6px;
+.tool-group h3 {
+  margin: 0;
   color: var(--secondary);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
-  letter-spacing: .04em;
+  letter-spacing: .06em;
   text-transform: uppercase;
 }
 .archive-options {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
+  min-width: 0;
   margin: 0;
   padding: 4px 14px 14px;
   border: 0;
 }
 .archive-form input, .archive-form textarea, .archive-form select, .archive-form button {
-  padding: 7px 10px;
+  min-width: 0;
+  padding: 6px 10px;
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--text);
@@ -726,6 +735,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--focus-ring);
 }
+.archive-form textarea { resize: vertical; }
 .archive-form input[readonly] { color: var(--muted); background: var(--subtle); }
 .archive-form input::placeholder { color: var(--secondary); }
 /* A path and its buttons read as one control. */

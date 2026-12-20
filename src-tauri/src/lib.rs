@@ -186,6 +186,15 @@ struct OpenFolderResponse {
     #[serde(flatten)]
     library: LibraryInfo,
     dictionary_order: Vec<String>,
+    hidden_dictionaries: Vec<String>,
+}
+
+/// The dictionaries hidden in Settings for this library, hidden in `library` too.
+fn hide_saved(storage: &PortableStorage, key: &str, library: &Library) -> Vec<String> {
+    let settings = storage.settings.lock().unwrap_or_else(|e| e.into_inner());
+    let hidden = settings.hidden_dictionaries.get(key).cloned().unwrap_or_default();
+    library.hide_files(&hidden);
+    hidden
 }
 
 /// Loads every dictionary in `path` and remembers the folder for next time.
@@ -208,8 +217,9 @@ async fn open_folder(
         return Err(format!("No readable dictionaries in the selected folder. {}", library_info.errors.join("\n")));
     }
     let dictionary_order = storage.remember(&order_key(&path), Some(path.clone()), Vec::new())?;
+    let hidden_dictionaries = hide_saved(&storage, &order_key(&path), &loaded);
     store_library(loaded);
-    Ok(OpenFolderResponse { library: library_info, dictionary_order })
+    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
 }
 
 /// Loads the chosen `.mdx` files with the resources beside them, and remembers them for next time.
@@ -227,8 +237,9 @@ async fn open_files(
     let folder = saved_folder(storage.clone());
     // The page saves the order of individual files under this name.
     let dictionary_order = storage.remember("Selected files", folder, paths)?;
+    let hidden_dictionaries = hide_saved(&storage, "Selected files", &loaded);
     store_library(loaded);
-    Ok(OpenFolderResponse { library: library_info, dictionary_order })
+    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
 }
 
 #[tauri::command]
@@ -242,6 +253,7 @@ fn save_preferences(
     appearance: Appearance,
     folder: Option<String>,
     files: Vec<String>,
+    hidden: Option<Vec<String>>,
 ) -> Result<(), String> {
     if !matches!(appearance.text_size, 13 | 15 | 18 | 22) {
         return Err("Invalid reading text size.".into());
@@ -249,19 +261,38 @@ fn save_preferences(
     let mut settings = storage.settings.lock().unwrap_or_else(|e| e.into_inner());
     let previous_appearance = std::mem::replace(&mut settings.appearance, appearance);
     let previous_orders = settings.dictionary_orders.clone();
+    let previous_hidden = settings.hidden_dictionaries.clone();
     if let Some(key) = folder.as_deref().map(order_key) {
         // The mobile app has one library, so orders saved for earlier imports are dropped.
         if cfg!(mobile) {
             settings.dictionary_orders.retain(|saved, _| *saved == key);
+            settings.hidden_dictionaries.retain(|saved, _| *saved == key);
+        }
+        match hidden {
+            Some(hidden) if !hidden.is_empty() => {
+                settings.hidden_dictionaries.insert(key.clone(), hidden);
+            }
+            _ => {
+                settings.hidden_dictionaries.remove(&key);
+            }
         }
         settings.dictionary_orders.insert(key, files);
     }
     if let Err(error) = storage.save(&settings) {
         settings.appearance = previous_appearance;
         settings.dictionary_orders = previous_orders;
+        settings.hidden_dictionaries = previous_hidden;
         return Err(error);
     }
     Ok(())
+}
+
+/// Hides the dictionaries with these ids in the open library, after Settings are saved.
+#[tauri::command]
+fn set_hidden_dictionaries(ids: Vec<usize>) {
+    if let Some(library) = library() {
+        library.set_hidden(&ids);
+    }
 }
 
 /// The name a folder's dictionary order is saved under. Each mobile import is a new
@@ -520,6 +551,7 @@ pub fn run() {
             open_files,
             get_appearance,
             save_preferences,
+            set_hidden_dictionaries,
             suggest_words,
             browse_words,
             index_groups,

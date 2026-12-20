@@ -41,6 +41,7 @@
   const orderSort = document.getElementById("dictionary-order-sort");
   const settingsOrder = document.getElementById("dictionary-order-settings");
   const orderList = document.getElementById("dictionary-order-list");
+  const hideButton = document.getElementById("dictionary-order-hide");
   const moveUpButton = document.getElementById("dictionary-order-up");
   const moveDownButton = document.getElementById("dictionary-order-down");
 
@@ -75,6 +76,9 @@
 
   let library = null;
   let currentPage = null;
+  // Files of the dictionaries hidden in Settings: left out of lookups, the word index, and About.
+  let hiddenFiles = new Set();
+  const shown = dictionary => !hiddenFiles.has(dictionary.file);
   let expandAll = false;
   let showingAbout = false;
   let currentFolder = null;
@@ -310,6 +314,7 @@
       for (const url of blobUrls.values()) url.then(URL.revokeObjectURL, () => {});
       blobUrls.clear();
       applyDictionaryOrder(library.dictionary_order);
+      hiddenFiles = new Set(library.hidden_dictionaries ?? []);
       indexFilter = null;
       groupPath = [];
       wordPaths.clear();
@@ -380,13 +385,14 @@
   function showAbout() {
     ++lookupRequest;
     showingAbout = true;
-    const pages = (library?.dictionaries ?? []).map(({ id, title }) => ({ dict_id: id, title }));
+    const pages = (library?.dictionaries ?? []).filter(shown).map(({ id, title }) => ({ dict_id: id, title }));
     renderPages("About dictionaries", pages, "about");
   }
 
   // "Words from": the word index of every dictionary, or of only one.
   function fillIndexDictionaries() {
-    const dictionaries = library?.dictionaries ?? [];
+    const dictionaries = (library?.dictionaries ?? []).filter(shown);
+    if (!dictionaries.some(dictionary => dictionary.id === indexFilter)) indexFilter = null;
     indexDictionary.replaceChildren(new Option("All dictionaries", ""), ...dictionaries.map(dictionary =>
       new Option(appearance.show_filenames ? dictionaryFilename(dictionary.file) : dictionary.title, String(dictionary.id))));
     indexDictionary.value = indexFilter === null ? "" : String(indexFilter);
@@ -410,6 +416,16 @@
     const index = orderList.selectedIndex;
     moveUpButton.disabled = index <= 0;
     moveDownButton.disabled = index < 0 || index >= orderList.length - 1;
+    const option = orderList.selectedOptions[0];
+    hideButton.disabled = !option;
+    hideButton.textContent = option?.dataset.hidden ? "Show" : "Hide";
+  }
+
+  function markHidden(option, hidden) {
+    if (hidden) option.dataset.hidden = "true";
+    else delete option.dataset.hidden;
+    option.classList.toggle("hidden-dictionary", hidden);
+    option.text = option.dataset.title + (hidden ? " (hidden)" : "");
   }
 
   function moveDictionary(delta) {
@@ -1362,8 +1378,12 @@
     settingsTapLookup.checked = appearance.tap_lookup;
     settingsOnlineSounds.checked = appearance.online_sounds;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
-    orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary =>
-      Object.assign(new Option(dictionary.title, dictionary.file), { title: dictionary.file })));
+    orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary => {
+      const option = Object.assign(new Option(dictionary.title, dictionary.file), { title: dictionary.file });
+      option.dataset.title = dictionary.title;
+      markHidden(option, !shown(dictionary));
+      return option;
+    }));
     const files = [...orderList.options].map(option => option.value);
     orderSort.value = files.every((file, index) => index === 0 || comparePaths(files[index - 1], file) <= 0)
       ? "path" : "";
@@ -1375,6 +1395,12 @@
   orderList.addEventListener("change", updateOrderButtons);
   moveUpButton.addEventListener("click", () => moveDictionary(-1));
   moveDownButton.addEventListener("click", () => moveDictionary(1));
+  hideButton.addEventListener("click", () => {
+    const option = orderList.selectedOptions[0];
+    if (!option) return;
+    markHidden(option, !option.dataset.hidden);
+    updateOrderButtons();
+  });
   orderSort.addEventListener("change", () => {
     const sort = orderSort.value;
     if (!sort) return;
@@ -1399,6 +1425,7 @@
   settingsDialog.addEventListener("close", async () => {
     if (settingsDialog.returnValue !== "save") return;
     const files = Array.from(orderList.options, option => option.value);
+    const hidden = Array.from(orderList.options).filter(option => option.dataset.hidden).map(option => option.value);
     const folder = files.length > 1 ? currentFolder : null;
     const next = {
       dark: settingsTheme.value === "dark",
@@ -1408,15 +1435,37 @@
       online_sounds: settingsOnlineSounds.checked,
     };
     try {
-      await call("save_preferences", { appearance: next, folder, files });
+      await call("save_preferences", { appearance: next, folder, files, hidden });
     } catch (error) {
       setStatus(String(error));
       return;
     }
     applyAppearance(next);
     if (!folder || !library || currentFolder !== folder) return;
-    if (library.dictionaries.every((dictionary, index) => dictionary.file === files[index])) return;
+    const hiddenChanged = hidden.length !== hiddenFiles.size || hidden.some(file => !hiddenFiles.has(file));
+    if (hiddenChanged) {
+      hiddenFiles = new Set(hidden);
+      await call("set_hidden_dictionaries", {
+        ids: library.dictionaries.filter(dictionary => !shown(dictionary)).map(dictionary => dictionary.id),
+      }).catch(error => setStatus(String(error)));
+      groupPath = [];
+      wordPaths.clear();
+      topGroups.clear();
+      groupCache.clear();
+      fillIndexDictionaries();
+      updateSuggestions();
+    }
+    if (!hiddenChanged && library.dictionaries.every((dictionary, index) => dictionary.file === files[index])) return;
     applyDictionaryOrder(files);
+    // Lookups leave hidden dictionaries out, so the open word is looked up again.
+    if (hiddenChanged && currentPage && !showingAbout) {
+      lookup(currentPage.title, { record: false, keepInput: true });
+      return;
+    }
+    if (hiddenChanged && showingAbout) {
+      showAbout();
+      return;
+    }
     if (currentPage) {
       const { title, results, query } = currentPage;
       renderPages(title, results, query);

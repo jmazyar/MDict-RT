@@ -13,6 +13,8 @@ These two tabs are only in the desktop app (Windows, macOS, and Linux). For look
 
 **Dictionary Tools** makes MDX and MDD files, takes existing ones apart so you can edit them, repairs damaged ones, and saves a dictionary's online pronunciations on your computer.
 
+<p align="center"><img src="docs/screenshots/tools.png" width="720" alt="The Dictionary Tools tab"></p>
+
 The page has two cards: **Open a dictionary file** on the left, where you choose a dictionary and a work folder, and **Build an archive** on the right, which makes the new file.
 
 The tools never overwrite your files: choose a new name or an empty folder for the output. Files are made in MDict 2.0 format, which other MDict apps can read too.

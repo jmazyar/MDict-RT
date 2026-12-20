@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// How deep sub-folders are searched for `.mdx` files.
@@ -107,6 +107,8 @@ pub struct Dictionary {
     /// (normalized headword, index into `mdx.keys`), sorted by headword.
     index: Vec<(String, u32)>,
     mdd_paths: Vec<PathBuf>,
+    /// Hidden in Settings: left out of lookups and the word index.
+    hidden: AtomicBool,
     /// Read when first needed, so the headwords are ready without waiting for large `.mdd` files.
     resources: OnceLock<Resources>,
 }
@@ -201,6 +203,7 @@ impl Dictionary {
                 mdx,
                 index,
                 mdd_paths,
+                hidden: AtomicBool::new(false),
                 resources: OnceLock::new(),
             },
             warnings,
@@ -442,6 +445,20 @@ impl Library {
         Some((name, bytes))
     }
 
+    /// Hides the dictionaries with these ids, and shows the others.
+    pub fn set_hidden(&self, ids: &[usize]) {
+        for (id, dictionary) in self.dictionaries.iter().enumerate() {
+            dictionary.hidden.store(ids.contains(&id), Ordering::Relaxed);
+        }
+    }
+
+    /// Hides the dictionaries with these files, as listed in `info`.
+    pub fn hide_files(&self, files: &[String]) {
+        let ids: Vec<usize> = self.info().dictionaries.into_iter()
+            .filter(|d| files.contains(&d.file)).map(|d| d.id).collect();
+        self.set_hidden(&ids);
+    }
+
     pub fn info(&self) -> LibraryInfo {
         LibraryInfo {
             dictionaries: self
@@ -471,7 +488,7 @@ impl Library {
         self.dictionaries
             .iter()
             .enumerate()
-            .filter(move |(id, _)| dictionary.map_or(true, |only| only == *id))
+            .filter(move |(id, d)| dictionary.map_or(!d.hidden.load(Ordering::Relaxed), |only| only == *id))
             .map(|(_, d)| d)
     }
 
@@ -590,7 +607,7 @@ impl Library {
         let max = if query.len() <= 4 { 1 } else { 2 };
         let mut distance = SpellingDistance::default();
         let mut found: HashMap<&str, (usize, usize, &str)> = HashMap::new();
-        for dictionary in &self.dictionaries {
+        for dictionary in self.searched(None) {
             let mut previous: Option<&str> = None;
             for (key, i) in &dictionary.index {
                 if previous == Some(key.as_str()) {
@@ -621,6 +638,7 @@ impl Library {
     /// next lookup, because each entry frame then asks for its own definition again.
     pub fn lookup(&self, word: &str) -> Vec<Definition> {
         let found: Vec<Definition> = (0..self.dictionaries.len())
+            .filter(|&id| !self.dictionaries[id].hidden.load(Ordering::Relaxed))
             .filter_map(|id| self.read_definition(id, word))
             .collect();
         *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found.clone());
@@ -833,6 +851,14 @@ mod tests {
         assert_eq!(library.groups("A", None), vec![group("ap", 2)]);
         assert_eq!(library.groups("apple", None), vec![group("apple", 1), group("apples", 1)]);
         assert!(library.groups("", Some(1)).is_empty());
+        // A hidden dictionary is left out of lookups and the word index, unless chosen.
+        library.hide_files(&[library.info().dictionaries[0].file.clone()]);
+        assert!(library.lookup("apple").is_empty());
+        assert!(library.suggest("ap", 10, None).is_empty());
+        assert!(library.groups("", None).is_empty());
+        assert!(library.similar("aple", 8).is_empty());
+        library.set_hidden(&[]);
+        assert_eq!(library.lookup("apple").len(), 1);
 
         assert_eq!(library.resource(0, "img/a.png").as_deref(), Some(&b"PNG"[..]));
         assert_eq!(library.resource(0, "/IMG/A.PNG").as_deref(), Some(&b"PNG"[..]));

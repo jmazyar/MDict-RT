@@ -103,8 +103,8 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
-- **Online pronunciations** (off by default): MDict-RT works completely offline, and looking up words never connects to the internet. Some dictionaries play their pronunciations from a website; turn this on to let those play from there.
-- **Dictionaries → Order:** move dictionaries up or down, or sort them by title, filename, folder, or number of entries. The order is remembered for each dictionary folder and used for lookups and About pages.
+- **Dictionaries → Order and visibility:** move dictionaries up or down, or sort them by title, filename, folder, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
+- **Internet → Play online pronunciations** (off by default): MDict-RT works completely offline, and looking up words never connects to the internet. Some dictionaries play their pronunciations from a website; turn this on to let those play from there.
 
 ## Phones
 
@@ -139,5 +139,5 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- Pronunciations that a dictionary plays from a website stay silent, because MDict-RT works offline. Turn on **Online pronunciations** in Settings to play them from the website, or [download them once with Dictionary Tools](TOOLS.md#downloading-online-pronunciations) to play them offline.
+- Pronunciations that a dictionary plays from a website stay silent, because MDict-RT works offline. Turn on **Play online pronunciations** in Settings to play them from the website, or [download them once with Dictionary Tools](TOOLS.md#downloading-online-pronunciations) to play them offline.
 - If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](TOOLS.md#repairing-a-damaged-dictionary).

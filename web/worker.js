@@ -7,6 +7,8 @@ const prefixKey = value => value.toLowerCase();
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const relativePath = file => file.webkitRelativePath.split("/").slice(1).join("/") || file.name;
 let dictionaries = [];
+// Ids of the dictionaries hidden in Settings: left out of lookups and the word index.
+let hidden = new Set();
 let assetFiles = new Map();
 
 function lowerBound(index, key) {
@@ -93,6 +95,7 @@ function openLibrary(files) {
     dictionary.companions.forEach(resource => resource.free());
   }
   dictionaries = loaded;
+  hidden = new Set();
   assetFiles = nextAssets;
   return {
     errors,
@@ -107,7 +110,8 @@ function openLibrary(files) {
 }
 
 // The dictionaries a word index search covers: all of them, or only the one with this id.
-const searched = dictionary => dictionary == null ? dictionaries : dictionaries.filter(({ id }) => id === dictionary);
+const searched = dictionary => dictionary == null
+  ? dictionaries.filter(({ id }) => !hidden.has(id)) : dictionaries.filter(({ id }) => id === dictionary);
 
 function suggest(prefix, limit, dictionary) {
   const key = prefixKey(prefix);
@@ -213,7 +217,7 @@ function similar(word, limit) {
   if (!query.length || query.length > 48) return [];
   const max = query.length <= 4 ? 1 : 2;
   const found = new Map();
-  for (const { index } of dictionaries) {
+  for (const { index } of searched(null)) {
     let previous = null;
     for (const entry of index) {
       if (entry.key === previous) continue;
@@ -312,7 +316,7 @@ const commands = {
   // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
   lookup: word => {
     const key = normalize(word);
-    return dictionaries.filter(dictionary => dictionary.index[lowerBound(dictionary.index, key)]?.key === key
+    return searched(null).filter(dictionary => dictionary.index[lowerBound(dictionary.index, key)]?.key === key
       && definition(dictionary, word).length > 0)
       .map(({ id }) => ({ dict_id: id }));
   },
@@ -324,6 +328,7 @@ const commands = {
     return definition(dictionary, word).join('<hr class="dt-entry-separator">');
   },
   resource: readResource,
+  hide: ids => { hidden = new Set(ids); },
 };
 
 self.onmessage = async ({ data: { id, command, args } }) => {

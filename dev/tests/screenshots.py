@@ -150,6 +150,10 @@ def main():
                 page.click("#open-settings")
                 page.wait_for_timeout(400)
                 save(page, "settings.png")
+                page.keyboard.press("Escape")
+                page.click('.tab[data-tab="tools"]')
+                page.wait_for_timeout(400)
+                save(page, "tools.png")
             page.close()
 
         page = open_page(mobile=True)
