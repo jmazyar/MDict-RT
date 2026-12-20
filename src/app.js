@@ -13,6 +13,8 @@ let categories = [];
 let keyboardGroups = [];
 let debounceTimer;
 let searchRequest = 0;
+// The most characters a search lists.
+const MAX_MATCHES = 99;
 
 async function search() {
   const query = queryInput.value.trim();
@@ -29,7 +31,8 @@ async function search() {
       query,
       variant: variantInput.checked,
       enabledBlocks: [...enabledBlocks],
-      limit: 99
+      // One more than is shown, to tell whether there are more.
+      limit: MAX_MATCHES + 1
     });
   } catch (error) {
     if (request === searchRequest) summaryElement.textContent = `Search failed: ${error}`;
@@ -41,7 +44,8 @@ async function search() {
 
 function renderMatches(matches, query, elapsedMs) {
   matchesElement.replaceChildren();
-  for (const result of matches) {
+  const more = matches.length > MAX_MATCHES;
+  for (const result of matches.slice(0, MAX_MATCHES)) {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "match";
@@ -55,7 +59,7 @@ function renderMatches(matches, query, elapsedMs) {
     matchesElement.appendChild(button);
   }
   summaryElement.textContent =
-    `“${query}”: ${matches.length >= 99 ? "more than " : ""}${matches.length} ` +
+    `“${query}”: ${more ? `more than ${MAX_MATCHES}` : matches.length} ` +
     `character${matches.length === 1 ? "" : "s"} (${elapsedMs / 1000} s)`;
 }
 

@@ -24,8 +24,12 @@
         <header class="topbar">
           <form id="dict-search-form" class="search-box dict-search" role="search">
             <div class="history">
-              <button id="dict-back" title="Back (Alt+Left)" aria-label="Back" type="button" disabled>←</button>
-              <button id="dict-forward" title="Forward (Alt+Right)" aria-label="Forward" type="button" disabled>→</button>
+              <button id="dict-back" title="Back (Alt+Left)" aria-label="Back" type="button" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6" /></svg>
+              </button>
+              <button id="dict-forward" title="Forward (Alt+Right)" aria-label="Forward" type="button" disabled>
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>
+              </button>
             </div>
             <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" aria-label="Look up a word" />
             <button id="dict-clear" title="Clear" aria-label="Clear" type="button">×</button>

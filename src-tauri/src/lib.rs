@@ -412,6 +412,8 @@ mod shared {
             assert_eq!(super::word(&url("mdictrt://lookup?word=caf%C3%A9")).as_deref(), Some("café"));
             assert_eq!(super::word(&url("mdictrt://lookup?word=%20first%0Asecond")).as_deref(), Some("first"));
             assert_eq!(super::word(&url("mdictrt://lookup?word=%20%20")), None);
+            // The Share extension encodes "+", which form data would read as a space.
+            assert_eq!(super::word(&url("mdictrt://lookup?word=C%2B%2B")).as_deref(), Some("C++"));
             assert_eq!(super::word(&url("mdictrt://other?word=x")), None);
             assert_eq!(super::word(&url("https://lookup/?word=x")), None);
         }
@@ -420,14 +422,24 @@ mod shared {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_dialog::init());
+    let builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_mdict_folder::init());
     builder
         .setup(|app| {
             #[cfg(desktop)]
             {
-                let storage = PortableStorage::open_desktop()?;
+                // Settings are kept beside the app. An installed copy may be in a folder the user
+                // cannot write to, such as Program Files: it then uses the user's app data folder.
+                let storage = match PortableStorage::open_desktop() {
+                    Ok(storage) => storage,
+                    Err(error) => {
+                        eprintln!("{error}; using the app data folder instead.");
+                        PortableStorage::open(app.path().app_data_dir()?)?
+                    }
+                };
                 let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?;
                 #[cfg(not(target_os = "macos"))]
                 let window = window.data_directory(storage.directory.join("webview"));

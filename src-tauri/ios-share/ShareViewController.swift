@@ -47,6 +47,9 @@ class ShareViewController: UIViewController {
         components.scheme = "mdictrt"
         components.host = "lookup"
         components.queryItems = [URLQueryItem(name: "word", value: word)]
+        // The app reads the query as form data, where "+" means a space: "C++" must stay "C++".
+        components.percentEncodedQuery = components.percentEncodedQuery?
+            .replacingOccurrences(of: "+", with: "%2B")
         return components.url
     }
 

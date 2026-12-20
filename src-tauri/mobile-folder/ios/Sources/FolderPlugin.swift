@@ -119,39 +119,101 @@ class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegat
         DispatchQueue.global(qos: .userInitiated).async {
             let scoped = folder.startAccessingSecurityScopedResource()
             defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
-            var coordinationError: NSError?
-            var copyError: Error?
-            NSFileCoordinator().coordinate(readingItemAt: folder, options: [], error: &coordinationError) { source in
-                do {
-                    try self.copyDirectory(source, to: request.destination, depth: 0)
-                } catch {
-                    copyError = error
-                }
-            }
-            if let error = copyError ?? coordinationError {
-                request.invoke.reject(error.localizedDescription)
-            } else {
+            do {
+                try self.importDictionaries(from: folder, to: request.destination)
                 request.invoke.resolve(["selected": true])
+            } catch {
+                request.invoke.reject(error.localizedDescription)
             }
         }
     }
 
-    private func copyDirectory(_ source: URL, to destination: URL, depth: Int) throws {
+    private struct FileCopy {
+        let source: URL
+        let target: URL
+        let size: Int64
+    }
+
+    // As deep as the app looks for .mdx files in a folder (MAX_SCAN_DEPTH in library.rs).
+    private let maxScanDepth = 6
+    // Room left on the device after copying, for settings and the web view.
+    private let spaceMargin: Int64 = 32 * 1024 * 1024
+
+    // Copies only what the app reads: each folder that holds an .mdx file, with everything in
+    // it, since its resources may be in subfolders. Other files are left out, so choosing a
+    // large folder does not copy all of it. The folders are listed first, so a folder without
+    // dictionaries, or a full device, is reported before anything is copied.
+    private func importDictionaries(from folder: URL, to destination: URL) throws {
+        var files: [FileCopy] = []
+        try collect(folder, to: destination, depth: 0, copyAll: false, into: &files)
+        guard !files.isEmpty else {
+            throw ImportError("No .mdx files were found in the selected folder or its subfolders.")
+        }
+        let needed = files.reduce(Int64(0)) { $0 + $1.size }
+        if let free = try? destination.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage, needed + spaceMargin > free {
+            throw ImportError("Not enough free space: the dictionaries need \(megabytes(needed)) MB and \(megabytes(free)) MB is free.")
+        }
+        let manager = FileManager.default
+        for file in files {
+            try manager.createDirectory(at: file.target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            // A coordinated read first downloads a file that is only in iCloud.
+            var coordinationError: NSError?
+            var copyError: Error?
+            NSFileCoordinator().coordinate(readingItemAt: file.source, options: [], error: &coordinationError) { source in
+                do {
+                    try manager.copyItem(at: source, to: file.target)
+                } catch {
+                    copyError = error
+                }
+            }
+            if let error = copyError ?? coordinationError { throw error }
+        }
+    }
+
+    // `copyAll` is set inside a folder that holds a dictionary. Elsewhere only folders are
+    // searched, as deep as the app looks for dictionaries.
+    private func collect(_ source: URL, to destination: URL, depth: Int, copyAll: Bool, into files: inout [FileCopy]) throws {
         guard depth <= 64 else { throw CocoaError(.fileReadInvalidFileName) }
-        let files = FileManager.default
-        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]
-        for child in try files.contentsOfDirectory(at: source, includingPropertiesForKeys: Array(keys)) {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        var children: [(url: URL, name: String, isFolder: Bool, size: Int64)] = []
+        for child in try FileManager.default.contentsOfDirectory(at: source, includingPropertiesForKeys: Array(keys)) {
             let attributes = try child.resourceValues(forKeys: keys)
             if attributes.isSymbolicLink == true { continue }
-            let target = destination.appendingPathComponent(child.lastPathComponent)
             if attributes.isDirectory == true {
-                try files.createDirectory(at: target, withIntermediateDirectories: false)
-                try copyDirectory(child, to: target, depth: depth + 1)
+                children.append((url: child, name: child.lastPathComponent, isFolder: true, size: 0))
             } else if attributes.isRegularFile == true {
-                try files.copyItem(at: child, to: target)
+                // A file that is only in iCloud is listed as ".name.icloud".
+                var name = child.lastPathComponent
+                if name.hasPrefix("."), name.hasSuffix(".icloud"), name.count > 8 {
+                    name = String(name.dropFirst().dropLast(7))
+                }
+                let url = source.appendingPathComponent(name)
+                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? attributes.fileSize
+                children.append((url: url, name: name, isFolder: false, size: Int64(size ?? 0)))
+            }
+        }
+        let holdsDictionary = copyAll || children.contains { !$0.isFolder && $0.name.lowercased().hasSuffix(".mdx") }
+        for child in children {
+            let target = destination.appendingPathComponent(child.name)
+            if child.isFolder {
+                if holdsDictionary || depth < maxScanDepth {
+                    try collect(child.url, to: target, depth: depth + 1, copyAll: holdsDictionary, into: &files)
+                }
+            } else if holdsDictionary {
+                files.append(FileCopy(source: child.url, target: target, size: child.size))
             }
         }
     }
+
+    private func megabytes(_ bytes: Int64) -> Int64 {
+        (bytes + 999_999) / 1_000_000
+    }
+}
+
+private struct ImportError: LocalizedError {
+    let errorDescription: String?
+    init(_ message: String) { errorDescription = message }
 }
 
 @_cdecl("init_plugin_mdict_folder")

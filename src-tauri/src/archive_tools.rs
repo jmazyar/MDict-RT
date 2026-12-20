@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use tauri::AppHandle;
 use tauri_plugin_dialog::DialogExt;
 
@@ -343,20 +344,37 @@ fn extract_entries(archive: &MdictFile, out: &Path) -> Result<()> {
 }
 
 enum Payload {
+    #[cfg(test)]
     Text(Vec<u8>),
     File(PathBuf, u64),
+    Entry(SourceSpan),
+}
+
+/// Where one entry's definition is in the source text. It is read again when the archive is
+/// written, so a large `entries.txt` is not held in memory.
+struct SourceSpan {
+    source: Arc<Mutex<File>>,
+    offset: u64,
+    /// Bytes in the file, line endings included.
+    raw_len: u64,
+    /// Bytes in the archive: lines ending in "\n", a closing NUL, and UTF-16 if chosen.
+    len: u64,
+    utf16: bool,
 }
 
 impl Payload {
     fn len(&self) -> u64 {
         match self {
+            #[cfg(test)]
             Self::Text(data) => data.len() as u64,
             Self::File(_, len) => *len,
+            Self::Entry(span) => span.len,
         }
     }
 
     fn append(&self, out: &mut Vec<u8>) -> Result<()> {
         match self {
+            #[cfg(test)]
             Self::Text(data) => out.extend_from_slice(data),
             Self::File(path, len) => {
                 let read = File::open(path)?.take(len + 1).read_to_end(out)?;
@@ -364,37 +382,74 @@ impl Payload {
                     return Err(format!("Resource changed while packing: {}", path.display()).into());
                 }
             }
+            Self::Entry(span) => {
+                let mut raw = Vec::new();
+                {
+                    let mut source = span.source.lock().unwrap_or_else(|e| e.into_inner());
+                    source.seek(SeekFrom::Start(span.offset))?;
+                    (&mut *source).take(span.raw_len).read_to_end(&mut raw)?;
+                }
+                let start = out.len();
+                // As read line by line: each line ends in "\n", whether the file used "\r\n".
+                let text = std::str::from_utf8(&raw).map_err(|_| "The source text changed while building.")?;
+                let text = text.replace("\r\n", "\n");
+                if span.utf16 {
+                    out.extend(text.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
+                } else {
+                    out.extend_from_slice(text.as_bytes());
+                    out.push(0);
+                }
+                if (out.len() - start) as u64 != span.len {
+                    return Err("The source text changed while building.".into());
+                }
+            }
         }
         Ok(())
     }
 }
 
+/// Reads the headwords of a source text and where each definition is, without keeping the
+/// definitions. Each entry is a headword line, its definition lines, and a line with `</>`.
 fn read_entries(path: &Path, utf16: bool) -> Result<Vec<(String, Payload)>> {
+    let source = Arc::new(Mutex::new(File::open(path)?));
+    let mut reader = BufReader::new(File::open(path)?);
     let mut entries = Vec::new();
     let mut word = String::new();
-    let mut body = Vec::new();
-    for (index, line) in BufReader::new(File::open(path)?).lines().enumerate() {
-        let line = line?;
-        let line = if index == 0 { line.trim_start_matches('\u{feff}') } else { &line };
-        if line.trim() == "</>" {
+    let mut line = Vec::new();
+    let (mut offset, mut body_start, mut len, mut number) = (0u64, 0u64, 0u64, 0usize);
+    loop {
+        line.clear();
+        let read = reader.read_until(b'\n', &mut line)?;
+        if read == 0 {
+            break;
+        }
+        let line_start = offset;
+        offset += read as u64;
+        number += 1;
+        let mut bytes: &[u8] = &line;
+        if let Some(rest) = bytes.strip_suffix(b"\n") {
+            bytes = rest.strip_suffix(b"\r").unwrap_or(rest);
+        }
+        let text = std::str::from_utf8(bytes).map_err(|_| format!("Line {number} is not valid UTF-8."))?;
+        let text = if number == 1 { text.trim_start_matches('\u{feff}') } else { text };
+        if text.trim() == "</>" {
             if word.is_empty() {
-                return Err(format!("Line {} has an entry separator without a headword.", index + 1).into());
+                return Err(format!("Line {number} has an entry separator without a headword.").into());
             }
-            body.push(0);
-            let mut record = std::mem::take(&mut body);
-            if utf16 {
-                record = std::str::from_utf8(&record)?.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            // The closing NUL.
+            let len = len + if utf16 { 2 } else { 1 };
+            if len > MAX_RECORD_SIZE {
+                return Err(format!("Entry {word:?} exceeds 256 MiB{}.", if utf16 { " after encoding" } else { "" }).into());
             }
-            if record.len() as u64 > MAX_RECORD_SIZE {
-                return Err(format!("Entry {word:?} exceeds 256 MiB after encoding.").into());
-            }
-            entries.push((std::mem::take(&mut word), Payload::Text(record)));
+            let span = SourceSpan { source: source.clone(), offset: body_start, raw_len: line_start - body_start, len, utf16 };
+            entries.push((std::mem::take(&mut word), Payload::Entry(span)));
         } else if word.is_empty() {
-            word = line.trim().to_owned();
+            word = text.trim().to_owned();
+            body_start = offset;
+            len = 0;
         } else {
-            body.extend_from_slice(line.as_bytes());
-            body.push(b'\n');
-            if body.len() as u64 >= MAX_RECORD_SIZE {
+            len += if utf16 { (text.encode_utf16().count() as u64 + 1) * 2 } else { text.len() as u64 + 1 };
+            if len >= MAX_RECORD_SIZE {
                 return Err(format!("Entry {word:?} exceeds 256 MiB.").into());
             }
         }
@@ -470,6 +525,12 @@ fn create(request: CreateRequest) -> Result<PathBuf> {
         }
     });
     options.validate()?;
+    // A different file already named like the icon is found now, not after a long build.
+    if let Some((source, dest)) = &icon {
+        if dest.exists() && fs::read(source)? != fs::read(dest)? {
+            return Err(format!("{} already exists. Choose another output name, or move that file.", dest.display()).into());
+        }
+    }
     let mut entries = if mdd {
         let mut entries = Vec::new();
         read_resources(&request.source, &request.source, &mut entries)?;
@@ -678,6 +739,31 @@ fn write_archive(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_entries_from_the_source_when_writing() {
+        let path = std::env::temp_dir().join(format!("mdict-entries-{}.txt", std::process::id()));
+        fs::write(&path, "\u{feff}one\r\n<p>First\r</p>\r\nline two\r\n</>\r\n\r\ntwo\n\n</>").unwrap();
+        for utf16 in [false, true] {
+            let entries = read_entries(&path, utf16).unwrap();
+            let words: Vec<_> = entries.iter().map(|(word, _)| word.as_str()).collect();
+            assert_eq!(words, ["one", "two"]);
+            for ((_, payload), text) in entries.iter().zip(["<p>First\r</p>\nline two\n\0", "\n\0"]) {
+                let expected: Vec<u8> = if utf16 {
+                    text.encode_utf16().flat_map(u16::to_le_bytes).collect()
+                } else {
+                    text.as_bytes().to_vec()
+                };
+                let mut out = Vec::new();
+                payload.append(&mut out).unwrap();
+                assert_eq!(out, expected);
+                assert_eq!(payload.len(), expected.len() as u64);
+            }
+        }
+        fs::write(&path, "one\nbody\n").unwrap();
+        assert!(read_entries(&path, false).is_err());
+        fs::remove_file(&path).ok();
+    }
 
     #[test]
     fn mdd_block_options_change_archive_layout() {

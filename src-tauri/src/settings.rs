@@ -59,11 +59,23 @@ impl PortableStorage {
     }
 
     pub(crate) fn open(directory: PathBuf) -> std::io::Result<Self> {
-        std::fs::create_dir_all(&directory).map_err(|error| {
-            std::io::Error::new(error.kind(), format!("Could not create {}: {error}", directory.display()))
-        })?;
-        let settings: Settings = match std::fs::read_to_string(directory.join("settings.json")) {
-            Ok(text) => serde_json::from_str(&text)?,
+        let failed = |error: std::io::Error| {
+            std::io::Error::new(error.kind(), format!("Could not use {}: {error}", directory.display()))
+        };
+        std::fs::create_dir_all(&directory).map_err(failed)?;
+        // A folder that exists but is read-only would only fail later, when saving.
+        let probe = directory.join(format!("write-test-{}.tmp", std::process::id()));
+        std::fs::write(&probe, b"").map_err(failed)?;
+        let _ = std::fs::remove_file(&probe);
+        let path = directory.join("settings.json");
+        let settings: Settings = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text).unwrap_or_else(|error| {
+                // A damaged or hand-edited file must not stop the app from starting. It is kept
+                // beside the new one, so nothing is lost.
+                eprintln!("{} is not valid ({error}); starting with default settings.", path.display());
+                let _ = std::fs::rename(&path, directory.join("settings.json.bad"));
+                Settings::default()
+            }),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::default(),
             Err(error) => return Err(error),
         };
@@ -95,5 +107,24 @@ impl PortableStorage {
                 let _ = std::fs::remove_file(temp);
                 format!("Could not save settings in {}: {error}", self.directory.display())
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn starts_with_defaults_when_the_settings_file_is_damaged() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("settings.json"), "{ \"folder\": 3").unwrap();
+        let storage = PortableStorage::open(dir.clone()).unwrap();
+        assert!(storage.settings.lock().unwrap().folder.is_none());
+        assert_eq!(std::fs::read_to_string(dir.join("settings.json.bad")).unwrap(), "{ \"folder\": 3");
+        assert!(storage.remember("x", Some("/dicts".into()), Vec::new()).is_ok());
+        let reopened = PortableStorage::open(dir.clone()).unwrap();
+        assert_eq!(reopened.settings.lock().unwrap().folder.as_deref(), Some("/dicts"));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

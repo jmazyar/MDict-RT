@@ -42,6 +42,11 @@ class FolderPlugin(private val activity: Activity) : Plugin(activity) {
     private var webView: WeakReference<WebView>? = null
 
     companion object {
+        // As deep as the app looks for .mdx files in a folder (MAX_SCAN_DEPTH in library.rs).
+        private const val MAX_SCAN_DEPTH = 6
+        // Room left on the device after copying, for settings and the web view.
+        private const val SPACE_MARGIN = 32L * 1024 * 1024
+
         @Volatile private var pendingWord: String? = null
         @Volatile private var current: WeakReference<FolderPlugin>? = null
 
@@ -150,7 +155,7 @@ class FolderPlugin(private val activity: Activity) : Plugin(activity) {
         Thread {
             try {
                 val destination = File(invoke.parseArgs(FolderArgs::class.java).destination)
-                copyDirectory(tree, DocumentsContract.getTreeDocumentId(tree), destination, 0)
+                importDictionaries(tree, destination)
                 invoke.resolve(JSObject().apply { put("selected", true) })
             } catch (error: Exception) {
                 invoke.reject(error.message ?: "Could not copy the dictionary folder")
@@ -158,38 +163,72 @@ class FolderPlugin(private val activity: Activity) : Plugin(activity) {
         }.start()
     }
 
-    private fun copyDirectory(tree: Uri, id: String, destination: File, depth: Int) {
-        if (depth > 64) throw IOException("The dictionary folder has too many nested directories")
+    private class Child(val id: String, val name: String, val isFolder: Boolean, val size: Long)
+    private class FileCopy(val uri: Uri, val target: File, val size: Long)
+
+    // Copies only what the app reads: each folder that holds an .mdx file, with everything in
+    // it, since its resources may be in subfolders. Other files are left out, so choosing a
+    // large folder such as Download does not copy all of it. The folders are listed first, so
+    // a folder without dictionaries, or a full device, is reported before anything is copied.
+    private fun importDictionaries(tree: Uri, destination: File) {
+        val files = mutableListOf<FileCopy>()
+        collect(tree, DocumentsContract.getTreeDocumentId(tree), destination, 0, false, files)
+        if (files.isEmpty()) throw IOException("No .mdx files were found in the selected folder or its subfolders.")
+        val needed = files.sumOf { it.size }
+        val free = destination.usableSpace
+        if (needed + SPACE_MARGIN > free) {
+            throw IOException("Not enough free space: the dictionaries need ${megabytes(needed)} MB and ${megabytes(free)} MB is free.")
+        }
         val resolver = activity.contentResolver
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
-        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
-        val listing = resolver.query(children, columns, null, null, null)
-            ?: throw IOException("Could not list the selected folder")
-        // Close the provider cursor before recursing or copying large archives.
-        val entries = listing.use { cursor ->
-            buildList {
-                while (cursor.moveToNext()) {
-                    add(Triple(cursor.getString(0), cursor.getString(1), cursor.getString(2)))
-                }
+        for (file in files) {
+            val parent = file.target.parentFile
+            if (parent != null && !parent.isDirectory && !parent.mkdirs()) {
+                throw IOException("Could not create folder: ${parent.name}")
+            }
+            val input = resolver.openInputStream(file.uri) ?: throw IOException("Could not read ${file.target.name}")
+            input.use {
+                if (!file.target.createNewFile()) throw IOException("Duplicate filename: ${file.target.name}")
+                file.target.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
             }
         }
-        for ((childId, name, mime) in entries) {
-            if (name.isNullOrEmpty() || name == "." || name == ".." ||
-                name.any { it == '/' || it == '\\' || it.isISOControl() }) {
-                throw IOException("The selected folder contains an invalid filename")
+    }
+
+    // `copyAll` is set inside a folder that holds a dictionary. Elsewhere only folders are
+    // searched, as deep as the app looks for dictionaries.
+    private fun collect(tree: Uri, id: String, destination: File, depth: Int, copyAll: Boolean, files: MutableList<FileCopy>) {
+        if (depth > 64) throw IOException("The dictionary folder has too many nested directories")
+        val children = list(tree, id)
+        val holdsDictionary = copyAll || children.any { !it.isFolder && it.name.endsWith(".mdx", ignoreCase = true) }
+        for (child in children) {
+            val target = File(destination, child.name)
+            if (child.isFolder) {
+                if (holdsDictionary || depth < MAX_SCAN_DEPTH) collect(tree, child.id, target, depth + 1, holdsDictionary, files)
+            } else if (holdsDictionary) {
+                files.add(FileCopy(DocumentsContract.buildDocumentUriUsingTree(tree, child.id), target, child.size))
             }
-            val target = File(destination, name)
-            if (mime == Document.MIME_TYPE_DIR) {
-                if (!target.mkdir()) throw IOException("Could not create folder: $name")
-                copyDirectory(tree, childId, target, depth + 1)
-            } else {
-                val uri = DocumentsContract.buildDocumentUriUsingTree(tree, childId)
-                val input = resolver.openInputStream(uri) ?: throw IOException("Could not read $name")
-                input.use {
-                    if (!target.createNewFile()) throw IOException("Duplicate filename: $name")
-                    target.outputStream().use { output -> input.copyTo(output, 256 * 1024) }
+        }
+    }
+
+    private fun list(tree: Uri, id: String): List<Child> {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, id)
+        val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE)
+        val listing = activity.contentResolver.query(children, columns, null, null, null)
+            ?: throw IOException("Could not list the selected folder")
+        // Close the provider cursor before listing subfolders.
+        return listing.use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(1)
+                    if (name.isNullOrEmpty() || name == "." || name == ".." ||
+                        name.any { it == '/' || it == '\\' || it.isISOControl() }) {
+                        throw IOException("The selected folder contains an invalid filename")
+                    }
+                    val size = if (cursor.isNull(3)) 0L else cursor.getLong(3)
+                    add(Child(cursor.getString(0), name, cursor.getString(2) == Document.MIME_TYPE_DIR, size))
                 }
             }
         }
     }
+
+    private fun megabytes(bytes: Long) = (bytes + 999_999) / 1_000_000
 }

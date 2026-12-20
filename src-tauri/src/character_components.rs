@@ -31,6 +31,16 @@ pub struct KeyboardCategory {
 struct Record {
     word: String,
     components: String,
+    /// The components broken down as far as the table goes, worked out once on load.
+    minimum: String,
+}
+
+/// A record's word, components and minimum components with variants replaced, for
+/// variant searches.
+struct VariantForms {
+    word: String,
+    components: String,
+    minimum: String,
 }
 
 struct Dataset {
@@ -39,6 +49,8 @@ struct Dataset {
     by_word: HashMap<String, usize>,
     variants: HashMap<String, String>,
     keyboard: Vec<KeyboardCategory>,
+    /// Built on the first variant search.
+    variant_forms: OnceLock<Vec<VariantForms>>,
 }
 
 impl Dataset {
@@ -68,8 +80,20 @@ impl Dataset {
             records.push(Record {
                 word: word.to_string(),
                 components: components.to_string(),
+                minimum: String::new(),
             });
         }
+
+        // A character's minimum components come from its last record, as `by_word` points
+        // there; each one is worked out once and shared by the characters built from it.
+        let mut minimums: Vec<Option<String>> = vec![None; records.len()];
+        for at in 0..records.len() {
+            fill_minimum(&records, &by_word, by_word[&records[at].word], &mut minimums);
+        }
+        for record in &mut records {
+            record.minimum = minimums[by_word[&record.word]].clone().unwrap_or_default();
+        }
+        drop(minimums);
 
         let keyboard = kt
             .iter()
@@ -97,33 +121,30 @@ impl Dataset {
             by_word,
             variants,
             keyboard,
+            variant_forms: OnceLock::new(),
         }
     }
 
+    /// A character's minimum components; text that is not a character in the table is
+    /// returned as it is.
     fn minimum_components(&self, word: &str) -> String {
-        let mut cache = HashMap::new();
-        self.minimum_recursive(word, &mut cache)
+        match self.by_word.get(word) {
+            Some(&at) => self.records[at].minimum.clone(),
+            None => word.to_string(),
+        }
     }
 
-    fn minimum_recursive(&self, word: &str, cache: &mut HashMap<String, String>) -> String {
-        if let Some(result) = cache.get(word) {
-            return result.clone();
-        }
-        let mut result = String::new();
-        if let Some(&at) = self.by_word.get(word) {
-            for ch in self.records[at].components.chars() {
-                let component = ch.to_string();
-                if self.by_word.contains_key(&component) {
-                    result.push_str(&self.minimum_recursive(&component, cache));
-                } else {
-                    result.push(ch);
-                }
-            }
-        } else {
-            result.push_str(word);
-        }
-        cache.insert(word.to_string(), result.clone());
-        result
+    fn variant_forms(&self) -> &[VariantForms] {
+        self.variant_forms.get_or_init(|| {
+            self.records
+                .iter()
+                .map(|record| VariantForms {
+                    word: self.canonical(&record.word),
+                    components: self.canonical(&record.components),
+                    minimum: self.canonical(&record.minimum),
+                })
+                .collect()
+        })
     }
 
     fn block_number(word: &str) -> u32 {
@@ -163,15 +184,38 @@ impl Dataset {
     }
 
     fn canonical(&self, text: &str) -> String {
-        text.chars()
-            .map(|ch| {
-                self.variants
-                    .get(&ch.to_string())
-                    .cloned()
-                    .unwrap_or_else(|| ch.to_string())
-            })
-            .collect()
+        let mut out = String::with_capacity(text.len());
+        let mut buffer = [0; 4];
+        for ch in text.chars() {
+            match self.variants.get(&*ch.encode_utf8(&mut buffer)) {
+                Some(variant) => out.push_str(variant),
+                None => out.push(ch),
+            }
+        }
+        out
     }
+}
+
+/// Works out the minimum components of the record at `at`, and of the characters it is
+/// built from, into `minimums`. A character found again while its own is being worked out
+/// counts as nothing, so a loop in the table cannot recurse forever.
+fn fill_minimum(records: &[Record], by_word: &HashMap<String, usize>, at: usize, minimums: &mut [Option<String>]) {
+    if minimums[at].is_some() {
+        return;
+    }
+    minimums[at] = Some(String::new());
+    let mut result = String::new();
+    let mut buffer = [0; 4];
+    for ch in records[at].components.chars() {
+        match by_word.get(&*ch.encode_utf8(&mut buffer)).copied() {
+            Some(child) => {
+                fill_minimum(records, by_word, child, minimums);
+                result.push_str(minimums[child].as_deref().unwrap_or_default());
+            }
+            None => result.push(ch),
+        }
+    }
+    minimums[at] = Some(result);
 }
 
 fn data() -> &'static Dataset {
@@ -207,54 +251,39 @@ pub(crate) fn search_components(
         query.to_string()
     };
 
+    let variant_forms: &[VariantForms] = if variant { dataset.variant_forms() } else { &[] };
     let mut matches: Vec<(u32, usize, SearchResult)> = Vec::new();
-    for record in &dataset.records {
+    for (at, record) in dataset.records.iter().enumerate() {
         let block = Dataset::block_name(&record.word);
         if !enabled.is_empty() && !enabled.contains(block) {
             continue;
         }
 
-        let minimum = dataset.minimum_components(&record.word);
+        // The word itself, or components that start with the query's first character and
+        // contain the rest of it in order.
         let mut matched = record.word == query;
-        if !matched && !record.components.is_empty() {
-            let components: Vec<char> = record.components.chars().collect();
-            if !query_chars.is_empty() && components.first() == query_chars.first() {
-                let mut component_index = 0;
-                matched = true;
-                for query_char in &query_chars {
-                    while component_index < components.len()
-                        && components[component_index] != *query_char
-                    {
-                        component_index += 1;
-                    }
-                    if component_index == components.len() {
-                        matched = false;
-                        break;
-                    }
-                    component_index += 1;
-                }
+        if !matched && record.components.chars().next() == query_chars.first().copied() {
+            let mut components = record.components.chars();
+            matched = query_chars.iter().all(|query_char| components.any(|ch| ch == *query_char));
+        }
+
+        if !matched {
+            if let Some(forms) = variant_forms.get(at) {
+                matched = forms.word == canonical_query
+                    || forms.components.starts_with(&canonical_query)
+                    || (!forms.minimum.is_empty() && forms.minimum.contains(&canonical_query));
             }
         }
 
-        if variant && !matched {
-            let canonical_word = dataset.canonical(&record.word);
-            let canonical_components = dataset.canonical(&record.components);
-            let canonical_minimum = dataset.canonical(&minimum);
-            matched = canonical_word == canonical_query
-                || canonical_components.starts_with(&canonical_query)
-                || (!canonical_minimum.is_empty() && canonical_minimum.contains(&canonical_query));
-        }
-
         if matched {
-            let block_number = Dataset::block_number(&record.word);
             matches.push((
-                block_number,
-                minimum.chars().count(),
+                Dataset::block_number(&record.word),
+                record.minimum.chars().count(),
                 SearchResult {
                     word: record.word.clone(),
                     block: block.to_string(),
                     components: record.components.clone(),
-                    minimum_components: minimum,
+                    minimum_components: record.minimum.clone(),
                 },
             ));
         }
@@ -284,4 +313,44 @@ pub(crate) fn get_keyboard() -> Vec<KeyboardCategory> {
 pub(crate) fn decompose(word: String) -> String {
     let dataset = data();
     dataset.minimum_components(&word)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The way minimum components were worked out on every search before they were kept.
+    fn minimum_on_demand(dataset: &Dataset, word: &str) -> String {
+        let Some(&at) = dataset.by_word.get(word) else { return word.to_string() };
+        let mut result = String::new();
+        for ch in dataset.records[at].components.chars() {
+            let component = ch.to_string();
+            if dataset.by_word.contains_key(&component) {
+                result.push_str(&minimum_on_demand(dataset, &component));
+            } else {
+                result.push(ch);
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn keeps_the_same_minimum_components_and_matches() {
+        let dataset = data();
+        assert!(!dataset.records.is_empty());
+        for record in dataset.records.iter().step_by(97) {
+            assert_eq!(record.minimum, minimum_on_demand(dataset, &record.word), "{}", record.word);
+        }
+        assert_eq!(dataset.minimum_components("not a character"), "not a character");
+
+        // A character is found by its components and by itself. The one with the most
+        // components has few others like it, so it is within the limit.
+        let record = dataset.records.iter().max_by_key(|r| r.components.chars().count()).unwrap();
+        for query in [record.components.as_str(), record.word.as_str()] {
+            for variant in [false, true] {
+                let found = search_components(query.into(), variant, Vec::new(), Some(999));
+                assert!(found.matches.iter().any(|m| m.word == record.word), "{query} {variant}");
+            }
+        }
+    }
 }

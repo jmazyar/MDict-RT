@@ -443,6 +443,10 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .dictionary .dict-search .search-submit { display: grid; place-items: center; color: white; background: var(--accent); }
 .dictionary .dict-search .search-submit:not(:disabled):hover { color: white; background: var(--accent); filter: brightness(1.1); }
 .search-submit svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+/* Back and Forward: chevrons drawn like the search icon, so they line up in every font. */
+.dict-search .history button { display: grid; place-items: center; }
+.dict-search .history svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.dict-search .history button:disabled { opacity: .3; }
 .dictionary .dict-search #dict-clear { width: 26px; min-width: 26px; height: 26px; margin-right: 2px; background: var(--raised); font-size: 15px; }
 .dict-search input:placeholder-shown ~ #dict-clear { visibility: hidden; }
 
