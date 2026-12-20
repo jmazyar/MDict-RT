@@ -1,6 +1,6 @@
 # <img src="src-tauri/icons/icon.png" width="36" height="36" alt="" align="top"> MDict-RT
 
-MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
+MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windows, macOS, Linux, Android, and your web browser. It is created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
 
 [![Latest release](https://img.shields.io/github/v/release/jmazyar/MDict-RT?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/MDict-RT/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
@@ -37,10 +37,15 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 ## Contents
 
 - [Download](#download)
-- [Using the dictionary](#using-the-dictionary)
+- [Getting started](#getting-started)
+- [Looking up words](#looking-up-words)
+- [Word index](#word-index)
+- [Settings](#settings)
+- [Phones](#phones)
 - [Web version](#web-version)
-- [Dictionary tools](#dictionary-tools)
-- [Android and iOS](#android-and-ios)
+- [Dictionary Tools](#dictionary-tools)
+- [Character Components](#character-components)
+- [Supported dictionaries](#supported-dictionaries)
 
 ## Download
 
@@ -50,68 +55,91 @@ MDict-RT is an offline dictionary for MDict files, created by Javad Mazyar and b
 | **Linux** | [x64 or ARM64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
 | **macOS** | [Apple Silicon or Intel DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
-| **iOS** | [Simulator build only](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
-| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Static site ZIP](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
+| **iOS** | Not yet available for iPhone; a [simulator build](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) runs on a Mac with Xcode | |
+| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Offline copy (ZIP)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
 
-Direct links always download the newest version. For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, which lists each download with its architecture, package type, and size, the recommended file first. Older versions are under [all releases](https://github.com/jmazyar/MDict-RT/releases).
+The links always download the newest version. For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first. Older versions are under [all releases](https://github.com/jmazyar/MDict-RT/releases).
 
-### Installation notes
+### Installing
 
-On Windows, use an installer for a standard installation, or extract the portable ZIP and run `MDict-RT.exe` directly. The computer must have the Microsoft Edge WebView2 Runtime, which is already present on most current Windows systems.
-Windows packages list Javad Mazyar as publisher. The macOS and iOS app bundles include the creator credit in their metadata.
+- **Windows:** run the installer, or extract the portable ZIP and run `MDict-RT.exe`. Windows needs the Microsoft Edge WebView2 Runtime, which most current Windows systems already have.
+- **macOS:** open the DMG and copy MDict-RT to your Applications folder before opening it.
+- **Linux:** the AppImage runs on most systems. The smaller portable archive needs GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator libraries; extract it and run `./mdict-rt`.
+- **Android:** download the APK and open it. Your phone may ask you to allow installing apps from your browser or file manager.
 
-On Linux, use the smaller executable archive if your system already has GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator runtime. Extract it and run `./mdict-rt`. The AppImage includes additional libraries and keeps settings beside the downloaded file. On macOS, copy the app out of the mounted DMG before opening it.
+MDict-RT keeps its settings in an `mdict-data` folder beside the app, so a portable copy can be carried on a USB drive with its settings. If that folder cannot be written, for example after installing to Program Files, settings are kept in your user profile instead. Put a folder named `M Dict` with your dictionaries beside the app, and it is opened the first time you start MDict-RT.
 
-The app creates `mdict-data` beside the executable and stores the selected dictionary folder and dictionary order in `mdict-data/settings.json`. If it cannot write there, for example after an installer put it in Program Files, it keeps them in your user app data folder instead. On Windows and Linux, the embedded browser stores its cache under `mdict-data/webview`. On macOS, the embedded browser uses an in-memory profile.
+## Getting started
 
-If you have an `M Dict` folder next to the executable, the app opens it the first time you run it. Dictionary files are read in place.
+1. Start MDict-RT and click **Choose folder…** to open a folder of dictionaries, or **Choose files…** to open individual ones.
+2. Every `.mdx` dictionary in the folder and its subfolders is opened. Their companion files are found automatically: `name.mdd`, `name.1.mdd`, and so on for images and sounds, and files beside the `.mdx`, such as its `.css`. With **Choose files…**, pick only the `.mdx` files.
+3. Type a word.
 
-## Using the dictionary
+Your dictionaries are read where they are, and reopened the next time you start the app. Once they are open, **Choose folder…** and **Choose files…** are in **Settings**, which also shows what is open. After adding or removing dictionary files, choose the folder again or restart the app.
 
-1. Start MDict-RT and click **Choose folder…**, or **Choose files…** to open individual dictionaries.
-2. Select the folder that holds your MDict dictionaries. Every `.mdx` file in the folder and its sub-folders is loaded. Matching resource files (`name.mdd`, `name.1.mdd`, …) and files next to the `.mdx` (for example its `.css`) supply images, sounds, and styles. With **Choose files…**, pick only the `.mdx` files. The app finds their matching files in the same folder.
-3. Type a word. The word list on the left shows the headwords that start with what you type; press Enter or the blue search button, click a word, or use the arrow keys to see its definitions from every dictionary that contains it. A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Typing always wins: a word you were moving to with the arrow keys is not looked up once you type. Clicking into the search box edits it as usual. The **‹** and **›** buttons at the left of the search box go back and forward through the words you looked up.
+## Looking up words
 
-Your choice is remembered and reopened on the next start. Once dictionaries are loaded, **Choose folder…** and **Choose files…** move to **Settings**, which also shows what is open. After adding or removing dictionary files, restart the app or choose the folder again.
+- The word list shows the headwords that start with what you type. Press Enter, click the blue search button, or click a word to see its definitions from every dictionary that has it. The Up and Down keys move through the list and look up each word.
+- A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Clicking into the search box lets you edit the word as usual.
+- **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
+- If a word has no entry, **Did you mean** suggests words with a similar spelling.
+- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps. Older Speex (`.spx`) pronunciations play too.
+- Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
+- **About dictionaries** shows the description of each open dictionary.
+- **Always on top** keeps the window above other windows. **Hide to tray** hides it until you click the tray icon; the tray menu also has **Show MDict-RT** and **Quit**.
 
-- Links between entries (`entry://`) open the linked word; use **‹** and **›** (or Alt+Left and Alt+Right) to go back and forward.
-- Sound links (`sound://`) and audio players in entries play audio stored in the `.mdd` files (MP3, WAV, OGG, M4A). Speex pronunciations (`.spx`), common in older dictionaries, are converted to WAV on the fly, because web views cannot play Speex.
-- If a word has no entry, **Did you mean** lists words with a similar spelling from the loaded dictionaries.
-- Click a dictionary's title bar to collapse or expand its section.
-- Select a dictionary in the right-hand **Dictionaries** list to jump to its definition for the current word.
-- Click **About dictionaries** after a folder loads to browse the About pages for all loaded dictionaries. The list on the right jumps to each page.
-- Each lookup opens the first matching dictionary. Opening another closes the previous one. **Expand all** lets sections stay open together, and **Collapse all** closes them and returns to single-section mode.
-- Use **Settings → Dictionaries → Order** to move dictionaries up or down or sort by title, filename, folder path, or entry count. The default is folder and filename. The app remembers custom orders for each library folder and uses them for lookups and About pages.
-- Open **Settings** to switch between Light and Dark themes, adjust the reading text size, or choose whether definition headers show each dictionary's filename (the default) or its title. Turn on **Tapping/Clicking a word in an entry looks it up** to look up a word with one tap or click. Links, buttons, and other controls in entries still work as before.
-- Right-click a single selected word for **Look up**, **Copy**, or **Select all**. A selection containing spaces opens the system or browser menu. Hold **Shift** while right-clicking to open that menu for any selection.
-- Use **Always on top** to keep the window above other windows. **Hide to tray** hides the window. Click the tray icon to bring it back. The tray menu also has **Show MDict-RT** and **Quit**.
-- Entries can use inline scripts and styles, plus local dictionary resources, for controls such as expandable sections.
+## Word index
 
-MDict-RT reads MDX dictionaries and MDD resource archives in MDict 1.x, 2.x, and 3.0 formats. The reader supports zlib, LZO, uncompressed blocks, and built-in index and block encryption. Dictionaries that require a registration code remain unsupported. A damaged file is reported instead of being read: single blocks and records are limited to 256 MB on the desktop and 64 MB on phones and in the web version, a file's headwords to four times that, and its header to 16 MB. A block that holds more or less data than it declares is also reported as damaged. Dictionary Tools creates archives in MDict 2.0 format.
+- **Word groups:** with an empty search box, the index shows groups instead of a long list: **#** for words that start with a digit or symbol, then one group for each letter, with the number of words in each. Choose a group to see the groups inside it (A, then Ab, then Abs, …). A group of 50 words or fewer lists its words. Dictionaries with very many first letters, such as Chinese ones, show a plain list.
+- **Path:** the path above the index, such as **All › A › Ab**, shows where you are; choose a step to go back up. While a word is open, the path shows the groups it is in. Choose a step to look around that group without closing the word.
+- **Word list:** the list shows 50 words at a time. **▲** shows the 50 before them and **▼** the 50 after, like turning pages; the Up and Down keys do the same past either end.
+- **Words from:** with more than one dictionary open, this menu limits the index to one dictionary, so you can go through its entries one by one. That dictionary's definition is then shown first.
 
-The **Character Components** tab contains the built-in Chinese character component search: pick components from the on-screen keyboard, or type them, to find characters that contain them.
+## Settings
 
-### Word index
+- **Theme:** Light or Dark.
+- **Text size** of the definitions.
+- **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
+- **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
+- **Dictionaries → Order:** move dictionaries up or down, or sort them by title, filename, folder, or number of entries. The order is remembered for each dictionary folder and used for lookups and About pages.
 
-- **Word groups:** with an empty search box, the index shows groups instead of a list: **#** for words that start with a digit or symbol, then one group for each letter, with the number of words in each. Choose a group to see the groups under it (A, then Ab, then Abs, …). A group with 50 words or fewer lists its words. This works the same with **All dictionaries** as with one. An index with more than 400 first letters, as in Chinese, stays a plain list.
-- **Path:** the path above the index, such as **All › A › Ab**, shows the groups you chose; choose a step to go back up. While a word is open, the path shows the groups that word is in; while you type, it is hidden. Choose a step to see that group without closing the word. Typing or following a link goes back to the list.
-- **Word list:** the list shows 50 words of the whole index at a time. **▲** above it shows the 50 words before them and **▼** below it the 50 after, like turning pages; so do the Up and Down keys past either end.
-- **Words from:** when more than one dictionary is loaded, this menu above the index limits the groups and the list to one dictionary, to go through its entries one by one. That dictionary's definition is then shown first.
+## Phones
+
+**Opening dictionaries:** tap **Choose folder…** and pick the folder with your dictionaries.
+- The app copies the dictionaries in it into its own storage, so they work offline and stay fast. Each folder that holds an `.mdx` file is copied with its companion files and subfolders. Other files are left out, so you can pick a large folder such as Download.
+- If there are no dictionaries, or not enough free space, the app tells you before copying anything. On iPhone, files stored only in iCloud Drive are downloaded first.
+- Your original folder is not changed. To pick up changes to it, choose it again.
+
+**Looking up words from other apps:**
+- On Android, select text in any app and choose **MDict-RT**, or share text to **MDict-RT**.
+- On iPhone, share text to **MDict-RT** from the Share menu.
+
+**Inside the app:**
+- Long-press a word for **Look up**, **Copy**, and **Select all**.
+- Tap **Word index** or **Definitions** to switch views, and use **Jump to dictionary** to go to another dictionary's definition.
+- Scrolling down a definition hides the search bar so you can read. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
+
+**Back:** the Android back gesture closes Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
+
+Character Components and Dictionary Tools are only in the desktop app.
 
 ## Web version
 
-The web app uses WebAssembly to read MDict 1.x, 2.x, and 3.0 dictionaries in a browser. Choose a folder, or select the `.mdx` files with their matching `.mdd` files and sidecar resources. A web page can only read the files you select, so it cannot find `.mdd` files for you. If you leave them out, use **Add .mdd files…** or **Choose files…** to add them to the open dictionaries. The browser reads them locally, including images, pronunciation audio, and CSS. Dictionary scripts, such as expandable sections, run in an isolated frame without network access. The desktop-only tools are unavailable in the web version. Select your files again after refreshing the page.
+[Open MDict-RT in your browser](https://jmazyar.github.io/MDict-RT/): nothing to install, and your dictionaries never leave your computer.
 
-## Dictionary tools
+- Choose a folder, or select the `.mdx` files together with their `.mdd` files and other companion files. A web page can only read the files you select, so it cannot find missing `.mdd` files by itself. If you left them out, use **Add .mdd files…** or **Choose files…** to add them.
+- Images, pronunciations, and styles work as in the app. Scripts in dictionaries run without network access.
+- Select your files again after reloading the page.
+- Character Components and Dictionary Tools are only in the desktop app.
 
-Open **Dictionary Tools** to create or extract MDX and MDD archives.
+## Dictionary Tools
 
-- **Extract to a project** opens the result in the editor. Each project contains `project.json`, `title.txt`, `about.html`, and a matching icon when available. Icons can come from a sidecar image, a local About image, or bundled MDD resources. MDX projects contain `entries.txt`. MDD projects keep their files and subfolders under `resources/`.
-- Edit the entry and resource files in the project folder. Change the title, About HTML, sidecar icon, and archive options in the editor, then choose **Build archive**. Use **Open project…** to reopen the extracted folder or load settings edited in `project.json`.
-- To start from scratch, choose MDX with a UTF-8 text source, or choose MDD with a resource folder. Each MDX source entry starts with a headword on its own line, followed by its definition and a separate `</>` line.
-- Extract numbered companion MDD files separately and rebuild with their original names. For example, `Example.mdx`, `Example.mdd`, and `Example.1.mdd` belong in the same output folder.
+Open **Dictionary Tools** in the desktop app to make your own MDX and MDD files, or to take existing ones apart and edit them.
 
-**Advanced settings** includes separate key and record compression, block sizes, MDX output encoding, index encryption, key flags, and additional header attributes. Projects retain supported settings and show a note when a legacy format, LZO, or an unknown block target or compression level requires a replacement. Builds use MDict 2.0. MDD resource files must be between 1 byte and 256 MiB. Choose a new output filename or extraction directory, since the tool does not overwrite existing outputs.
+- **Extract to a project** turns a dictionary into a folder you can edit, and opens it in the editor. It contains the title, the About page, an icon if there is one, and the entries in `entries.txt` (for MDX) or the files under `resources/` (for MDD).
+- Edit the files in the project folder, change the title, About page, icon, and options in the editor, then choose **Build archive**. **Open project…** reopens a project later.
+- To start from scratch, choose MDX with a UTF-8 text file, or MDD with a folder of files. In the text file, each entry is a headword on its own line, then its definition, then a line with `</>`:
 
 ```text
 apple
@@ -122,10 +150,17 @@ pear
 </>
 ```
 
-## Android and iOS
+- A dictionary with several MDD files (`Example.mdd`, `Example.1.mdd`, …): extract each one separately, and build them back with their original names into the same folder as the `.mdx`.
+- **Advanced settings** has the compression, block sizes, text encoding, index encryption, and other header options. A project keeps the settings of the file it came from where it can, and tells you when one has to change.
+- The tools never overwrite files: choose a new name or an empty folder for the output. Files in an MDD must be between 1 byte and 256 MB.
 
-The mobile app opens directly to Dictionary. Tap **Choose folder…** and select the folder containing your dictionaries in the system picker. The app copies the dictionaries in it into private storage: each folder that holds an `.mdx` file, with its subfolders, MDD files, and sidecar assets such as CSS and JavaScript. Other files are not copied, so choosing a large folder such as Download copies only its dictionaries. If there are no dictionaries, or not enough free space, the app says so before copying anything. Files that are only in iCloud Drive are downloaded first. Your original folder is left in place. Lookups work offline after the copy. To pick up edits to the source folder, select it again. Imports from older versions remain available until you select a different library. Once dictionaries are loaded, **Choose folder…** is in **Settings**. On Android, select text in any app and choose **MDict-RT** from the text selection menu, or share text to **MDict-RT**. On iOS, share text to **MDict-RT** from the Share menu. Inside MDict-RT, long-press a word: on Android the menu starts with **Look up**, **Copy**, and **Select all**, followed by the usual items such as **Share**; on iOS 16 and later it starts with **Look up**. When more than one word is selected, the menu is the usual system menu, without MDict-RT's own item. Tapping the search box opens the word index. Tap **Word index** or **Definitions** to switch views and use **Jump to dictionary** to switch sources.
+## Character Components
 
-Scrolling down a definition hides the search area, and it stays hidden while you read. Tap **Word index** to show it again, or **Search** to show it with the keyboard open and the word selected, ready to type a new one. On Android, the back gesture closes Settings or About, goes from a definition to the word search with the keyboard open and the word selected, so you can type a new one straight away, and then leaves the app. It does not step back through the word groups. On iOS, swipe from the left edge of the screen for the same steps, except leaving the app.
+The **Character Components** tab in the desktop app finds Chinese characters by their parts. Pick components from the on-screen keyboard, or type them, to see the characters that contain them.
 
-Android and iOS omit Character Components and Dictionary Tools.
+## Supported dictionaries
+
+- MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
+- Dictionaries that need a registration code are not supported.
+- A damaged file is reported instead of opened, so it cannot slow down or crash the app.
+- Dictionary Tools creates files in MDict 2.0 format, which other MDict apps can read.
