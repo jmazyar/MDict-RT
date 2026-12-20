@@ -1,6 +1,6 @@
 # Maintaining MDict-RT
 
-How to test, build, and release MDict-RT, and how the repository is laid out. For using the app, see the [README](../README.md).
+Everything for developers and maintainers: how to test, build, and release MDict-RT, how it works inside, and how the repository is laid out. The [README](../README.md) is only for people who use the app.
 
 - [Tests](#tests)
 - [Build/Release workflow](#buildrelease-workflow)
@@ -8,6 +8,7 @@ How to test, build, and release MDict-RT, and how the repository is laid out. Fo
 - [GitHub Pages](#github-pages)
 - [Android signing](#android-signing)
 - [Building on your own computer](#building-on-your-own-computer)
+- [Technical notes](#technical-notes)
 - [Project layout](#project-layout)
 
 ## Tests
@@ -87,7 +88,7 @@ Desktop, from the repository root; the packages are written to `src-tauri/target
 cargo tauri build
 ```
 
-Web, with Node.js and `wasm-bindgen-cli` 0.2.130 also installed; then open `http://localhost:8080`:
+Web, with Node.js (the workflow uses 26, the current LTS) and `wasm-bindgen-cli` 0.2.130 also installed, and optionally Binaryen's `wasm-opt` (the workflow uses `version_133`), which makes the reader smaller; then open `http://localhost:8080`:
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -116,6 +117,43 @@ cargo tauri ios build --no-sign --target aarch64-sim
 
 Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `com.dictr.mdictrust`. Keep these: changing them would lose the settings and the private dictionary storage of existing installs.
 
+## Technical notes
+
+### Dictionary files
+
+- The reader (`src-tauri/src/mdict.rs`, `mdict/v3.rs`) handles MDX and MDD in MDict 1.x, 2.x, and 3.0: zlib, LZO, and uncompressed blocks, and index and block encryption. Dictionaries that need a registration code are not supported. The web version compiles the same reader to WebAssembly (`web/reader`).
+- Limits against damaged files: one block or record is at most 256 MB on the desktop and 64 MB on phones and on the web (`MAX_RECORD_SIZE`); a file's headwords together four times that (`MAX_KEY_DATA`); the header 16 MB. Every block must unpack to exactly its declared size. Allocations use `try_reserve`, so a size that cannot be allocated is an error, not a crash.
+- Decompressed record blocks are cached per file: at most 16 blocks and 16 MB on the desktop, 4 MB on phones and on the web, always keeping the newest block.
+- Dictionaries are read in parallel, at most 4 at a time on the desktop and 2 on phones (`MAX_LOAD_THREADS` in `library.rs`). `.mdx` files are found up to 6 folders deep (`MAX_SCAN_DEPTH`).
+- `@@@LINK=` redirects are followed up to 5 steps, in the app and on the web.
+- Dictionary Tools writes MDict 2.0. When building an MDX it keeps only the headwords and the position of each definition in `entries.txt`, and reads each definition again while writing.
+
+### Entries and audio
+
+- Each definition is shown in its own frame (`src-tauri/src/entry-frame.html`), served through the `mdict://` protocol (`protocol.rs`), which only serves files inside the dictionary's folder. Dictionary scripts and styles run inside the frame. On the web the frames use `srcdoc`, and the page's `frame-src 'none'` policy, added by `web/build.mjs`, stops their scripts from opening other pages.
+- `sound://` links and audio players play MP3, WAV, OGG, and M4A from the MDD files. Speex (`.spx`) is decoded to WAV (`audio.rs`, and `decodeSpeex` in the web reader), since web views cannot play it; a decoder panic is caught, which is why the release profile keeps `panic = "unwind"`.
+
+### Settings and storage
+
+- Desktop: settings are in `mdict-data/settings.json` beside the executable (beside the AppImage file for the AppImage). If that folder cannot be written, as after an MSI install to Program Files, the app uses the user's app data folder (`app_data_dir`). A `settings.json` that cannot be read is renamed to `settings.json.bad` and the app starts with defaults.
+- The embedded browser's cache is in `mdict-data/webview` on Windows and Linux; macOS uses an in-memory profile.
+- An `M Dict` folder beside the executable is opened on the first start.
+- Windows packages list Javad Mazyar as publisher; the macOS and iOS bundles carry the creator credit in their metadata.
+
+### Phones
+
+- Choosing a folder copies it into app storage (`mobile_import.rs`, and `FolderPlugin.kt` / `FolderPlugin.swift` in `src-tauri/mobile-folder`). Only folders that hold an `.mdx` directly are copied, with all their files and subfolders; other folders are only searched, as deep as `MAX_SCAN_DEPTH`. The folders are listed and free space checked before anything is copied. On iOS each file is read through `NSFileCoordinator`, which downloads files that are only in iCloud.
+- A copy goes to `pending-folder` and is renamed to `folder-<time>` once it holds a dictionary. The previous copy is removed on the next import; the `dictionaries` folder from older versions stays until another library is chosen.
+- Android: the text selection menu item and Share target are `LookupActivity.kt`; the in-app menu is `SelectionMenu.kt`. The Back gesture calls `window.mdictBack` in the page. iOS: the Share extension (`src-tauri/ios-share`) opens `mdictrt://lookup?word=…`, and a left-edge swipe calls `window.mdictBack`.
+- Character Components and Dictionary Tools are desktop only.
+
+### App size
+
+- Release builds are optimised for size (`opt-level = "z"`), with thin LTO, one codegen unit, and stripped symbols. The crates that unpack blocks, decode text, and decode Speex keep `opt-level = "s"`, so lookups stay fast.
+- The window icon is the first PNG in `bundle.icon`, embedded as raw pixels outside Windows, so it is the 256 px `icons/icon-256.png` (taken from `icon.ico`), not the 512 px `icon.png`.
+- The Character Components table is stored brotli-compressed; Tauri already ships brotli's decoder for the page files.
+- The web reader is run through `wasm-opt -Oz` by `web/build.mjs`.
+
 ## Project layout
 
 | Path | Contents |
@@ -126,7 +164,7 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 | `src-tauri/src/protocol.rs` | Serves definitions and dictionary files to the entry frames |
 | `src-tauri/src/settings.rs` | Saved settings: the library, dictionary order, and appearance |
 | `src-tauri/src/entry-frame.html` | The frame each definition is shown in |
-| `src-tauri/resources/` | Character Components data; `build.rs` compresses the large `dt.json` into the app |
+| `src-tauri/resources/` | Character Components data; `build.rs` compresses the large `dt.json` into the app with brotli |
 | `src-tauri/mobile-folder/` | Android and iOS code: folder picker, text selection menu, and Back handling |
 | `src-tauri/ios-share/` | The iOS Share extension and the script that adds it to the Xcode project |
 | `web/` | The web version: WebAssembly reader, browser backend, and site build script |

@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, io::Read, sync::OnceLock};
 
-// resources/dt.json, compressed by build.rs.
-const DT_JSON_Z: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dt.json.z"));
+// resources/dt.json, compressed with brotli by build.rs.
+const DT_JSON_BR: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/dt.json.br"));
 const VT_JSON: &str = include_str!("../resources/vt.json");
 const KT_JSON: &str = include_str!("../resources/kt.json");
 
@@ -56,7 +56,7 @@ struct Dataset {
 impl Dataset {
     fn load() -> Self {
         let mut dt_json = String::new();
-        flate2::read::ZlibDecoder::new(DT_JSON_Z)
+        brotli::Decompressor::new(DT_JSON_BR, 64 * 1024)
             .read_to_string(&mut dt_json)
             .expect("invalid dt.json");
         let dt: Vec<String> = serde_json::from_str(&dt_json).expect("invalid dt.json");

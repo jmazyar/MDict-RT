@@ -25,6 +25,8 @@ oxideav-speex = "0.0.12"
 tauri = { version = "2", features = ["tray-icon"] }
 # The folder and file pickers; the phone apps use their own in mobile-folder.
 tauri-plugin-dialog = "2"
+# Unpacks the Character Components table. Tauri already uses it for the page files.
+brotli = { version = "9", default-features = false, features = ["std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-ksni"] }
@@ -35,13 +37,31 @@ tauri-plugin-mdict-folder = { path = "mobile-folder" }
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 # Compresses the character table in build.rs.
-flate2 = "1"
+brotli = { version = "9", default-features = false, features = ["std"] }
 
-# A smaller app: optimised for size, one code unit for better inlining across crates, and
-# thin link-time optimisation, which costs far less build time than full LTO. Panics stay
-# unwinding: audio.rs recovers from a panic in the Speex decoder.
+# A smaller app: optimised for the smallest size ("z"), one code unit for better inlining
+# across crates, and thin link-time optimisation, which costs far less build time than full
+# LTO. Panics stay unwinding: audio.rs recovers from a panic in the Speex decoder.
 [profile.release]
 codegen-units = 1
 lto = "thin"
-opt-level = "s"
+opt-level = "z"
 strip = "symbols"
+
+# Smallest code everywhere, except where lookups spend their time: unpacking dictionary
+# blocks, decoding text, and Speex audio stay optimised for size and speed together.
+[profile.release.package.miniz_oxide]
+opt-level = "s"
+[profile.release.package.lzokay-native]
+opt-level = "s"
+[profile.release.package.encoding_rs]
+opt-level = "s"
+[profile.release.package.oxideav-speex]
+opt-level = "s"
+
+# build.rs compresses the character table at brotli's highest level, which is slow without
+# optimisation; the app itself only uses brotli's decoder.
+[profile.dev.package.brotli]
+opt-level = 3
+[profile.release.package.brotli]
+opt-level = 3

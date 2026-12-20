@@ -15,6 +15,22 @@ execFileSync("wasm-bindgen", [
   fileURLToPath(wasm),
 ], { stdio: "inherit" });
 
+// Binaryen's wasm-opt makes the reader about a tenth smaller. The workflow always has it; a
+// local build without it still works, only larger. The features are the ones Rust's
+// WebAssembly target uses, which current browsers all support.
+const reader = fileURLToPath(dist("wasm/mdict_web_reader_bg.wasm"));
+try {
+  execFileSync("wasm-opt", [
+    "-Oz",
+    "--enable-bulk-memory", "--enable-nontrapping-float-to-int", "--enable-sign-ext",
+    "--enable-mutable-globals", "--enable-multivalue", "--enable-reference-types",
+    reader, "-o", reader,
+  ], { stdio: "inherit" });
+} catch (error) {
+  if (error.code !== "ENOENT") throw error;
+  console.warn("build.mjs: wasm-opt not found; the WebAssembly reader is left unoptimised.");
+}
+
 // Each replacement must match, so a change to the app's page cannot silently break the site.
 let html = await readFile(fromRoot("src/index.html"), "utf8");
 for (const [pattern, replacement] of [

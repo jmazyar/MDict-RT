@@ -77,7 +77,7 @@ jobs:
       checks: ${{ steps.plan.outputs.checks }}
       screenshots: ${{ steps.plan.outputs.screenshots }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Plan the release
@@ -193,7 +193,7 @@ jobs:
     env:
       CARGO_TERM_COLOR: never
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -214,9 +214,9 @@ jobs:
       - name: Rust unit tests
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
 
       # Writes docs/web, which the web tests check.
       - name: Build the web version
@@ -226,15 +226,20 @@ jobs:
           curl --fail --silent --show-error --location \
             "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
             tar -xz --strip-components=1 -C "$RUNNER_TEMP" "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen"
+          # wasm-opt shrinks the WebAssembly reader.
+          binaryen=version_133
+          curl --fail --silent --show-error --location \
+            "https://github.com/WebAssembly/binaryen/releases/download/$binaryen/binaryen-$binaryen-x86_64-linux.tar.gz" |
+            tar -xz --strip-components=2 -C "$RUNNER_TEMP" "binaryen-$binaryen/bin/wasm-opt"
           PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       # The browsers are downloaded once per Playwright version; their system libraries are
       # still installed on every run.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-1.49.1-${{ runner.os }}
@@ -262,7 +267,7 @@ jobs:
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: ${{ runner.temp }}/screenshots
@@ -280,8 +285,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
         with:
           name: screenshots
           path: docs/screenshots
@@ -316,7 +321,7 @@ jobs:
       WINDOWS_PORTABLE: ${{ matrix.platform == 'windows-arm64' && 'MDict-RT-portable-windows-arm64' || 'MDict-RT-portable-win64' }}
       MACOS_TARGET: ${{ matrix.platform == 'macos-arm64' && 'aarch64-apple-darwin' || 'x86_64-apple-darwin' }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
@@ -349,7 +354,7 @@ jobs:
         run: |
           tauri icon src-tauri/icons/icon.png --output "$RUNNER_TEMP/mdict-icons"
           cp "$RUNNER_TEMP/mdict-icons/icon.icns" src-tauri/icons/icon.icns
-          echo '{"bundle":{"icon":["icons/icon.icns"],"macOS":{"signingIdentity":"-"}}}' > tauri.ci.conf.json
+          echo '{"bundle":{"icon":["icons/icon-256.png","icons/icon.icns"],"macOS":{"signingIdentity":"-"}}}' > tauri.ci.conf.json
 
       - name: Build and upload desktop packages
         uses: tauri-apps/tauri-action@v1
@@ -383,7 +388,7 @@ jobs:
 
       - name: Upload portable build artifact
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.WINDOWS_PORTABLE }}
           path: dist/${{ env.WINDOWS_PORTABLE }}.zip
@@ -397,7 +402,7 @@ jobs:
 
       - name: Upload lightweight Linux build artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}
           path: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}.tar.gz
@@ -410,11 +415,11 @@ jobs:
     name: Android APKs
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '17'
@@ -435,7 +440,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-      - uses: gradle/actions/setup-gradle@v4
+      # v5: the newest without the proprietary caching terms that v6 adds.
+      - uses: gradle/actions/setup-gradle@v5
       - name: Install prebuilt Tauri CLI
         run: npm install --global @tauri-apps/cli@2.13.0
       - name: Build optimized APKs
@@ -482,13 +488,13 @@ jobs:
           done < <(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -type f -print0)
           test -s MDict-RT-Android-arm64.apk
           test -s MDict-RT-Android-x86_64.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-Android-arm64
           path: MDict-RT-Android-arm64.apk
           if-no-files-found: error
           compression-level: 0
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-Android-x86_64
           path: MDict-RT-Android-x86_64.apk
@@ -501,7 +507,7 @@ jobs:
     name: iOS simulator build
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
@@ -528,7 +534,7 @@ jobs:
           test -n "$app"
           test -d "$app/PlugIns/ShareExtension.appex" || { echo "::error::The Share extension is missing from the app."; exit 1; }
           ditto -c -k --keepParent "$app" MDict-RT-iOS-simulator.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-iOS-simulator
           path: MDict-RT-iOS-simulator.zip
@@ -541,10 +547,10 @@ jobs:
     name: Web package
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
       - name: Add the WebAssembly target
         run: rustup target add wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
@@ -559,17 +565,22 @@ jobs:
           curl --fail --silent --show-error --location \
             "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
             tar -xz --strip-components=1 -C "$RUNNER_TEMP" "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen"
+          # wasm-opt shrinks the WebAssembly reader.
+          binaryen=version_133
+          curl --fail --silent --show-error --location \
+            "https://github.com/WebAssembly/binaryen/releases/download/$binaryen/binaryen-$binaryen-x86_64-linux.tar.gz" |
+            tar -xz --strip-components=2 -C "$RUNNER_TEMP" "binaryen-$binaryen/bin/wasm-opt"
           PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
       - name: Upload the GitHub Pages site
         if: >-
           needs.plan.outputs.mode == 'Publish release'
           && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: docs/
       - name: Upload static site files for a manual build
         if: needs.plan.outputs.mode == 'Build only'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-web
           path: docs/web/
@@ -583,7 +594,7 @@ jobs:
           zip -q -r ../../dist/MDict-RT-web.zip .
       - name: Upload the web release package
         if: needs.plan.outputs.mode != 'Build only'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-web
           path: dist/MDict-RT-web.zip
@@ -602,7 +613,7 @@ jobs:
     outputs:
       id: ${{ steps.release.outputs.id }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Find or create the draft release
@@ -672,10 +683,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: MDict-RT-*
           path: dist/release
@@ -724,4 +735,4 @@ jobs:
     steps:
       - name: Publish the site
         id: pages
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5

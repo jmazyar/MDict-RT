@@ -29,5 +29,15 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(desktop)'] }
 [profile.release]
 codegen-units = 1
 lto = "thin"
-opt-level = "s"
+opt-level = "z"
 strip = "debuginfo"
+
+# As in the app: the code that unpacks blocks, decodes text, and plays Speex stays fast.
+[profile.release.package.miniz_oxide]
+opt-level = "s"
+[profile.release.package.lzokay-native]
+opt-level = "s"
+[profile.release.package.encoding_rs]
+opt-level = "s"
+[profile.release.package.oxideav-speex]
+opt-level = "s"

@@ -27,6 +27,7 @@
     "active": true,
     "targets": "all",
     "icon": [
+      "icons/icon-256.png",
       "icons/icon.png",
       "icons/icon.ico"
     ]

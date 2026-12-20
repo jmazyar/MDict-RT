@@ -2048,6 +2048,7 @@ name = "mdict-rt"
 version = "2.0.0"
 dependencies = [
  "adler2",
+ "brotli",
  "encoding_rs",
  "flate2",
  "lzokay-native",
