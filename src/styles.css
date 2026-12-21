@@ -776,6 +776,12 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   background: var(--hover);
 }
 .online-sounds h3 { margin: 0; font-size: 15px; }
+.online-part { display: grid; gap: 8px; }
+.online-part:not([hidden]) ~ .online-part:not([hidden]) { padding-top: 10px; border-top: 1px solid var(--separator); }
+.online-part h4 { margin: 0; font-size: 13px; }
+.online-part p { margin: 0; }
+#online-links-list { display: grid; gap: 8px; margin: 0; padding-left: 18px; }
+#online-links-list small { display: block; color: var(--muted); }
 .online-sounds progress { width: 100%; height: 8px; accent-color: var(--accent); }
 
 .mobile-dictionary-nav { display: none; }

@@ -142,6 +142,27 @@ function localPath(value, from = "") {
   }
 }
 
+// Dictionary scripts often open an entry with location.href = "entry://word", which a web
+// view does not follow: such assignments call the entry frame's __mdictHref and __mdictGo
+// instead (the same rules as redirect_navigation in protocol.rs).
+const NAVIGATION_TARGET = String.raw`(^|[^\w$.\-?&])(?:(?:window|self|document|top|parent)\s*\.\s*)?location`;
+const NAVIGATION_ASSIGN = new RegExp(NAVIGATION_TARGET + String.raw`(?:\s*\.\s*href)?\s*=([^=>])`, "gm");
+const NAVIGATION_CALL = new RegExp(NAVIGATION_TARGET + String.raw`\s*\.\s*(?:assign|replace)\s*\(`, "gm");
+function redirectNavigation(text) {
+  if (!text.includes("location")) return text;
+  return text.replace(NAVIGATION_ASSIGN, (match, lead, next, offset) => {
+    // `var location = …` declares a variable of the script's own.
+    const before = text.slice(Math.max(0, offset - 16), offset + lead.length).trimEnd();
+    return /(?:^|[^\w$])(?:var|let|const)$/.test(before) ? match : `${lead}__mdictHref=${next}`;
+  }).replace(NAVIGATION_CALL, "$1__mdictGo(");
+}
+// In an entry only scripts, on… attributes and javascript: links change, so text that shows
+// code reads as written.
+const ENTRY_CODE = /<script\b[^>]*>[\s\S]*?<\/script\s*>|\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)|\shref\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')/gi;
+function redirectEntryNavigation(html) {
+  return html.includes("location") ? html.replace(ENTRY_CODE, redirectNavigation) : html;
+}
+
 // Embedded data is kept whatever its type: dictionaries often embed fonts as
 // application/x-font-woff or similar. The entry frame's policy decides what it may load.
 function inlineAsset(value) {
@@ -236,7 +257,15 @@ function pageAssets(id) {
       return dataUrl(new Blob([text], { type: "text/css" }));
     });
   }
-  return { asset, css, stylesheet };
+  function script(value) {
+    const path = localPath(value);
+    if (!path) return Promise.resolve("");
+    return cachedAsset(`${id}\njs:${path}`, async () => {
+      const blob = await call("resource", id, path);
+      return blob ? dataUrl(new Blob([redirectNavigation(await blob.text())], { type: "text/javascript" })) : "";
+    });
+  }
+  return { asset, css, stylesheet, script };
 }
 
 // Runs inside an entry before its own scripts. Selected files have no URLs, so when a script
@@ -336,19 +365,20 @@ function entryResources() {
 
 const entryAssets = new WeakMap();
 window.addEventListener("message", async event => {
-  const asset = entryAssets.get(event.source);
-  if (!asset || event.origin !== "null" || event.data?.type !== "resource") return;
+  const assets = entryAssets.get(event.source);
+  if (!assets || event.origin !== "null" || event.data?.type !== "resource") return;
   const { id, path } = event.data.value ?? {};
   if (typeof path !== "string" || path.length > 8192) return;
-  const url = await asset(path);
+  // Scripts get the same navigation rewrite as those in the entry itself.
+  const url = await (/\.js$/i.test(path) ? assets.script(path) : assets.asset(path));
   event.source.postMessage({ type: "resource", value: { id, url } }, "*");
 });
 
 // Entry scripts run in a sandboxed frame with no network access. Files are inlined because
 // they have no URLs of their own.
-async function prepareEntry(html, { asset, css, stylesheet }) {
+async function prepareEntry(html, { asset, css, stylesheet, script }) {
   const template = document.createElement("template");
-  template.innerHTML = html;
+  template.innerHTML = redirectEntryNavigation(html);
   template.content.querySelectorAll("base, meta, iframe, frame, object, embed, applet, noscript").forEach(el => el.remove());
   await Promise.all(Array.from(template.content.querySelectorAll("*"), async element => {
     for (const { name } of Array.from(element.attributes)) {
@@ -382,7 +412,7 @@ async function prepareEntry(html, { asset, css, stylesheet }) {
       const value = element.getAttribute(attr);
       element.removeAttribute(attr);
       if (!value || (attr === "src" && !["img", "audio", "video", "source", "track", "script", "input"].includes(element.localName))) continue;
-      const url = await asset(value);
+      const url = await (element.localName === "script" && !inlineAsset(value) ? script(value) : asset(value));
       if (url) element.setAttribute(attr, url);
       if (attr === "src") element.setAttribute("data-mdict-src", value);
     }
@@ -391,22 +421,29 @@ async function prepareEntry(html, { asset, css, stylesheet }) {
   return template.innerHTML;
 }
 
+// Fetched at once, so the first definition does not wait for it. A failed fetch is tried again.
 let frameTemplate;
-
-async function renderEntry(frame, id, query) {
-  const word = query === "about" ? null : new URLSearchParams(query).get("entry");
+function loadFrameTemplate() {
   frameTemplate ||= fetch(new URL("./entry-frame.html", import.meta.url)).then(response => {
     if (!response.ok) throw new Error("Could not load the entry layout.");
     return response.text();
   });
-  const [html, template] = await Promise.all([call("page", id, word), frameTemplate]);
+  frameTemplate.catch(() => { frameTemplate = null; });
+  return frameTemplate;
+}
+loadFrameTemplate();
+
+async function renderEntry(frame, id, query) {
+  const word = query === "about" ? null : new URLSearchParams(query).get("entry");
+  const templateLoad = loadFrameTemplate();
+  const [html, template] = await Promise.all([call("page", id, word), templateLoad]);
   const policy = `default-src 'none'; script-src 'unsafe-inline' data:; img-src data:; media-src data:; style-src 'unsafe-inline' data:; font-src data:; base-uri 'none'; form-action 'none'`;
   const head = template.replace("<head>", `<head><meta http-equiv="Content-Security-Policy" content="${policy}"><script>(${entryResources})()</script>`)
     .replace('<base href="./">', "");
   // A frame removed by a newer lookup needs no more work.
   if (!frame.isConnected) return;
   const assets = pageAssets(id);
-  entryAssets.set(frame.contentWindow, assets.asset);
+  entryAssets.set(frame.contentWindow, assets);
   const body = await prepareEntry(html, assets);
   if (frame.isConnected) frame.srcdoc = head + body + "</body></html>";
 }

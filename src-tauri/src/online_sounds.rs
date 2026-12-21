@@ -1,7 +1,10 @@
 //! Pronunciations that a dictionary plays from a website. They are found in the entries,
 //! downloaded once into a resource project, and packed into an extra numbered `.mdd` beside
 //! the dictionary. The entry page then plays the local copy instead (see entry-frame.html,
-//! which asks for `online/<server>/<path>`).
+//! which asks for `online/<server>/<path>`). The viewer itself never goes online.
+//!
+//! The same scan reports the entries' other web addresses (pages, pictures, styles, scripts),
+//! which do nothing offline, so Dictionary Tools can suggest how to fix them.
 
 use crate::archive_tools::{build_resource_project, new_resource_project, valid_component};
 use crate::library::find_resource_files;
@@ -26,6 +29,8 @@ const FAILURE_LIMIT: usize = 25;
 const MAX_SOUND_SIZE: usize = 16 << 20;
 const MAX_SCRIPT_SIZE: u64 = 4 << 20;
 const AUDIO: &[&str] = &["mp3", "wav", "ogg", "oga", "m4a", "aac", "spx"];
+/// The most kinds of other web addresses reported, those in the most entries first.
+const MAX_LINKS: usize = 30;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
@@ -128,6 +133,41 @@ fn literal(url: &str, host: &str, path: &str) -> Option<Sound> {
     Some(Sound { key: format!("{}/{}", host.to_ascii_lowercase(), parts.join("/")), urls: vec![url.into()] })
 }
 
+/// What an address in an entry is for, from the tag and attribute around it.
+fn link_kind(before: &str) -> &'static str {
+    let mut start = before.len().saturating_sub(300);
+    while !before.is_char_boundary(start) {
+        start -= 1;
+    }
+    let before = &before[start..];
+    if before.trim_end_matches(['"', '\'', ' ']).to_ascii_lowercase().ends_with("url(") {
+        return "file";
+    }
+    static ATTRIBUTE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    let attribute = ATTRIBUTE.get_or_init(|| {
+        Regex::new(r#"(?i)<([a-z][a-z0-9]*)\b[^<>]*?\s([a-z-]+)\s*=\s*["']?(?:sound://)?$"#).unwrap()
+    });
+    let Some(found) = attribute.captures(before) else { return "text" };
+    match (found[1].to_ascii_lowercase().as_str(), found[2].to_ascii_lowercase().as_str()) {
+        ("img" | "image" | "picture" | "input", "src" | "href" | "srcset") => "picture",
+        ("link", "href") => "style",
+        ("script", "src") => "script",
+        ("a" | "area", "href") => "page",
+        (_, "src" | "data") => "file",
+        _ => "text",
+    }
+}
+
+#[derive(Serialize)]
+pub struct Link {
+    /// page, picture, style, script or file (used by a style or an embedded object).
+    kind: &'static str,
+    server: String,
+    /// How many entries have it, and one of them.
+    entries: usize,
+    example: String,
+}
+
 /// The dictionary's scripts: `.js` files beside it and in its `.mdd` files.
 fn scripts(source: &Path) -> String {
     let mut text = String::new();
@@ -161,14 +201,20 @@ fn scripts(source: &Path) -> String {
     text
 }
 
-/// The online sounds a dictionary plays, each once.
-fn find(source: &Path) -> Result<Vec<Sound>, String> {
+struct Found {
+    /// The online sounds a dictionary plays, each once.
+    sounds: Vec<Sound>,
+    links: Vec<Link>,
+}
+
+fn find(source: &Path) -> Result<Found, String> {
     let archive = MdictFile::open(source, false)?;
     let scripts = scripts(source);
     let calls: Vec<Regex> = RULES.iter().map(|rule| Regex::new(rule.call).unwrap()).collect();
     let mut active: Vec<bool> = RULES.iter().map(|rule| scripts.contains(rule.server)).collect();
     let mut names: Vec<BTreeSet<String>> = vec![BTreeSet::new(); RULES.len()];
     let mut sounds = BTreeMap::new();
+    let mut links: BTreeMap<(&'static str, String), (usize, String)> = BTreeMap::new();
     let mut last_offset = None;
     for (index, key) in archive.keys.iter().enumerate() {
         // Keys that share a definition are read once.
@@ -178,9 +224,17 @@ fn find(source: &Path) -> Result<Vec<Sound>, String> {
         last_offset = Some(key.offset);
         let Ok(text) = archive.record_text(index) else { continue };
         if text.contains("://") {
+            let mut seen = BTreeSet::new();
             for found in literal_urls().captures_iter(&text) {
                 if let Some(sound) = literal(&found[0], &found[1], &found[2]) {
                     sounds.entry(sound.key.to_lowercase()).or_insert(sound);
+                    continue;
+                }
+                let kind = link_kind(&text[..found.get(0).unwrap().start()]);
+                if kind != "text" && seen.insert((kind, found[1].to_ascii_lowercase())) {
+                    let link = links.entry((kind, found[1].to_ascii_lowercase()))
+                        .or_insert_with(|| (0, key.text.clone()));
+                    link.0 += 1;
                 }
             }
         }
@@ -202,7 +256,12 @@ fn find(source: &Path) -> Result<Vec<Sound>, String> {
             }
         }
     }
-    Ok(sounds.into_values().collect())
+    let mut links: Vec<Link> = links.into_iter()
+        .map(|((kind, server), (entries, example))| Link { kind, server, entries, example })
+        .collect();
+    links.sort_by(|a, b| b.entries.cmp(&a.entries));
+    links.truncate(MAX_LINKS);
+    Ok(Found { sounds: sounds.into_values().collect(), links })
 }
 
 /// Where the sounds go: the numbered `.mdd` made by an earlier download, or the next free number.
@@ -229,12 +288,14 @@ pub struct Scan {
     servers: Vec<(String, usize)>,
     /// The `.mdd` an earlier download made, if any.
     downloaded: Option<PathBuf>,
+    /// Other web addresses in the entries, by kind and server.
+    links: Vec<Link>,
 }
 
 #[tauri::command]
 pub async fn scan_online_sounds(source: PathBuf) -> Result<Scan, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<Scan, String> {
-        let sounds = find(&source)?;
+        let Found { sounds, links } = find(&source)?;
         let mut servers = BTreeMap::new();
         for sound in &sounds {
             *servers.entry(sound.key.split('/').next().unwrap_or("").to_string()).or_insert(0) += 1;
@@ -244,7 +305,7 @@ pub async fn scan_online_sounds(source: PathBuf) -> Result<Scan, String> {
         let downloaded = if sounds.is_empty() { None } else {
             sounds_file(&source).ok().filter(|path| path.is_file())
         };
-        Ok(Scan { sounds: sounds.len(), servers, downloaded })
+        Ok(Scan { sounds: sounds.len(), servers, downloaded, links })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -309,7 +370,7 @@ async fn download(source: PathBuf, destination: PathBuf, progress: Channel<Progr
     let stem = source.file_stem().and_then(|stem| stem.to_str()).filter(|stem| valid_component(stem))
         .ok_or("The dictionary filename cannot be used.")?.to_string();
     let found = source.clone();
-    let (sounds, target) = tauri::async_runtime::spawn_blocking(move || Ok::<_, String>((find(&found)?, sounds_file(&found)?)))
+    let (sounds, target) = tauri::async_runtime::spawn_blocking(move || Ok::<_, String>((find(&found)?.sounds, sounds_file(&found)?)))
         .await.map_err(|error| error.to_string())??;
     if sounds.is_empty() {
         return Err("This dictionary has no online sounds.".into());
@@ -326,6 +387,9 @@ async fn download(source: PathBuf, destination: PathBuf, progress: Channel<Progr
         ).map_err(|error| error.to_string())?;
     }
     let online = project.join("resources").join("online");
+    // Linux uses rustls with ring (see Cargo.toml); installing it again later does nothing.
+    #[cfg(target_os = "linux")]
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(concat!("MDict-RT/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(20))
@@ -552,15 +616,19 @@ mod tests {
         write("Sample.mdx", &[
             ("pedigree", &br#"<img onclick="o0e.a(this,0,'p/ped/pedig/pedigree__gb_1')"> <a href="sound://http://example.com/a%20b/hello.MP3">x</a>"#[..]),
             ("pedigrees", &br#"<img onclick="o0e.a(this,1,'p/ped/pedig/pedigree__gb_1')"><a href="https://example.com/page.html">"#[..]),
+            ("picture", &br#"<img class="x" src="http://pictures.example.org/a.png"> see https://example.com/text"#[..]),
             ("plain", &b"<a href=\"sound://local.mp3\">"[..]),
         ], false);
-        let sounds = find(&dir.join("Sample.mdx")).unwrap();
+        let Found { sounds, links } = find(&dir.join("Sample.mdx")).unwrap();
         // Without the dictionary's script, a call is not taken for a sound.
+        let links: Vec<_> = links.iter().map(|link| (link.kind, link.server.as_str(), link.entries, link.example.as_str())).collect();
+        // An address written as text reads the same offline, so it is not reported.
+        assert_eq!(links, [("page", "example.com", 1, "pedigrees"), ("picture", "pictures.example.org", 1, "picture")]);
         assert_eq!(sounds.iter().map(|sound| sound.key.as_str()).collect::<Vec<_>>(), ["example.com/a b/hello.MP3"]);
         assert_eq!(sounds[0].urls, ["http://example.com/a%20b/hello.MP3"]);
 
         write("Sample.mdd", &[("\\a.css", &b"p{}"[..]), ("\\o3.js", &b"var u=\"http://audio.sounds.example.com/en/mp3/\"+name"[..])], true);
-        let keys: Vec<_> = find(&dir.join("Sample.mdx")).unwrap().into_iter().map(|sound| sound.key).collect();
+        let keys: Vec<_> = find(&dir.join("Sample.mdx")).unwrap().sounds.into_iter().map(|sound| sound.key).collect();
         assert_eq!(keys, ["audio.sounds.example.com/en/mp3/pedigree_gb_1.mp3", "example.com/a b/hello.MP3"]);
         assert_eq!(sounds_file(&dir.join("Sample.mdx")).unwrap(), dir.join("Sample.1.mdd"));
         fs::remove_dir_all(dir).unwrap();

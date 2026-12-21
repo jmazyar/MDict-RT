@@ -285,7 +285,7 @@ fn relative_resource(key: &str) -> Result<PathBuf> {
 /// Extracts an archive into a project folder. Entries or resources in damaged blocks are left
 /// out and listed in `damaged.txt`, so building the project repairs the dictionary without
 /// them; the number left out is returned with the folder.
-fn extract(source: &Path, destination: &Path) -> Result<(PathBuf, usize)> {
+pub(crate) fn extract(source: &Path, destination: &Path) -> Result<(PathBuf, usize)> {
     let extension = source.extension().and_then(|value| value.to_str()).unwrap_or("").to_ascii_lowercase();
     let mdd = match extension.as_str() {
         "mdx" => false,
@@ -380,8 +380,21 @@ fn extract_icon(archive: &MdictFile, source: &Path, stem: &str, mdd: bool, out: 
 /// The resources that could not be read, with the reason, are returned instead of stopping.
 fn extract_resources(archive: &MdictFile, out: &Path) -> Result<Vec<(String, String)>> {
     let mut damaged = Vec::new();
+    // A name that cannot be a file, or that another resource already has apart from case
+    // (the viewer uses the first one too), is listed instead of stopping the extraction.
+    let mut names = std::collections::HashSet::new();
     for (index, key) in archive.keys.iter().enumerate() {
-        let path = out.join(relative_resource(&key.text)?);
+        let path = match relative_resource(&key.text) {
+            Ok(path) => out.join(path),
+            Err(error) => {
+                damaged.push((key.text.clone(), error.to_string()));
+                continue;
+            }
+        };
+        if !names.insert(key.text.trim_start_matches(['\\', '/']).replace('/', "\\").to_lowercase()) {
+            damaged.push((key.text.clone(), "Another resource has the same name apart from case.".into()));
+            continue;
+        }
         let data = match archive.record_bytes(index) {
             Ok(data) => data,
             Err(error) => {
@@ -559,8 +572,9 @@ fn read_resources(root: &Path, folder: &Path, entries: &mut Vec<(String, Payload
                 key.push_str(component);
             }
             let len = entry.metadata()?.len();
-            if len == 0 || len > MAX_RECORD_SIZE {
-                return Err(format!("Resource {relative} must be between 1 byte and 256 MiB.").into());
+            // Empty resources exist in real dictionaries and are kept.
+            if len > MAX_RECORD_SIZE {
+                return Err(format!("Resource {relative} must be at most 256 MiB.").into());
             }
             entries.push((key, Payload::File(path, len)));
         } else {

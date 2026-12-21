@@ -3,6 +3,8 @@
 
 use crate::audio;
 use crate::library::Library;
+use regex::{Captures, Regex};
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 pub(crate) fn percent_decode(text: &str) -> String {
@@ -42,6 +44,9 @@ fn mime_type(path: &str) -> &'static str {
         "wav" => "audio/wav",
         "ogg" | "oga" => "audio/ogg",
         "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "opus" => "audio/ogg",
+        "flac" => "audio/flac",
         "ttf" => "font/ttf",
         "otf" => "font/otf",
         "woff" => "font/woff",
@@ -75,6 +80,49 @@ const ENTRY_CSP: &str = "sandbox allow-scripts; default-src 'none'; \
     connect-src mdict: http://mdict.localhost; object-src 'none'; form-action 'none'; \
     base-uri mdict: http://mdict.localhost";
 
+/// Dictionary scripts often open an entry with `location.href = "entry://word"`, which a web
+/// view does not follow. Such assignments, and `location.assign()` and `location.replace()`,
+/// go to the entry frame's `__mdictHref` and `__mdictGo` instead, which follow `entry://`,
+/// `bword://` and `sound://` like a tapped link (entry-frame.html; web/backend.js does the same).
+pub(crate) fn redirect_navigation(text: &str) -> Cow<'_, str> {
+    static ASSIGN: OnceLock<Regex> = OnceLock::new();
+    static CALL: OnceLock<Regex> = OnceLock::new();
+    if !text.contains("location") {
+        return Cow::Borrowed(text);
+    }
+    const TARGET: &str = r"(?m)(^|[^\w$.\-?&])(?:(?:window|self|document|top|parent)\s*\.\s*)?location";
+    let assign = ASSIGN.get_or_init(|| Regex::new(&format!(r"{TARGET}(?:\s*\.\s*href)?\s*=([^=>])")).unwrap());
+    let call = CALL.get_or_init(|| Regex::new(&format!(r"{TARGET}\s*\.\s*(?:assign|replace)\s*\(")).unwrap());
+    // `var location = …` declares a variable of the script's own.
+    let declared = |caps: &Captures| {
+        let before = text[..caps.get(1).unwrap().end()].trim_end();
+        ["var", "let", "const"].iter().any(|word| {
+            before.strip_suffix(word).is_some_and(|rest| !rest.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$'))
+        })
+    };
+    let text = assign.replace_all(text, |caps: &Captures| {
+        if declared(caps) { caps[0].to_string() } else { format!("{}__mdictHref={}", &caps[1], &caps[2]) }
+    });
+    if call.is_match(&text) {
+        Cow::Owned(call.replace_all(&text, "${1}__mdictGo(").into_owned())
+    } else {
+        text
+    }
+}
+
+/// `redirect_navigation` for an entry: only its scripts, `on…` attributes and `javascript:`
+/// links change, so text that shows code reads as written.
+fn redirect_entry_navigation(html: &str) -> Cow<'_, str> {
+    static CODE: OnceLock<Regex> = OnceLock::new();
+    if !html.contains("location") {
+        return Cow::Borrowed(html);
+    }
+    let code = CODE.get_or_init(|| {
+        Regex::new(r#"(?is)<script\b[^>]*>.*?</script\s*>|\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)|\shref\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')"#).unwrap()
+    });
+    code.replace_all(html, |found: &Captures| redirect_navigation(&found[0]).into_owned())
+}
+
 fn entry_document(html: &str) -> String {
     static ROOT_URL: OnceLock<regex::Regex> = OnceLock::new();
     static FILE_URL: OnceLock<regex::Regex> = OnceLock::new();
@@ -87,6 +135,7 @@ fn entry_document(html: &str) -> String {
     });
     let html = root_url.replace_all(html, "${1}${2}");
     let html = file_url.replace_all(&html, "${1}./");
+    let html = redirect_entry_navigation(&html);
     format!(
         "{}{}{}",
         include_str!("entry-frame.html"),
@@ -139,6 +188,13 @@ pub(crate) fn serve_resource(
             mime if mime.starts_with("audio/") => audio_type(&bytes).unwrap_or(mime),
             mime => mime,
         };
+        if mime.starts_with("text/javascript") {
+            if let Ok(script) = std::str::from_utf8(&bytes) {
+                if let Cow::Owned(script) = redirect_navigation(script) {
+                    return Some((script.into_bytes(), mime));
+                }
+            }
+        }
         Some((bytes, mime))
     });
     let builder = tauri::http::Response::builder()
@@ -158,4 +214,29 @@ pub(crate) fn serve_resource(
         None => builder.status(404).body(Vec::new()),
     }
     .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redirect_navigation;
+
+    #[test]
+    fn scripts_open_entries_through_the_entry_frame() {
+        assert_eq!(redirect_navigation("\t\twindow.location.href='entry://'+this.textContent;"),
+            "\t\t__mdictHref='entry://'+this.textContent;");
+        assert_eq!(redirect_navigation(r#"<a onclick="location.href = 'entry://try'">"#),
+            r#"<a onclick="__mdictHref= 'entry://try'">"#);
+        assert_eq!(redirect_navigation("document.location='bword://x';location.replace(u)"),
+            "__mdictHref='bword://x';__mdictGo(u)");
+        assert_eq!(
+            super::redirect_entry_navigation(r#"<p>window.location = url</p><a onclick="location.href='entry://a'">a</a><script>location.href = "entry://b";</script>"#),
+            r#"<p>window.location = url</p><a onclick="__mdictHref='entry://a'">a</a><script>__mdictHref= "entry://b";</script>"#);
+        for unchanged in [
+            "if (location.href == a) b()", "var location = 1", "let location=2", "f(location => 1)",
+            "data.location = 3", "x.myLocation = 4", "location.hash = '#a'", "<a href=\"?location=x\">",
+            "<div data-location=\"y\">", "no address here",
+        ] {
+            assert_eq!(redirect_navigation(unchanged), unchanged);
+        }
+    }
 }

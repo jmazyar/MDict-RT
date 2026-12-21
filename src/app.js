@@ -1,5 +1,7 @@
 const invoke = (...args) => window.__TAURI__.core.invoke(...args);
-const mobileApp = invoke("is_mobile_app").then(mobile => {
+// Guessed at once, so phones do not first draw the desktop layout; the app's answer decides.
+document.body.classList.toggle("mobile-app", /Android|iPhone|iPad|iPod/i.test(navigator.userAgent));
+const mobileApp = invoke("is_mobile_app").catch(() => false).then(mobile => {
   document.body.classList.toggle("mobile-app", mobile);
   return mobile;
 });

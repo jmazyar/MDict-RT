@@ -1,6 +1,8 @@
 import init, { Archive, decodeSpeex } from "./wasm/mdict_web_reader.js";
 
-let ready;
+// The reader compiles while the user picks files, not after.
+let ready = init();
+ready.catch(() => { ready = null; });
 const normalize = value => value.trim().toLowerCase();
 // A prefix keeps its spaces: the word group "in " holds "in a way", not "inch".
 const prefixKey = value => value.toLowerCase();

@@ -431,9 +431,16 @@ impl Library {
 
     /// Reads the `.mdd` files of every dictionary, in the background after loading, so the
     /// first definitions with pictures or sounds do not wait for them.
-    pub fn prepare_resources(&self) {
+    /// Reads the `.mdd` files of the shown dictionaries while `current()` holds. Hidden ones
+    /// are read when first needed.
+    pub fn prepare_resources(&self, current: impl Fn() -> bool) {
         for dictionary in &self.dictionaries {
-            dictionary.resources();
+            if !current() {
+                return;
+            }
+            if !dictionary.hidden.load(Ordering::Relaxed) {
+                dictionary.resources();
+            }
         }
     }
 

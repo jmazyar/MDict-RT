@@ -44,8 +44,11 @@ for (const [pattern, replacement] of [
     '<button id="choose-files" type="button">Choose files…</button>\n' +
     '            <input id="web-folder-input" type="file" webkitdirectory multiple hidden />\n' +
     '            <input id="web-files-input" type="file" multiple hidden />'],
+  // The Character Components and Dictionary Tools tabs are only in the desktop app.
+  [/\n      <section id="tab-components"[\s\S]*?\n(?=    <\/main>)/, "\n"],
   ['    <script src="/app.js"></script>\n    <script src="/dictionary.js"></script>\n    <script src="/archive-tools.js"></script>',
-    '    <script type="module" src="./backend.js"></script>'],
+    // backend.js loads dictionary.js, which the browser can fetch at the same time.
+    '    <link rel="modulepreload" href="./dictionary.js" />\n    <script type="module" src="./backend.js"></script>'],
 ]) {
   const replaced = html.replace(pattern, replacement);
   if (replaced === html) throw new Error(`build.mjs: the app page no longer contains ${pattern}`);
@@ -58,7 +61,8 @@ for (const [from, to] of [
   ["src/styles.css", "styles.css"],
   ["src/dictionary.js", "dictionary.js"],
   ["src-tauri/src/entry-frame.html", "entry-frame.html"],
-  ["src-tauri/icons/icon.png", "icon.png"],
+  // The 256 px icon is plenty for a favicon and the 28 px header, at a quarter of the size.
+  ["src-tauri/icons/icon-256.png", "icon.png"],
   ["web/web.css", "web.css"],
   ["web/backend.js", "backend.js"],
   ["web/worker.js", "worker.js"],

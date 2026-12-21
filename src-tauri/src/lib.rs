@@ -11,11 +11,14 @@ mod mobile_import;
 mod online_sounds;
 mod protocol;
 mod settings;
+#[cfg(desktop)]
+mod smaller_sounds;
 
 use library::{Definition, Library, LibraryInfo};
 use settings::{Appearance, PortableStorage};
 use serde::Serialize;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use tauri::{AppHandle, Manager, State};
 #[cfg(desktop)]
@@ -26,12 +29,23 @@ use tauri_plugin_dialog::DialogExt;
 // ---------------------------------------------------------------------------
 
 static LIBRARY: RwLock<Option<Arc<Library>>> = RwLock::new(None);
+/// Counts library opens, so an older one that finishes later does not replace a newer one.
+static OPENED: AtomicU64 = AtomicU64::new(0);
+const SUPERSEDED: &str = "Another library was opened meanwhile.";
 
-/// Makes a loaded library the current one, then reads its `.mdd` files in the background.
-fn store_library(loaded: Library) {
+/// Makes a loaded library the current one, unless a newer open has started, then reads the
+/// `.mdd` files of its shown dictionaries in the background until another library replaces it.
+fn store_library(loaded: Library, generation: u64) -> Result<(), String> {
     let library = Arc::new(loaded);
-    *LIBRARY.write().unwrap_or_else(|e| e.into_inner()) = Some(library.clone());
-    std::thread::spawn(move || library.prepare_resources());
+    {
+        let mut current = LIBRARY.write().unwrap_or_else(|e| e.into_inner());
+        if OPENED.load(Ordering::SeqCst) != generation {
+            return Err(SUPERSEDED.into());
+        }
+        *current = Some(library.clone());
+    }
+    std::thread::spawn(move || library.prepare_resources(|| OPENED.load(Ordering::SeqCst) == generation));
+    Ok(())
 }
 
 fn library() -> Option<Arc<Library>> {
@@ -208,9 +222,13 @@ async fn open_folder(
     if !mobile_import::is_library(&storage.directory, &folder) {
         return Err("Choose a dictionary folder to open it on this device.".into());
     }
+    let generation = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
     let loaded = tauri::async_runtime::spawn_blocking(move || Library::load(&folder))
         .await
         .map_err(|e| e.to_string())??;
+    if OPENED.load(Ordering::SeqCst) != generation {
+        return Err(SUPERSEDED.into());
+    }
     let library_info = loaded.info();
     #[cfg(mobile)]
     if library_info.dictionaries.is_empty() {
@@ -218,7 +236,7 @@ async fn open_folder(
     }
     let dictionary_order = storage.remember(&order_key(&path), Some(path.clone()), Vec::new())?;
     let hidden_dictionaries = hide_saved(&storage, &order_key(&path), &loaded);
-    store_library(loaded);
+    store_library(loaded, generation)?;
     Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
 }
 
@@ -230,15 +248,19 @@ async fn open_files(
     paths: Vec<String>,
 ) -> Result<OpenFolderResponse, String> {
     let files = paths.iter().map(PathBuf::from).collect();
+    let generation = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
     let loaded = tauri::async_runtime::spawn_blocking(move || Library::load_files(files))
         .await
         .map_err(|e| e.to_string())??;
+    if OPENED.load(Ordering::SeqCst) != generation {
+        return Err(SUPERSEDED.into());
+    }
     let library_info = loaded.info();
     let folder = saved_folder(storage.clone());
     // The page saves the order of individual files under this name.
     let dictionary_order = storage.remember("Selected files", folder, paths)?;
     let hidden_dictionaries = hide_saved(&storage, "Selected files", &loaded);
-    store_library(loaded);
+    store_library(loaded, generation)?;
     Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
 }
 
@@ -527,6 +549,12 @@ pub fn run() {
             online_sounds::download_online_sounds,
             #[cfg(desktop)]
             online_sounds::cancel_online_sounds,
+            #[cfg(desktop)]
+            smaller_sounds::count_sounds,
+            #[cfg(desktop)]
+            smaller_sounds::make_sounds_smaller,
+            #[cfg(desktop)]
+            smaller_sounds::cancel_smaller_sounds,
             is_mobile_app,
             #[cfg(desktop)]
             character_components::search_components,

@@ -10,8 +10,12 @@
 
   advanced.addEventListener("invalid", () => { advanced.open = true; }, true);
 
-  // Online pronunciations: shown only for a dictionary that plays sounds from a website.
+  // Online content: shown only for a dictionary that uses websites. Pronunciations can be
+  // downloaded; for other addresses a fix is suggested.
+  const online = document.getElementById("online-content");
   const sounds = document.getElementById("online-sounds");
+  const links = document.getElementById("online-links");
+  const linksList = document.getElementById("online-links-list");
   const soundsSummary = document.getElementById("online-sounds-summary");
   const soundsProgress = document.getElementById("online-sounds-progress");
   const soundsStatus = document.getElementById("online-sounds-status");
@@ -25,12 +29,40 @@
     soundsStatus.classList.toggle("error", error);
   }
 
+  const ADD_FILES = "save the files in the dictionary's .mdd: extract the dictionary and its .mdd, put the files in the " +
+    "resource folder, replace the web addresses in the source text with the file names, and build both again.";
+  const LINK_KINDS = {
+    page: ["Links to web pages", "Nothing to fix: the rest of the entry works."],
+    picture: ["Pictures", `They do not show. To fix, ${ADD_FILES}`],
+    style: ["Stylesheets", `Entries may look plain. To fix, ${ADD_FILES}`],
+    script: ["Scripts", `Buttons that need them may not work. To fix, ${ADD_FILES}`],
+    file: ["Fonts, pictures, or other files", `They do not load. To fix, ${ADD_FILES}`],
+  };
+
+  function showLinks(found) {
+    const explained = new Set();
+    linksList.replaceChildren(...found.map(({ kind, server, entries, example }) => {
+      const [label, fix] = LINK_KINDS[kind] ?? LINK_KINDS.file;
+      const item = document.createElement("li");
+      item.append(`${label} on ${server}: ${entries.toLocaleString()} entr${entries === 1 ? "y" : "ies"}, such as “${example}”.`);
+      // Each kind's fix is given once.
+      if (!explained.has(fix)) {
+        explained.add(fix);
+        const hint = document.createElement("small");
+        hint.textContent = fix;
+        item.append(hint);
+      }
+      return item;
+    }));
+    links.hidden = !found.length;
+  }
+
   async function checkOnlineSounds(source) {
     soundsSource = source;
-    sounds.hidden = true;
+    online.hidden = sounds.hidden = links.hidden = true;
     setSoundsStatus("");
     if (!/\.mdx$/i.test(source)) return;
-    const checking = "Checking the dictionary for online pronunciations…";
+    const checking = "Checking the dictionary for online content…";
     showStatus(extract, checking);
     let scan;
     try {
@@ -41,7 +73,10 @@
       const status = extract.querySelector("[role=status]");
       if (status.textContent === checking) showStatus(extract, "");
     }
-    if (source !== soundsSource || !scan.sounds) return;
+    if (source !== soundsSource) return;
+    showLinks(scan.links);
+    online.hidden = !scan.sounds && !scan.links.length;
+    if (!scan.sounds) return;
     const servers = scan.servers.map(([server]) => server).join(", ");
     soundsSummary.textContent =
       `${scan.sounds.toLocaleString()} pronunciation${scan.sounds === 1 ? "" : "s"} in this dictionary play from ${servers}. ` +
@@ -87,14 +122,100 @@
     } finally {
       downloading = false;
       soundsDownload.disabled = false;
+      // A file chosen meanwhile is checked now.
+      if (extract.elements.source.value !== soundsSource) checkOnlineSounds(extract.elements.source.value);
       soundsCancel.hidden = true;
       soundsProgress.hidden = true;
     }
   });
 
+  // Make sounds smaller: shown for an .mdd with MP3 or WAV sounds.
+  const smaller = document.getElementById("smaller-sounds");
+  const smallerSummary = document.getElementById("smaller-sounds-summary");
+  const smallerBitrate = document.getElementById("smaller-sounds-bitrate");
+  const smallerProgress = document.getElementById("smaller-sounds-progress");
+  const smallerStatus = document.getElementById("smaller-sounds-status");
+  const smallerStart = document.getElementById("smaller-sounds-start");
+  const smallerCancel = document.getElementById("smaller-sounds-cancel");
+  let smallerSource = "";
+  let shrinking = false;
+
+  const fileSize = bytes => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`;
+  const filename = path => path.split(/[\\/]/).pop();
+
+  function setSmallerStatus(message, error = false) {
+    smallerStatus.textContent = message;
+    smallerStatus.classList.toggle("error", error);
+  }
+
+  async function checkSounds(source) {
+    smallerSource = source;
+    smaller.hidden = true;
+    setSmallerStatus("");
+    if (!/\.mdd$/i.test(source)) return;
+    let count;
+    try {
+      count = await invoke("count_sounds", { source });
+    } catch {
+      return;
+    }
+    if (source !== smallerSource || !count.sounds) return;
+    smallerSummary.textContent =
+      `This file has ${count.sounds.toLocaleString()} MP3 or WAV sound${count.sounds === 1 ? "" : "s"} (${fileSize(count.bytes)} in all). ` +
+      "They can be encoded again as MP3 at a lower bitrate, stereo or mono like the original, which keeps spoken words clear. " +
+      "A new .mdd is made in the work folder; this file is not changed.";
+    smaller.hidden = false;
+  }
+
+  smallerStart.addEventListener("click", async () => {
+    const destination = extract.elements.destination.value;
+    if (!destination) {
+      setSmallerStatus("Choose a work folder first: the new .mdd is made there.", true);
+      return;
+    }
+    const channel = new window.__TAURI__.core.Channel();
+    channel.onmessage = ({ stage, done, total }) => {
+      if (stage === "encoding") {
+        smallerProgress.max = total;
+        smallerProgress.value = done;
+        setSmallerStatus(`${done.toLocaleString()} of ${total.toLocaleString()} sounds`);
+      } else {
+        smallerProgress.removeAttribute("value");
+        setSmallerStatus(stage === "building" ? "Making the new .mdd file…" : "Taking the sounds out of the file…");
+      }
+    };
+    shrinking = true;
+    smallerStart.disabled = smallerBitrate.disabled = true;
+    smallerCancel.hidden = false;
+    smallerProgress.hidden = false;
+    smallerProgress.removeAttribute("value");
+    setSmallerStatus("Starting…");
+    try {
+      const result = await invoke("make_sounds_smaller", {
+        source: smallerSource, destination, bitrate: Number(smallerBitrate.value), progress: channel,
+      });
+      setSmallerStatus(`Saved ${result.path}: ${fileSize(result.before)} → ${fileSize(result.after)}, ` +
+        `${result.smaller.toLocaleString()} of ${result.sounds.toLocaleString()} sounds made smaller. ` +
+        `To use it, close MDict-RT and replace ${filename(smallerSource)} beside the dictionary with it.`);
+    } catch (error) {
+      setSmallerStatus(String(error), true);
+    } finally {
+      shrinking = false;
+      smallerStart.disabled = smallerBitrate.disabled = false;
+      if (extract.elements.source.value !== smallerSource) checkSounds(extract.elements.source.value);
+      smallerCancel.hidden = true;
+      smallerProgress.hidden = true;
+    }
+  });
+
+  smallerCancel.addEventListener("click", () => {
+    setSmallerStatus("Stopping…");
+    invoke("cancel_smaller_sounds").catch(() => {});
+  });
+
   soundsCancel.addEventListener("click", () => {
     setSoundsStatus("Stopping…");
-    invoke("cancel_online_sounds");
+    invoke("cancel_online_sounds").catch(() => {});
   });
 
   function showStatus(form, message, error = false) {
@@ -195,6 +316,7 @@
           const field = type === "folder" ? "destination" : type === "icon" ? "icon" : "source";
           form.elements[field].value = path;
           if (form === extract && field === "source" && !downloading) checkOnlineSounds(path);
+          if (form === extract && field === "source" && !shrinking) checkSounds(path);
         } catch (error) {
           showStatus(form, String(error), true);
         }
@@ -209,7 +331,9 @@
         showStatus(form, "Choose the source and output folder.", true);
         return;
       }
-      const controls = [...create.elements, ...extract.elements].filter(control => !control.disabled);
+      // A running download or shrink can still be cancelled.
+      const controls = [...create.elements, ...extract.elements]
+        .filter(control => !control.disabled && control !== soundsCancel && control !== smallerCancel);
       controls.forEach(control => { control.disabled = true; });
       const creating = form === create;
       showStatus(form, creating ? "Building archive…" : "Extracting archive…");

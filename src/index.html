@@ -131,15 +131,40 @@
             <button class="primary" type="submit">Extract to a project</button>
           </div>
           <p role="status"></p>
-          <section id="online-sounds" class="online-sounds" hidden aria-labelledby="online-sounds-heading">
-            <h3 id="online-sounds-heading">Online pronunciations</h3>
-            <p id="online-sounds-summary"></p>
-            <progress id="online-sounds-progress" max="1" value="0" hidden></progress>
-            <div class="tool-actions">
-              <button id="online-sounds-download" class="primary" type="button">Download sounds</button>
-              <button id="online-sounds-cancel" type="button" hidden>Cancel</button>
+          <section id="online-content" class="online-sounds" hidden aria-labelledby="online-content-heading">
+            <h3 id="online-content-heading">Online content</h3>
+            <div id="online-sounds" class="online-part" hidden>
+              <h4>Pronunciations</h4>
+              <p id="online-sounds-summary"></p>
+              <progress id="online-sounds-progress" max="1" value="0" hidden></progress>
+              <div class="tool-actions">
+                <button id="online-sounds-download" class="primary" type="button">Download sounds</button>
+                <button id="online-sounds-cancel" type="button" hidden>Cancel</button>
+              </div>
+              <p id="online-sounds-status" class="online-status"></p>
             </div>
-            <p id="online-sounds-status" class="online-status"></p>
+            <div id="online-links" class="online-part" hidden>
+              <h4>Other web addresses</h4>
+              <p>MDict-RT stays offline, so these do nothing. Suggested fixes:</p>
+              <ul id="online-links-list"></ul>
+            </div>
+          </section>
+          <section id="smaller-sounds" class="online-sounds" hidden aria-labelledby="smaller-sounds-heading">
+            <h3 id="smaller-sounds-heading">Make sounds smaller</h3>
+            <p id="smaller-sounds-summary"></p>
+            <label>Quality
+              <select id="smaller-sounds-bitrate">
+                <option value="32">Smallest file (32 kbps)</option>
+                <option value="48" selected>Small file (48 kbps)</option>
+                <option value="64">Clearer sound (64 kbps)</option>
+              </select>
+            </label>
+            <progress id="smaller-sounds-progress" max="1" value="0" hidden></progress>
+            <div class="tool-actions">
+              <button id="smaller-sounds-start" class="primary" type="button">Make sounds smaller</button>
+              <button id="smaller-sounds-cancel" type="button" hidden>Cancel</button>
+            </div>
+            <p id="smaller-sounds-status" class="online-status"></p>
           </section>
         </form>
         <form id="archive-create" class="archive-form">
@@ -290,15 +315,6 @@
                 </select>
               </div>
             </fieldset>
-          </div>
-        </section>
-        <section class="settings-group" aria-labelledby="settings-internet">
-          <h3 id="settings-internet">Internet</h3>
-          <div class="settings-card">
-            <div class="settings-row">
-              <label for="settings-online-sounds">Play online pronunciations</label>
-              <input id="settings-online-sounds" type="checkbox" role="switch" />
-            </div>
           </div>
         </section>
         <div class="settings-footer">

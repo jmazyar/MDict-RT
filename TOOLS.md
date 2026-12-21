@@ -7,11 +7,13 @@ These two tabs are only in the desktop app (Windows, macOS, and Linux). For look
   - [Making a new dictionary](#making-a-new-dictionary)
   - [Repairing a damaged dictionary](#repairing-a-damaged-dictionary)
   - [Downloading online pronunciations](#downloading-online-pronunciations)
+  - [Other web addresses](#other-web-addresses)
+  - [Making sounds smaller](#making-sounds-smaller)
 - [Character Components](#character-components)
 
 ## Dictionary Tools
 
-**Dictionary Tools** makes MDX and MDD files, takes existing ones apart so you can edit them, repairs damaged ones, and saves a dictionary's online pronunciations on your computer.
+**Dictionary Tools** makes MDX and MDD files, takes existing ones apart so you can edit them, repairs damaged ones, saves a dictionary's online pronunciations on your computer, and makes sound files smaller.
 
 <p align="center"><img src="docs/screenshots/tools.png" width="720" alt="The Dictionary Tools tab"></p>
 
@@ -49,17 +51,38 @@ Extract the damaged file to a project. Entries or resources that cannot be read 
 
 ### Downloading online pronunciations
 
-Some dictionaries do not contain their pronunciations: the sound buttons play them from the publisher's website. MDict-RT stays offline, so those buttons stay silent. Dictionary Tools can download the sounds once and keep them beside the dictionary, so they play offline. Downloaded sounds play whether or not the internet is allowed.
+Some dictionaries do not contain their pronunciations: the sound buttons play them from the publisher's website. MDict-RT stays offline, so those buttons stay silent. Dictionary Tools can download the sounds once and keep them beside the dictionary, so they play offline.
 
-1. In **Open a dictionary file**, choose the dictionary's `.mdx` file. When it plays sounds from a website, an **Online pronunciations** box appears, with how many sounds there are and where they come from. Dictionaries without online sounds do not show it.
+1. In **Open a dictionary file**, choose the dictionary's `.mdx` file. When it uses a website, an **Online content** box appears. Its **Pronunciations** part says how many sounds there are and where they come from. Dictionaries that use no website do not show the box.
 2. Choose a work folder, then **Download sounds**. This is the only time Dictionary Tools connects to the internet, and it needs no setting. The sounds are collected in the work folder first, so a stopped or cancelled download continues where it left off when you start it again.
 3. When the download is done, the sounds are saved as an extra MDD file beside the dictionary, such as `Sample Dictionary of English 3rd.1.mdd`, and the dictionaries are reloaded. The sound buttons then play from that file.
 
 - The sounds are kept as MP3 files. Where the website has the same sound as MP3 and as a larger WAV file, the MP3 is downloaded.
 - A few sounds may no longer be on the website. They are listed in `missing.txt` in the work folder. Downloading again later retries any that failed because of a network problem.
-- Large dictionaries have many sounds. Sample Dictionary of English 3rd has about 93,000 (about 2 GB), which takes a while; the download is kept slow enough not to overload the website.
+- Large dictionaries have many sounds. Sample Dictionary of English 3rd has about 93,000 (about 2 GB), which takes a while; the download is kept slow enough not to overload the website. Afterwards you can [make them smaller](#making-sounds-smaller).
 - Copy the MDD file along with the dictionary to use the sounds in the phone app or the web version.
 - The sounds belong to their publisher. Download them only for your own use.
+
+### Other web addresses
+
+The **Online content** box also lists the entries' other web addresses: links to web pages, and pictures, stylesheets, scripts, or fonts loaded from a website. For each one it says how many entries use it, names one of them, and suggests a fix:
+
+- **Links to web pages** do nothing, because MDict-RT stays offline. The rest of the entry works, so there is nothing to fix.
+- **Pictures, stylesheets, scripts, and fonts** do not load. To fix them, save the files into the dictionary: extract the dictionary and its `.mdd`, put the files in the project's resource folder, replace the web addresses in the source text with the file names, and build both again.
+
+### Making sounds smaller
+
+Pronunciations are often stored at a much higher quality than spoken words need. **Make sounds smaller** encodes them again as MP3 at a lower bitrate, keeping stereo sounds stereo and mono sounds mono. This can make an `.mdd` full of sounds several times smaller. For example, the Sample Dictionary of English sounds, at 160 kbps, shrink from about 2 GB to about 600 MB at 48 kbps.
+
+1. In **Open a dictionary file**, choose the `.mdd` file and a work folder. When the file has MP3 or WAV sounds, a **Make sounds smaller** box appears.
+2. Choose the quality: **Smallest file** (32 kbps), **Small file** (48 kbps, the default), or **Clearer sound** (64 kbps). Then choose **Make sounds smaller**.
+3. The new file is made in a folder named after it in the work folder, such as `Sample Dictionary of English 3rd.1-smaller`. Your file is not changed.
+4. To use the new file, close MDict-RT, replace the dictionary's `.mdd` with it, and open MDict-RT again.
+
+- A stereo sound shares the bitrate between its two channels, so for stereo sounds choose 48 or 64 kbps.
+- Sounds that are already small, or that cannot be read, are kept as they are. Other files in the `.mdd`, such as pictures and styles, are copied unchanged.
+- While it works, the work folder needs room for the sounds taken out of the file plus the new file. That space is freed when it is done.
+- It uses all of the computer's processor cores, and takes a few minutes for tens of thousands of sounds.
 
 Supported: sounds written in the entries as web addresses (for example `sound://https://…/word.mp3`), and the sound buttons of Sample Dictionary of English and Example dictionaries, whose scripts build the address.
 

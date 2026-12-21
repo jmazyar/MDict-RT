@@ -65,7 +65,6 @@
   const copySelection = document.getElementById("definition-copy");
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
-  const settingsOnlineSounds = document.getElementById("settings-online-sounds");
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
   const systemMenu = () => mobile && !web;
   // The newest selected text, here or in an entry. Android's "Look up" uses it, because
@@ -106,7 +105,7 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, online_sounds: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false };
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
   const dictionaryFilename = file => filename(file).replace(/\.mdx$/i, "");
@@ -123,7 +122,6 @@
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
-      online_sounds: value?.online_sounds === true,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
@@ -292,7 +290,10 @@
     }
   }
 
+  // Only the newest open counts, when a reload overlaps one the user started.
+  let openRequest = 0;
   async function openLibrary(source) {
+    const request = ++openRequest;
     const files = Array.isArray(source) ? source : null;
     const folder = files ? "Selected files" : source;
     ++lookupRequest;
@@ -305,7 +306,9 @@
     setStatus("Loading dictionaries…");
     showMessage("Loading dictionaries…", "Large dictionaries can take a few seconds to index.");
     try {
-      library = files ? await call("open_files", { paths: files }) : await call("open_folder", { path: folder });
+      const loaded = files ? await call("open_files", { paths: files }) : await call("open_folder", { path: folder });
+      if (request !== openRequest) return;
+      library = loaded;
       currentFolder = folder;
       currentSource = source;
       folderLabel.textContent = mobile ? "On this device" : files?.length === 1 ? files[0] : folder;
@@ -348,14 +351,17 @@
       }
       updateSuggestions();
     } catch (error) {
+      if (request !== openRequest) return;
       library = previousLibrary;
       updateSuggestions();
       setStatus("");
       showMessage("Could not open the dictionaries", String(error), true);
     } finally {
-      setChoosing(false);
-      aboutButton.disabled = false;
-      placeLibraryControls();
+      if (request === openRequest) {
+        setChoosing(false);
+        aboutButton.disabled = false;
+        placeLibraryControls();
+      }
     }
   }
 
@@ -373,7 +379,7 @@
       );
       return;
     }
-    const lines = library.dictionaries.map(d => `• ${d.title} (${d.entries.toLocaleString()} entries)`);
+    const lines = library.dictionaries.filter(shown).map(d => `• ${d.title} (${d.entries.toLocaleString()} entries)`);
     const missing = library.missing_resources ?? [];
     if (missing.length) {
       lines.push(`No .mdd files were selected for ${missing.join(", ")}. If you have them, add them now for images and sounds. Your browser can only read the files you select.`);
@@ -425,7 +431,7 @@
     if (hidden) option.dataset.hidden = "true";
     else delete option.dataset.hidden;
     option.classList.toggle("hidden-dictionary", hidden);
-    option.text = option.dataset.title + (hidden ? " (hidden)" : "");
+    option.text = option.dataset.name + (hidden ? " (hidden)" : "");
   }
 
   function moveDictionary(delta) {
@@ -1065,13 +1071,6 @@
         bounds.top + parseFloat(style.paddingTop) + value.y,
         frame
       );
-    } else if (type === "online-sound" && typeof value?.path === "string" && typeof value?.url === "string"
-        && value.path.length <= 8192 && value.url.length <= 8192) {
-      // A sound the dictionary plays from a website: the downloaded copy, or the website
-      // itself only when the setting allows the internet.
-      const path = safeDecode(value.path).replaceAll("\\", "/").replace(/^\/+/, "");
-      const online = appearance.online_sounds && /^https?:\/\//i.test(value.url) ? value.url : null;
-      playSound(resourceUrl(dictId, path), () => web.getResource(dictId, path), online);
     } else if (typeof value === "string" && value.length <= 8192) {
       if (type === "lookup") lookup(safeDecode(value));
       if (type === "sound") {
@@ -1113,25 +1112,16 @@
 
   // Only the newest sound plays, even when an earlier one finishes loading later.
   let playRequest = 0;
-  async function playSound(url, read, online = null) {
+  // A sound that is missing or cannot be played is skipped silently.
+  async function playSound(url, read) {
     const request = ++playRequest;
     try {
       audio.pause();
-      let source;
-      try {
-        source = await audioBlobUrl(url, read);
-      } catch (error) {
-        if (!online) throw error;
-        source = online;
-      }
+      const source = await audioBlobUrl(url, read);
       if (request !== playRequest) return;
       audio.src = source;
       await audio.play();
-    } catch (error) {
-      if (request === playRequest && error?.name !== "AbortError") {
-        setStatus("This sound could not be played (missing file or unsupported format).");
-      }
-    }
+    } catch {}
   }
 
   function resourceUrl(dictId, path) {
@@ -1327,7 +1317,7 @@
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" || event.code === "NumpadEnter") {
       event.preventDefault();
-      searchForm.requestSubmit();
+      search();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
       moveSelection(1);
@@ -1343,10 +1333,14 @@
     if (event.altKey && event.key === "ArrowLeft") goHistory(-1);
     if (event.altKey && event.key === "ArrowRight") goHistory(1);
   });
-  searchForm.addEventListener("submit", event => {
-    event.preventDefault();
+  // Called directly for Enter: requestSubmit() needs iOS 16.
+  function search() {
     if (mobile && input.value.trim()) input.blur();
     lookup(input.value);
+  }
+  searchForm.addEventListener("submit", event => {
+    event.preventDefault();
+    search();
   });
   document.getElementById("dict-clear").addEventListener("click", () => {
     clearSearch();
@@ -1376,10 +1370,12 @@
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
-    settingsOnlineSounds.checked = appearance.online_sounds;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary => {
-      const option = Object.assign(new Option(dictionary.title, dictionary.file), { title: dictionary.file });
+      // Listed by filename; the title and the full path show on hover.
+      const name = dictionaryFilename(dictionary.file);
+      const option = Object.assign(new Option(name, dictionary.file), { title: `${dictionary.title}\n${dictionary.file}` });
+      option.dataset.name = name;
       option.dataset.title = dictionary.title;
       markHidden(option, !shown(dictionary));
       return option;
@@ -1416,7 +1412,8 @@
         const count = dictionaries.get(b.value).entries - dictionaries.get(a.value).entries;
         return sort.endsWith("-desc") ? -count : count;
       }
-      return sort === "title-desc" ? compareNames(b.text, a.text) : compareNames(a.text, b.text);
+      const titles = compareNames(a.dataset.title, b.dataset.title);
+      return sort === "title-desc" ? -titles : titles;
     });
     orderList.replaceChildren(...options);
     orderList.value = selected;
@@ -1432,7 +1429,6 @@
       text_size: Number(settingsTextSize.value),
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
-      online_sounds: settingsOnlineSounds.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });
@@ -1482,11 +1478,15 @@
     // Asked together, so startup does not wait for one answer after another.
     const appearance = call("get_appearance").catch(() => null);
     const savedFolder = call("saved_folder").catch(() => null);
-    mobile = await mobileApp;
+    const savedFiles = Promise.resolve(mobileApp).catch(() => false)
+      .then(isMobile => isMobile || web ? [] : call("saved_files")).catch(() => []);
+    mobile = await Promise.resolve(mobileApp).catch(() => false);
     applyAppearance(await appearance);
     if (mobile && !web) chooseFilesButton.hidden = true;
-    const savedFiles = mobile || web ? [] : await call("saved_files");
-    const saved = savedFiles.length ? savedFiles : await savedFolder;
+    // Words typed while the dictionaries load are looked up when they are ready.
+    if (!mobile) input.focus();
+    const files = await savedFiles;
+    const saved = files.length ? files : await savedFolder;
     if (saved) {
       await openLibrary(saved);
     } else {

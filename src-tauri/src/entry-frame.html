@@ -19,13 +19,12 @@
   (() => {
     const send = (type, value) => parent.postMessage({ type, value }, "*");
 
-    // Some dictionaries play their sounds from a website. The frame has no internet access:
-    // the page plays the copy downloaded with Dictionary Tools, stored as online/<server>/<path>.
-    // The page plays it from the website only when the Online pronunciations setting is on.
+    // Some dictionaries play their sounds from a website. The viewer never goes online:
+    // it plays the copy downloaded with Dictionary Tools, stored as online/<server>/<path>.
     const onlineSound = address => {
       const url = String(address).trim().replace(/^sound:\/\//i, "");
       const found = /^https?:\/\/([a-z0-9.-]+)(?::\d+)?(\/[^?#]*\.(?:mp3|wav|ogg|oga|m4a|aac|spx))(?:[?#].*)?$/i.exec(url);
-      return found && { path: `online/${found[1].toLowerCase()}${found[2]}`, url };
+      return found && `online/${found[1].toLowerCase()}${found[2]}`;
     };
     const requested = new WeakMap();
     const media = element => element instanceof HTMLMediaElement || element instanceof HTMLSourceElement;
@@ -67,7 +66,7 @@
       const path = requested.get(this) ?? requested.get(source)
         ?? onlineSound(this.getAttribute("src") ?? "") ?? onlineSound(source?.getAttribute("src") ?? "");
       if (!path) return play.call(this);
-      send("online-sound", path);
+      send("sound", path);
       return Promise.resolve();
     };
     let nativeMenu = false;
@@ -86,13 +85,10 @@
       if ([13, 15, 18, 22].includes(size)) document.body.style.zoom = size / 15;
     });
 
-    // Entry scripts can click a contents link while the document is still parsing.
-    document.addEventListener("click", event => {
-      const link = event.target.closest?.("a[href]");
-      if (!link || event.defaultPrevented) return;
-      const href = link.getAttribute("href").trim();
+    // Follows an address the way MDict does. Returns false for one to load as usual.
+    const follow = address => {
+      const href = String(address ?? "").trim();
       const lower = href.toLowerCase();
-      event.preventDefault();
       // Legacy dictionaries use javascript: links for UI controls, which some browsers
       // ignore in sandboxed frames. Run the code as an inline script instead.
       if (lower.startsWith("javascript:")) {
@@ -103,12 +99,11 @@
         } catch {}
         document.head.append(script);
         script.remove();
-        return;
+        return true;
       }
-
       const online = onlineSound(href);
       if (online) {
-        send("online-sound", online);
+        send("sound", online);
       } else if (lower.startsWith("sound://")) {
         send("sound", href.slice(8));
       } else if (lower.startsWith("entry://") || lower.startsWith("bword://")) {
@@ -120,7 +115,28 @@
         }
       } else if (href.startsWith("#")) {
         openAnchor(href.slice(1));
+      } else {
+        // Websites stay closed: the viewer is offline.
+        return /^[a-z][a-z0-9+.-]*:/i.test(href);
       }
+      return true;
+    };
+    // Scripts that open an entry with location.href = "entry://…" are served with
+    // __mdictHref and __mdictGo in its place (protocol.rs redirect_navigation).
+    Object.defineProperty(window, "__mdictHref", {
+      get: () => location.href,
+      set: value => { if (!follow(value)) location.href = value; },
+    });
+    window.__mdictGo = value => { if (!follow(value)) location.assign(value); };
+    const open = window.open;
+    window.open = (url, ...rest) => follow(url) ? null : open.call(window, url, ...rest);
+
+    // Entry scripts can click a contents link while the document is still parsing.
+    document.addEventListener("click", event => {
+      const link = event.target.closest?.("a[href]");
+      if (!link || event.defaultPrevented) return;
+      event.preventDefault();
+      follow(link.getAttribute("href"));
     });
 
     // Tapping a word looks it up, unless the tap belongs to the entry itself:

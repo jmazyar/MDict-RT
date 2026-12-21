@@ -27,13 +27,23 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 # Unpacks the Character Components table. Tauri already uses it for the page files.
 brotli = { version = "9", default-features = false, features = ["std"] }
-# Downloads a dictionary's online sounds (Dictionary Tools). Tauri already includes reqwest;
-# the system's own TLS keeps the app small.
-reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn"] }
+# Downloads a dictionary's online sounds (Dictionary Tools); reqwest is set per system below.
 tokio = { version = "1", features = ["time"] }
+# Make sounds smaller (Dictionary Tools): reads MP3 and WAV, and encodes MP3 with LAME, which
+# is built from its bundled C source (LGPL).
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "wav", "pcm"] }
+mp3lame-encoder = "0.3"
+
+# Windows and macOS have their own TLS, which keeps the app small.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["native-tls-no-alpn"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-ksni"] }
+# Linux TLS in Rust with ring, so the app does not need the system's OpenSSL (libssl) to start.
+# Certificates come from the system (rustls-platform-verifier).
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-plugin-mdict-folder = { path = "mobile-folder" }
@@ -56,12 +66,22 @@ strip = "symbols"
 # blocks, decoding text, and Speex audio stay optimised for size and speed together.
 [profile.release.package.miniz_oxide]
 opt-level = "s"
+# flate2 unpacks with zlib-rs.
+[profile.release.package.zlib-rs]
+opt-level = "s"
 [profile.release.package.lzokay-native]
 opt-level = "s"
 [profile.release.package.encoding_rs]
 opt-level = "s"
 [profile.release.package.oxideav-speex]
 opt-level = "s"
+# Make sounds smaller decodes and encodes tens of thousands of sounds (desktop only).
+[profile.release.package.symphonia-bundle-mp3]
+opt-level = "s"
+[profile.release.package.symphonia-core]
+opt-level = "s"
+[profile.release.package.mp3lame-sys]
+opt-level = 2
 
 # build.rs compresses the character table at brotli's highest level, which is slow without
 # optimisation; the app itself only uses brotli's decoder.
