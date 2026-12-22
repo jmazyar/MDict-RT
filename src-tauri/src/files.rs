@@ -219,11 +219,11 @@ mod tests {
         let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = opened.clone();
         let source = disk.clone();
-        let open: Opener = Box::new(move |id| {
+        let opener: Opener = Box::new(move |id| {
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             File::open(source.join(id))
         });
-        let folder = Folder::new(root.clone(), files.iter().map(|path| (path.to_string(), path.to_string())), open);
+        let folder = Folder::new(root.clone(), files.iter().map(|path| (path.to_string(), path.to_string())), opener);
         assert_eq!(folder.root(), root.as_path());
         assert_eq!(folder.first_dictionary(), Some(root.join("English/Fruits.mdx").as_path()));
         link(folder);
