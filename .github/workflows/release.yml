@@ -273,6 +273,7 @@ jobs:
           key: playwright-1.49.1-${{ runner.os }}
 
       - name: Install the browsers
+        id: browsers
         run: |
           pip install playwright==1.49.1
           python -m playwright install --with-deps chromium firefox webkit
@@ -288,8 +289,10 @@ jobs:
           done
           exit "$status"
 
+      # Also after failed browser tests, so the pictures show what went wrong; not when an
+      # earlier step failed and the browsers were never installed.
       - name: Take the README screenshots
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
         working-directory: dev/tests
         run: python screenshots.py "$RUNNER_TEMP/screenshots"
 
@@ -334,9 +337,11 @@ jobs:
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
 
+  # The builds start once the tests have passed, or right away when the tests are not ticked:
+  # a build of code that fails its tests would be thrown away.
   desktop:
-    needs: plan
-    if: needs.plan.outputs.desktop != '[]'
+    needs: [plan, checks]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && needs.plan.outputs.desktop != '[]' }}
     name: Build ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -441,8 +446,8 @@ jobs:
           compression-level: 0
 
   android:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.selected), 'android')
+    needs: [plan, checks]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && contains(fromJSON(needs.plan.outputs.selected), 'android') }}
     name: Android APKs
     runs-on: ubuntu-latest
     steps:
@@ -535,8 +540,8 @@ jobs:
           compression-level: 0
 
   ios:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.selected), 'ios')
+    needs: [plan, checks]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && contains(fromJSON(needs.plan.outputs.selected), 'ios') }}
     name: iOS builds
     runs-on: macos-15
     steps:
@@ -598,8 +603,8 @@ jobs:
           compression-level: 0
 
   web:
-    needs: plan
-    if: contains(fromJSON(needs.plan.outputs.selected), 'web')
+    needs: [plan, checks]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && contains(fromJSON(needs.plan.outputs.selected), 'web') }}
     name: Web package
     runs-on: ubuntu-latest
     steps:

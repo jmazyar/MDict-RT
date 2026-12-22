@@ -389,6 +389,9 @@ async fn download(source: PathBuf, destination: PathBuf, progress: Channel<Progr
     let online = project.join("resources").join("online");
     // Linux uses rustls with ring (see Cargo.toml); installing it again later does nothing.
     #[cfg(target_os = "linux")]
+    // Deprecated only because ring has no post-quantum key exchange; aws-lc-rs would add a
+    // heavy C build, which downloading sound files does not need.
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let client = reqwest::Client::builder()
         .user_agent(concat!("MDict-RT/", env!("CARGO_PKG_VERSION")))

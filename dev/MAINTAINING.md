@@ -30,7 +30,7 @@ Releases are started by hand only; pushing a tag does not start a build. Open **
 
 | Option | What it does |
 | --- | --- |
-| **Run the tests** | The **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. Always on for **Publish release**, which creates the release only when the tests and all selected builds pass. |
+| **Run the tests** | The **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. Always on for **Publish release**, which creates the release only when the tests and all selected builds pass. The platform builds start only after the tests pass; when the tests fail, no platform is built. Untick it to start the builds right away. |
 | **Update README screenshots** | Also runs the tests, takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. With **Publish release**, the README pictures then show the version being published. |
 
 The screenshots are also kept with every run that tests, as the **screenshots** artifact. Rust and Gradle build caches make repeated runs faster.

@@ -206,8 +206,11 @@ mod tests {
         use crate::mdict::test_writer::{build, Options};
         let mdx = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Fruits" };
         let mdd = Options { utf16: true, ..mdx };
-        std::fs::write(disk.join("English/Fruits.mdx"), build(&[("apple", b"<b>apple</b>" as &[u8])], &mdx)).unwrap();
-        std::fs::write(disk.join("English/Fruits.mdd"), build(&[(r"\a.png", b"image" as &[u8])], &mdd)).unwrap();
+        // The test writer puts the keys in two blocks, so each file has two.
+        let entries: [(&str, &[u8]); 2] = [("apple", b"<b>apple</b>"), ("pear", b"<b>pear</b>")];
+        let resources: [(&str, &[u8]); 2] = [(r"\a.png", b"image"), (r"\b.png", b"image")];
+        std::fs::write(disk.join("English/Fruits.mdx"), build(&entries, &mdx)).unwrap();
+        std::fs::write(disk.join("English/Fruits.mdd"), build(&resources, &mdd)).unwrap();
         std::fs::write(disk.join("English/Fruits.css"), b".a {}").unwrap();
 
         // The folder exists only as a listing; its files are opened by id, here from `disk`.
@@ -216,14 +219,12 @@ mod tests {
         let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let count = opened.clone();
         let source = disk.clone();
-        let folder = Folder::new(
-            root.clone(),
-            files.iter().map(|path| (path.to_string(), path.to_string())),
-            Box::new(move |id| {
-                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                File::open(source.join(id))
-            }),
-        );
+        let open: Opener = Box::new(move |id| {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            File::open(source.join(id))
+        });
+        let folder = Folder::new(root.clone(), files.iter().map(|path| (path.to_string(), path.to_string())), open);
+        assert_eq!(folder.root(), root.as_path());
         assert_eq!(folder.first_dictionary(), Some(root.join("English/Fruits.mdx").as_path()));
         link(folder);
 
@@ -243,6 +244,10 @@ mod tests {
         assert_eq!(info.dictionaries.len(), 1);
         assert_eq!(info.dictionaries[0].resource_files, 1);
         assert!(opened.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        drop(library);
+        // Once another library opens, this folder is no longer read through its opener.
+        keep_only(None);
+        assert!(!is_dir(&root));
         std::fs::remove_dir_all(disk).unwrap();
     }
 }

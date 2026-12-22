@@ -151,7 +151,7 @@ mod tests {
         assert!(imported.is_dir());
         let legacy = root.join("dictionaries");
         fs::create_dir(&legacy).unwrap();
-        remove_copies(&root, Some(&imported));
+        remove_copies(&root, Some(imported.as_path()));
         assert!(imported.is_dir() && !legacy.exists());
         remove_copies(&root, None);
         assert!(!imported.exists());
