@@ -3,7 +3,10 @@ mod archive_tools;
 mod audio;
 #[cfg(desktop)]
 mod character_components;
+mod files;
 mod library;
+#[cfg(mobile)]
+mod linked_folder;
 mod mdict;
 #[cfg(any(mobile, test))]
 mod mobile_import;
@@ -131,24 +134,24 @@ async fn external_word(_app: AppHandle) -> Option<String> {
     }
 }
 
+#[cfg(desktop)]
+type ChosenFolder = String;
+/// On phones, the folder to open, or an offer to copy a folder that cannot be read where it is.
+#[cfg(mobile)]
+type ChosenFolder = linked_folder::Choice;
+
 /// Shows a folder picker and returns the chosen path.
 #[tauri::command]
 async fn choose_folder(
     _app: AppHandle,
     _storage: State<'_, PortableStorage>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<ChosenFolder>, String> {
     #[cfg(mobile)]
     {
         let root = _storage.directory.clone();
-        let current = saved_folder(_storage);
-        tauri::async_runtime::spawn_blocking(move || {
-            mobile_import::import(&root, current.as_deref(), |destination| {
-                tauri_plugin_mdict_folder::copy_selected(&_app, destination)
-            })
-            .map(|path| path.map(|path| path.to_string_lossy().into_owned()))
-        })
-        .await
-        .map_err(|error| error.to_string())?
+        tauri::async_runtime::spawn_blocking(move || linked_folder::choose(&_app, &root))
+            .await
+            .map_err(|error| error.to_string())?
     }
     #[cfg(desktop)]
     {
@@ -164,6 +167,28 @@ async fn choose_folder(
             .and_then(|path| path.into_path().ok())
             .map(|path| path.to_string_lossy().into_owned()))
     }
+}
+
+/// Copies the folder chosen last into the app's storage, when the user agreed to a copy.
+#[cfg(mobile)]
+#[tauri::command]
+async fn copy_chosen_folder(app: AppHandle, storage: State<'_, PortableStorage>) -> Result<Option<String>, String> {
+    let root = storage.directory.clone();
+    let current = saved_folder(storage);
+    tauri::async_runtime::spawn_blocking(move || linked_folder::copy(&app, &root, current.as_deref()))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Phones: whether the folder changed since the library opened from its saved listing. The
+/// page then opens the library again.
+#[cfg(mobile)]
+#[tauri::command]
+async fn check_linked_folder(app: AppHandle, storage: State<'_, PortableStorage>) -> Result<bool, String> {
+    let directory = storage.directory.clone();
+    tauri::async_runtime::spawn_blocking(move || linked_folder::check(&app, &directory))
+        .await
+        .map_err(|error| error.to_string())
 }
 
 /// Shows a picker for individual dictionaries and returns the chosen paths.
@@ -201,6 +226,13 @@ struct OpenFolderResponse {
     library: LibraryInfo,
     dictionary_order: Vec<String>,
     hidden_dictionaries: Vec<String>,
+    /// The folder that was opened. On iOS it can differ from the one asked for, when the
+    /// folder was moved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder: Option<String>,
+    /// Phones: the name of a folder read where it is.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    folder_name: Option<String>,
 }
 
 /// The dictionaries hidden in Settings for this library, hidden in `library` too.
@@ -214,18 +246,33 @@ fn hide_saved(storage: &PortableStorage, key: &str, library: &Library) -> Vec<St
 /// Loads every dictionary in `path` and remembers the folder for next time.
 #[tauri::command]
 async fn open_folder(
+    _app: AppHandle,
     storage: State<'_, PortableStorage>,
     path: String,
 ) -> Result<OpenFolderResponse, String> {
-    let folder = PathBuf::from(&path);
-    #[cfg(mobile)]
-    if !mobile_import::is_library(&storage.directory, &folder) {
-        return Err("Choose a dictionary folder to open it on this device.".into());
-    }
     let generation = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
-    let loaded = tauri::async_runtime::spawn_blocking(move || Library::load(&folder))
+    #[cfg(desktop)]
+    let (loaded, path, folder_name) = {
+        let folder = PathBuf::from(&path);
+        let loaded = tauri::async_runtime::spawn_blocking(move || Library::load(&folder))
+            .await
+            .map_err(|e| e.to_string())??;
+        (loaded, path, None)
+    };
+    // The chosen folder is read where it is, or from a copy (linked_folder.rs).
+    #[cfg(mobile)]
+    let (loaded, opening) = {
+        let app = _app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let storage = app.state::<PortableStorage>();
+            let opening = linked_folder::prepare(&app, &storage, &path)?;
+            Library::load(&opening.folder).map(|loaded| (loaded, opening))
+        })
         .await
-        .map_err(|e| e.to_string())??;
+        .map_err(|e| e.to_string())??
+    };
+    #[cfg(mobile)]
+    let (path, folder_name) = (opening.folder.to_string_lossy().into_owned(), linked_folder::name(&opening));
     if OPENED.load(Ordering::SeqCst) != generation {
         return Err(SUPERSEDED.into());
     }
@@ -234,10 +281,20 @@ async fn open_folder(
     if library_info.dictionaries.is_empty() {
         return Err(format!("No readable dictionaries in the selected folder. {}", library_info.errors.join("\n")));
     }
-    let dictionary_order = storage.remember(&order_key(&path), Some(path.clone()), Vec::new())?;
+    #[cfg(mobile)]
+    let previous = linked_folder::remember(&storage, &opening);
+    let remembered = storage.remember(&order_key(&path), Some(path.clone()), Vec::new());
+    #[cfg(mobile)]
+    if let Err(error) = &remembered {
+        linked_folder::forget(&storage, previous);
+        return Err(error.clone());
+    }
+    let dictionary_order = remembered?;
     let hidden_dictionaries = hide_saved(&storage, &order_key(&path), &loaded);
     store_library(loaded, generation)?;
-    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
+    #[cfg(mobile)]
+    linked_folder::clean_up(_app, storage.directory.clone(), opening, previous);
+    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries, folder: Some(path), folder_name })
 }
 
 /// Loads the chosen `.mdx` files with the resources beside them, and remembers them for next time.
@@ -261,7 +318,7 @@ async fn open_files(
     let dictionary_order = storage.remember("Selected files", folder, paths)?;
     let hidden_dictionaries = hide_saved(&storage, "Selected files", &loaded);
     store_library(loaded, generation)?;
-    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries })
+    Ok(OpenFolderResponse { library: library_info, dictionary_order, hidden_dictionaries, folder: None, folder_name: None })
 }
 
 #[tauri::command]
@@ -518,8 +575,12 @@ pub fn run() {
                 let directory = app.path().app_data_dir()?;
                 let mut storage = PortableStorage::open(directory.clone())?;
                 let settings = storage.settings.get_mut().unwrap_or_else(|e| e.into_inner());
-                settings.folder = mobile_import::restore(&directory, settings.folder.as_deref())
-                    .map(|path| path.to_string_lossy().into_owned());
+                // A folder read where it is is checked when it opens; a copy is checked here.
+                if !settings.linked.as_ref().is_some_and(|linked| settings.folder.as_ref() == Some(&linked.path)) {
+                    settings.linked = None;
+                    settings.folder = mobile_import::restore(&directory, settings.folder.as_deref())
+                        .map(|path| path.to_string_lossy().into_owned());
+                }
                 app.manage(storage);
                 tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?.build()?;
             }
@@ -570,6 +631,10 @@ pub fn run() {
             #[cfg(mobile)]
             selection_changed,
             choose_folder,
+            #[cfg(mobile)]
+            copy_chosen_folder,
+            #[cfg(mobile)]
+            check_linked_folder,
             open_folder,
             #[cfg(desktop)]
             saved_files,

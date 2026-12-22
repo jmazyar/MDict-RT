@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 /// How deep sub-folders are searched for `.mdx` files.
-const MAX_SCAN_DEPTH: usize = 6;
+pub(crate) const MAX_SCAN_DEPTH: usize = 6;
 /// How many dictionaries are read at once.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 const MAX_LOAD_THREADS: usize = 2;
@@ -23,15 +23,14 @@ pub(crate) fn matching_icon(dictionary: &Path) -> Option<PathBuf> {
     let parent = dictionary.parent()?;
     let stem = dictionary.file_stem()?.to_str()?;
     let filename = dictionary.file_name()?.to_str()?;
-    std::fs::read_dir(parent).ok()?.flatten().filter_map(|entry| {
-        let path = entry.path();
+    crate::files::children(parent).into_iter().filter_map(|(path, _)| {
         let icon_stem = path.file_stem()?.to_str()?;
         let extension = path.extension()?.to_str()?;
         let name_rank = if icon_stem.eq_ignore_ascii_case(stem) { 0 }
             else if icon_stem.eq_ignore_ascii_case(filename) { 1 }
             else { return None };
         let format_rank = ICON_FORMATS.iter().position(|format| extension.eq_ignore_ascii_case(format))?;
-        path.is_file().then_some((name_rank, format_rank, path))
+        crate::files::is_file(&path).then_some((name_rank, format_rank, path))
     }).min().map(|(_, _, path)| path)
 }
 
@@ -129,9 +128,11 @@ impl Resources {
             }
         }
         let mut paths = HashMap::with_capacity(mdds.iter().map(|mdd| mdd.keys.len()).sum());
-        for (m, mdd) in mdds.iter().enumerate() {
-            for (k, key) in mdd.keys.iter().enumerate() {
-                paths.entry(normalize_resource(&key.text)).or_insert((m as u32, k as u32));
+        for (m, mdd) in mdds.iter_mut().enumerate() {
+            for (k, key) in mdd.keys.iter_mut().enumerate() {
+                // Resources are found through `paths` from here on, so their names are freed.
+                let name = std::mem::take(&mut key.text);
+                paths.entry(normalize_resource(&name)).or_insert((m as u32, k as u32));
             }
         }
         Self { mdds, paths }
@@ -252,7 +253,7 @@ impl Dictionary {
         if let Some(bytes) = self
             .local_resource(relative)
             .or_else(|| self.versioned_stylesheet(relative))
-            .and_then(|path| std::fs::read(path).ok())
+            .and_then(|path| crate::files::read(&path).ok())
         {
             return Some(bytes);
         }
@@ -271,8 +272,12 @@ impl Dictionary {
         if relative.is_empty() || !path.components().all(|part| matches!(part, Component::Normal(_))) {
             return None;
         }
+        // Dictionary files are read through the reader, never sent whole to a page.
+        if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mdx") || ext.eq_ignore_ascii_case("mdd")) {
+            return None;
+        }
         let path = self.dir.join(path);
-        path.is_file().then_some(path)
+        crate::files::is_file(&path).then_some(path)
     }
 
     fn versioned_stylesheet(&self, relative: &str) -> Option<PathBuf> {
@@ -292,7 +297,7 @@ impl Dictionary {
             return None;
         }
         let stylesheet = self.path.with_extension("css");
-        stylesheet.is_file().then_some(stylesheet)
+        crate::files::is_file(&stylesheet).then_some(stylesheet)
     }
 
     fn icon(&self) -> Option<String> {
@@ -311,11 +316,11 @@ impl Dictionary {
 pub(crate) fn find_resource_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
     let stem = stem.to_lowercase();
     let mut found: Vec<(u32, PathBuf)> = Vec::new();
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().to_lowercase();
+    for (path, is_dir) in crate::files::children(dir) {
+        if is_dir {
+            continue;
+        }
+        let Some(name) = path.file_name().map(|name| name.to_string_lossy().to_lowercase()) else { continue };
         let Some(base) = name.strip_suffix(".mdd") else { continue };
         let order = if base == stem {
             Some(0)
@@ -326,8 +331,7 @@ pub(crate) fn find_resource_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
                 .map(|number| number.saturating_add(1))
         };
         if let Some(order) = order {
-            let path = entry.path();
-            if path.is_file() {
+            if crate::files::is_file(&path) {
                 found.push((order, path));
             }
         }
@@ -337,10 +341,8 @@ pub(crate) fn find_resource_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
 }
 
 pub(crate) fn find_dictionary_files(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    for (path, is_dir) in crate::files::children(dir) {
+        if is_dir {
             if depth < MAX_SCAN_DEPTH {
                 find_dictionary_files(&path, depth + 1, out);
             }
@@ -361,7 +363,7 @@ fn escape(text: &str) -> String {
 
 impl Library {
     pub fn load(folder: &Path) -> Result<Self, String> {
-        if !folder.is_dir() {
+        if !crate::files::is_dir(folder) {
             return Err(format!("Folder not found: {}", folder.display()));
         }
         let mut files = Vec::new();

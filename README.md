@@ -30,6 +30,7 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
 <p align="center">
   <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
   <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
+  <img src="docs/screenshots/phone-dictionaries.png" width="200" alt="The dictionaries with the word, by folder, on a phone">
 </p>
 
 </details>
@@ -84,7 +85,8 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Clicking into the search box lets you edit the word as usual.
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
-- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- A word you type while the dictionaries are still loading is looked up as soon as they are ready.
+- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names inside their folders, as **Settings › Order and visibility** does; click a folder to fold it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as the main entry links in Specimen. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
@@ -103,14 +105,18 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
-- **Dictionaries → Order and visibility:** dictionaries are listed by filename (hover for the title). Move them up or down, or sort them by title, filename, folder, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
+- **Dictionaries → Order and visibility:** dictionaries are listed by filename (hover for the title). With **Show folders** on (the default), they are listed under the name of the folder they are in; a folder that holds just one dictionary and is named after it, such as `SD10.2020/SD10.2020.mdx`, counts as part of the folder above it. Turn it off for a plain list of filenames. Move dictionaries up or down, or sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
 
 ## Phones
 
 **Opening dictionaries:** tap **Choose folder…** and pick the folder with your dictionaries.
-- The app copies the dictionaries in it into its own storage, so they work offline and stay fast. Each folder that holds an `.mdx` file is copied with its companion files and subfolders. Other files are left out, so you can pick a large folder such as Download.
-- If there are no dictionaries, or not enough free space, the app tells you before copying anything. On iPhone, files stored only in iCloud Drive are downloaded first.
-- Your original folder is not changed. To pick up changes to it, choose it again.
+- The app reads the dictionaries where they are, so they take no extra space. It only reads the folder: nothing in it is changed. **Settings** shows the folder's name.
+- Dictionaries you add, replace or delete in the folder are picked up the next time the app starts. On Android the app opens right away with the dictionaries it had last time, then checks the folder and reloads once if anything changed.
+- You can pick a large folder such as Download: the app only looks at the folders that hold an `.mdx` file, with their companion files and subfolders. Files with names it cannot use are skipped.
+- On iPhone, dictionaries stored only in iCloud Drive are downloaded to the phone first. Files that cannot be downloaded at the moment, for example without a connection, are left out until the next start.
+- If the folder is moved, renamed or removed, or the app may no longer read it, the app says so: choose the folder again.
+- Some folders, such as ones in cloud storage on Android, cannot be read where they are. The app then asks whether to copy the dictionaries into its own storage, and how much space that needs. A copy does not follow changes to the folder: choose the folder again to copy new dictionaries. The copy is deleted when you choose another folder.
+- **Updating from an earlier version:** earlier versions always kept a copy of your dictionaries. The app goes on using that copy until you choose your folder once more; from then on it reads the folder itself and deletes the old copy, which frees the space.
 
 **Looking up words from other apps:**
 - On Android, select text in any app and choose **MDict-RT**, or share text to **MDict-RT**.
@@ -118,10 +124,10 @@ Your dictionaries are read where they are, and reopened the next time you start 
 
 **Inside the app:**
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
-- Tap **Word index** or **Definitions** to switch views, and use **Jump to dictionary** to go to another dictionary's definition.
+- Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition; the one you are reading has a ✓.
 - Scrolling down a definition hides the search bar so you can read. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
-**Back:** the Android back gesture closes Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
+**Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
 
 Character Components and Dictionary Tools are only in the desktop app.
 

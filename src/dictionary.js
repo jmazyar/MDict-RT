@@ -28,7 +28,10 @@
   const chooseButton = document.getElementById("choose-folder");
   const showIndex = document.getElementById("show-word-index");
   const showDefinitions = document.getElementById("show-mobile-definitions");
-  const mobileJump = document.getElementById("mobile-dictionary-jump");
+  // Phones jump between dictionaries from a sheet that slides up from the bottom.
+  const sheetButton = document.getElementById("mobile-dictionary-sheet");
+  const sheet = document.getElementById("dictionary-sheet");
+  const sheetList = document.getElementById("dictionary-sheet-list");
   let mobile = false;
   const aboutButton = document.getElementById("about-dictionaries");
   const settingsButton = document.getElementById("open-settings");
@@ -105,7 +108,8 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true };
+  const orderFolders = document.getElementById("dictionary-order-folders");
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
   const dictionaryFilename = file => filename(file).replace(/\.mdx$/i, "");
@@ -122,6 +126,7 @@
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
+      group_folders: value?.group_folders !== false,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
@@ -129,6 +134,7 @@
       updateDefinitionLabel(page);
       sendAppearance(page.frame);
     }
+    if (jumps.length) renderJumpTree(jumpList, index => jumps[index].go());
     if (library) fillIndexDictionaries();
   }
 
@@ -218,6 +224,8 @@
   // Returning false leaves the app on Android and does nothing on iOS.
   window.mdictBack = () => {
     if (!selectionMenu.hidden) closeSelectionMenu();
+    else if (copyDialog.open) copyDialog.close();
+    else if (sheet.open) sheet.close();
     else if (settingsDialog.open) settingsDialog.close();
     else if (showingAbout) {
       if (historyIndex >= 0) goHistory(0);
@@ -269,6 +277,20 @@
   }
 
   // Desktop returns an array of paths for individual files. Everything else is one name.
+  // Phones read the chosen folder where it is. A folder that cannot be read that way, such
+  // as one in cloud storage, is copied into the app, but only if the user agrees.
+  const copyDialog = document.getElementById("copy-dialog");
+  function askToCopy({ name, size }) {
+    const megabytes = Math.max(1, Math.ceil((size || 0) / 1e6)).toLocaleString();
+    document.getElementById("copy-message").textContent =
+      `MDict-RT cannot read the dictionaries in “${name}” where they are, for example because the folder ` +
+      `is in cloud storage. It can copy them into its own storage instead${size ? `, which needs ${megabytes} MB` : ""}. ` +
+      "The copy does not change when the folder does: choose the folder again to copy new dictionaries.";
+    copyDialog.returnValue = "";
+    copyDialog.showModal();
+    return new Promise(resolve => copyDialog.addEventListener("close", () => resolve(copyDialog.returnValue === "copy"), { once: true }));
+  }
+
   async function chooseLibrary(command) {
     if (chooseButton.disabled) return;
     if (settingsDialog.open) settingsDialog.close();
@@ -276,10 +298,14 @@
     const previousStatus = statusElement.textContent;
     const previousDetails = statusElement.title;
     try {
-      if (mobile || web) {
-        setStatus("Loading dictionaries…", web ? "" : "Copying a large folder may take a while.");
+      if (mobile || web) setStatus("Loading dictionaries…");
+      let source = await call(command);
+      if (source?.copy) {
+        setStatus(previousStatus, previousDetails);
+        if (!await askToCopy(source)) return;
+        setStatus("Copying dictionaries…", "Copying a large folder may take a while.");
+        source = await call("copy_chosen_folder");
       }
-      const source = await call(command);
       if (source?.length) await openLibrary(source);
       else setStatus(previousStatus, previousDetails);
     } catch (error) {
@@ -292,8 +318,11 @@
 
   // Only the newest open counts, when a reload overlaps one the user started.
   let openRequest = 0;
+  // From the start until the saved library has opened, or there is none.
+  let loadingLibrary = true;
   async function openLibrary(source) {
     const request = ++openRequest;
+    loadingLibrary = true;
     const files = Array.isArray(source) ? source : null;
     const folder = files ? "Selected files" : source;
     ++lookupRequest;
@@ -309,13 +338,15 @@
       const loaded = files ? await call("open_files", { paths: files }) : await call("open_folder", { path: folder });
       if (request !== openRequest) return;
       library = loaded;
-      currentFolder = folder;
-      currentSource = source;
-      folderLabel.textContent = mobile ? "On this device" : files?.length === 1 ? files[0] : folder;
-      folderLabel.title = mobile ? "" : files?.join("\n") ?? folder;
+      // A phone folder can open from another path, after it was moved or renamed.
+      currentFolder = files ? folder : loaded.folder ?? folder;
+      currentSource = files ? source : currentFolder;
+      folderLabel.textContent = mobile && !web ? loaded.folder_name || "On this device" : files?.length === 1 ? files[0] : currentFolder;
+      folderLabel.title = mobile && !web ? "" : files?.join("\n") ?? currentFolder;
       audio.pause();
       for (const url of blobUrls.values()) url.then(URL.revokeObjectURL, () => {});
       blobUrls.clear();
+      findListingFolders(library.dictionaries, files ? null : currentFolder);
       applyDictionaryOrder(library.dictionary_order);
       hiddenFiles = new Set(library.hidden_dictionaries ?? []);
       indexFilter = null;
@@ -339,7 +370,7 @@
       if (!count) {
         showMessage(
           "No dictionaries found",
-          [mobile && !web ? "The copied folder contains no readable .mdx dictionaries." : `No .mdx files were found in “${folder}” or its sub-folders.`, ...library.errors],
+          [mobile && !web ? "The folder contains no readable .mdx dictionaries." : `No .mdx files were found in “${folder}” or its sub-folders.`, ...library.errors],
           true
         );
       } else if (showingAbout) {
@@ -358,6 +389,7 @@
       showMessage("Could not open the dictionaries", String(error), true);
     } finally {
       if (request === openRequest) {
+        loadingLibrary = false;
         setChoosing(false);
         aboutButton.disabled = false;
         placeLibraryControls();
@@ -412,10 +444,68 @@
     updateSuggestions();
   });
 
+  // The folder each dictionary is listed under, relative to the opened folder. A folder named
+  // after the one dictionary it holds (SD10.2020/SD10.2020.mdx) is that dictionary's own
+  // folder, so the dictionary is listed with the folder above it.
+  let listingFolders = new Map();
+  const normalPath = path => path.replaceAll("\\", "/").replace(/\/+$/, "");
+  const parentPath = path => path.includes("/") ? path.replace(/\/+[^/]*$/, "") : "";
+
+  function findListingFolders(dictionaries, root) {
+    const top = root ? normalPath(root) : null;
+    const inside = dir => !top || dir.startsWith(`${top}/`);
+    // A folder's dictionaries come with paths inside it; individual files with full paths.
+    const full = file => top ? `${top}/${normalPath(file)}` : normalPath(file);
+    // Dictionaries in each folder, sub-folders included.
+    const counts = new Map();
+    for (const { file } of dictionaries) {
+      for (let dir = parentPath(full(file)); dir && dir !== top && inside(dir);) {
+        counts.set(dir, (counts.get(dir) ?? 0) + 1);
+        const up = parentPath(dir);
+        if (up === dir) break;
+        dir = up;
+      }
+    }
+    listingFolders = new Map(dictionaries.map(({ file }) => {
+      let dir = parentPath(full(file));
+      if (dir !== top && counts.get(dir) === 1 && filename(dir).toLowerCase() === dictionaryFilename(file).toLowerCase()) {
+        dir = parentPath(dir);
+      }
+      const label = top && dir === top ? filename(top) : top && inside(dir) ? dir.slice(top.length + 1) : filename(dir);
+      return [file, { dir, label }];
+    }));
+  }
+
+  // Folder by folder, then by filename: the default order.
+  const compareByFolder = (a, b) =>
+    comparePaths(listingFolders.get(a)?.dir ?? "", listingFolders.get(b)?.dir ?? "")
+    || compareNames(filename(a), filename(b));
+
   function applyDictionaryOrder(files) {
     const ranks = new Map(files.map((file, index) => [file, index]));
     const rank = dictionary => ranks.get(dictionary.file) ?? files.length;
-    library.dictionaries.sort((a, b) => rank(a) - rank(b) || comparePaths(a.file, b.file));
+    library.dictionaries.sort((a, b) => rank(a) - rank(b) || compareByFolder(a.file, b.file));
+  }
+
+  // Settings lists the dictionaries under a heading for each folder they come from, in their
+  // order: a dictionary moved among another folder's gets a heading of its own.
+  function groupOrderList() {
+    const selected = orderList.value;
+    const options = [...orderList.options];
+    const labels = options.map(option => listingFolders.get(option.value)?.label ?? "");
+    if (!orderFolders.checked || new Set(labels).size < 2) {
+      orderList.replaceChildren(...options);
+    } else {
+      const groups = [];
+      options.forEach((option, index) => {
+        if (index === 0 || labels[index] !== labels[index - 1]) {
+          groups.push(Object.assign(document.createElement("optgroup"), { label: labels[index] }));
+        }
+        groups.at(-1).append(option);
+      });
+      orderList.replaceChildren(...groups);
+    }
+    orderList.value = selected;
   }
 
   function updateOrderButtons() {
@@ -438,8 +528,10 @@
     const option = orderList.selectedOptions[0];
     const neighbor = orderList.options[orderList.selectedIndex + delta];
     if (!option || !neighbor) return;
-    orderList.insertBefore(delta < 0 ? option : neighbor, delta < 0 ? neighbor : option);
+    if (delta < 0) neighbor.before(option);
+    else neighbor.after(option);
     option.selected = true;
+    groupOrderList();
     orderSort.value = "";
     updateOrderButtons();
   }
@@ -809,7 +901,10 @@
     word = word.trim();
     if (!word) return;
     if (!library) {
-      showMessage("No dictionaries loaded", "Choose your .mdx files, or the folder that contains them, first.", true);
+      // Words typed while the dictionaries load are looked up when they are ready.
+      if (!loadingLibrary) {
+        showMessage("No dictionaries loaded", "Choose your .mdx files, or the folder that contains them, first.", true);
+      }
       return;
     }
     showingAbout = false;
@@ -869,6 +964,62 @@
 
   // -------------------------------------------------------------- rendering
 
+  // The dictionaries with the current word, for the jump list and the phone sheet.
+  const jumps = [];
+  // Folders folded in the jump list stay folded for the next word.
+  const foldedFolders = new Set();
+
+  // The jump list as a tree: a folder for each folder of dictionaries with the word, holding
+  // their filenames, as Settings lists them. One folder, or Show folders off, gives a plain list.
+  function renderJumpTree(container, pick, current = -1) {
+    const groups = new Map();
+    jumps.forEach((jump, index) => {
+      const folder = appearance.group_folders ? listingFolders.get(jump.file)?.label ?? "" : "";
+      if (!groups.has(folder)) groups.set(folder, []);
+      groups.get(folder).push(index);
+    });
+    const item = index => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = jumps[index].name;
+      button.title = jumps[index].file;
+      if (index === current) button.setAttribute("aria-current", "true");
+      button.addEventListener("click", () => pick(index));
+      return button;
+    };
+    if (groups.size < 2) {
+      container.replaceChildren(...jumps.map((_, index) => item(index)));
+      return;
+    }
+    container.replaceChildren(...[...groups].map(([folder, indexes]) => {
+      const node = document.createElement("details");
+      node.className = "jump-folder";
+      node.open = !foldedFolders.has(folder) || indexes.includes(current);
+      const summary = document.createElement("summary");
+      const count = document.createElement("span");
+      count.className = "jump-count";
+      count.textContent = String(indexes.length);
+      summary.append(folder, count);
+      node.append(summary, ...indexes.map(item));
+      node.addEventListener("toggle", () => {
+        if (node.open) foldedFolders.delete(folder);
+        else foldedFolders.add(folder);
+      });
+      return node;
+    }));
+  }
+
+  // The dictionary being read: the last one whose section starts above the top of the view.
+  function readingIndex() {
+    if (!definitions.getClientRects().length) return -1;
+    const top = definitions.getBoundingClientRect().top + 40;
+    let reading = 0;
+    pageSections.forEach((page, index) => {
+      if (page.section.getBoundingClientRect().top <= top) reading = index;
+    });
+    return reading;
+  }
+
   function showDictionaryJumps(visible) {
     dictionaryJumps.hidden = dictionariesDivider.hidden = !visible;
     dictionaryBody.classList.toggle("has-dictionary-jumps", visible);
@@ -883,8 +1034,9 @@
     currentPage = null;
     expandButton.disabled = collapseButton.disabled = true;
     jumpList.replaceChildren();
-    mobileJump.replaceChildren(new Option("Jump to dictionary…", ""));
-    mobileJump.hidden = true;
+    jumps.length = 0;
+    sheetButton.hidden = true;
+    if (sheet.open) sheet.close();
     showDictionaryJumps(false);
   }
 
@@ -995,20 +1147,20 @@
         }
       });
 
-      const jump = document.createElement("button");
-      jump.type = "button";
-      jump.textContent = dictionaryFilename(dictionary.file);
-      jump.title = dictionary.file;
-      jump.addEventListener("click", () => {
-        openSection(page);
-        header.focus({ preventScroll: true });
-        section.scrollIntoView({ block: "start" });
+      jumps.push({
+        name: dictionaryFilename(dictionary.file),
+        file: dictionary.file,
+        go() {
+          openSection(page);
+          header.focus({ preventScroll: true });
+          section.scrollIntoView({ block: "start" });
+        },
       });
-      jumpList.appendChild(jump);
-      if (mobile) {
-        mobileJump.add(new Option(jump.textContent, String(jumpList.children.length - 1)));
-        mobileJump.hidden = false;
-      }
+    }
+    renderJumpTree(jumpList, index => jumps[index].go());
+    if (mobile) {
+      sheetButton.textContent = `Dictionaries (${jumps.length})`;
+      sheetButton.hidden = false;
     }
   }
 
@@ -1225,7 +1377,7 @@
   lookupSelection.addEventListener("click", () => {
     const word = selectedText;
     closeSelectionMenu();
-    input.focus();
+    if (!mobile) input.focus();
     lookup(word);
   });
   selectAllText.addEventListener("click", () => {
@@ -1356,11 +1508,18 @@
     showMobileIndex(true);
   });
   showDefinitions.addEventListener("click", () => showMobileIndex(false));
-  mobileJump.addEventListener("change", () => {
-    if (mobileJump.value === "") return;
-    showMobileIndex(false);
-    jumpList.children[Number(mobileJump.value)]?.click();
-    mobileJump.value = "";
+  sheetButton.addEventListener("click", () => {
+    renderJumpTree(sheetList, index => {
+      sheet.close();
+      showMobileIndex(false);
+      jumps[index].go();
+    }, readingIndex());
+    sheet.showModal();
+    sheetList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
+  });
+  // A tap above the sheet closes it.
+  sheet.addEventListener("click", event => {
+    if (event.clientY < sheet.getBoundingClientRect().top) sheet.close();
   });
   chooseButton.addEventListener("click", () => chooseLibrary("choose_folder"));
   chooseFilesButton.addEventListener("click", () => chooseLibrary("choose_files"));
@@ -1370,6 +1529,7 @@
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
+    orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary => {
       // Listed by filename; the title and the full path show on hover.
@@ -1381,14 +1541,19 @@
       return option;
     }));
     const files = [...orderList.options].map(option => option.value);
-    orderSort.value = files.every((file, index) => index === 0 || comparePaths(files[index - 1], file) <= 0)
+    orderSort.value = files.every((file, index) => index === 0 || compareByFolder(files[index - 1], file) <= 0)
       ? "path" : "";
+    groupOrderList();
     orderList.selectedIndex = 0;
     updateOrderButtons();
     settingsDialog.returnValue = "";
     settingsDialog.showModal();
   });
   orderList.addEventListener("change", updateOrderButtons);
+  orderFolders.addEventListener("change", () => {
+    groupOrderList();
+    updateOrderButtons();
+  });
   moveUpButton.addEventListener("click", () => moveDictionary(-1));
   moveDownButton.addEventListener("click", () => moveDictionary(1));
   hideButton.addEventListener("click", () => {
@@ -1403,7 +1568,7 @@
     const selected = orderList.value;
     const dictionaries = new Map(library.dictionaries.map(item => [item.file, item]));
     const options = [...orderList.options].sort((a, b) => {
-      if (sort === "path") return comparePaths(a.value, b.value);
+      if (sort === "path") return compareByFolder(a.value, b.value);
       if (sort.startsWith("filename")) {
         const direction = sort.endsWith("-desc") ? -1 : 1;
         return direction * compareNames(filename(a.value), filename(b.value));
@@ -1417,6 +1582,7 @@
     });
     orderList.replaceChildren(...options);
     orderList.value = selected;
+    groupOrderList();
     updateOrderButtons();
   });
   settingsDialog.addEventListener("close", async () => {
@@ -1429,6 +1595,7 @@
       text_size: Number(settingsTextSize.value),
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
+      group_folders: orderFolders.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });
@@ -1437,13 +1604,16 @@
       return;
     }
     applyAppearance(next);
-    if (!folder || !library || currentFolder !== folder) return;
+    const opened = library;
+    if (!folder || !opened || currentFolder !== folder) return;
     const hiddenChanged = hidden.length !== hiddenFiles.size || hidden.some(file => !hiddenFiles.has(file));
     if (hiddenChanged) {
       hiddenFiles = new Set(hidden);
       await call("set_hidden_dictionaries", {
         ids: library.dictionaries.filter(dictionary => !shown(dictionary)).map(dictionary => dictionary.id),
       }).catch(error => setStatus(String(error)));
+      // Another library may have opened meanwhile.
+      if (library !== opened) return;
       groupPath = [];
       wordPaths.clear();
       topGroups.clear();
@@ -1478,18 +1648,27 @@
     // Asked together, so startup does not wait for one answer after another.
     const appearance = call("get_appearance").catch(() => null);
     const savedFolder = call("saved_folder").catch(() => null);
-    const savedFiles = Promise.resolve(mobileApp).catch(() => false)
-      .then(isMobile => isMobile || web ? [] : call("saved_files")).catch(() => []);
+    // Phones have no saved files: the command fails there, and the answer is not used.
+    const savedFiles = web ? Promise.resolve([]) : call("saved_files").catch(() => []);
     mobile = await Promise.resolve(mobileApp).catch(() => false);
     applyAppearance(await appearance);
     if (mobile && !web) chooseFilesButton.hidden = true;
     // Words typed while the dictionaries load are looked up when they are ready.
     if (!mobile) input.focus();
-    const files = await savedFiles;
+    const files = mobile ? [] : await savedFiles;
     const saved = files.length ? files : await savedFolder;
     if (saved) {
       await openLibrary(saved);
+      // Android starts from the folder's saved listing, then lists it again: dictionaries
+      // added or removed since then are picked up by opening the library once more.
+      if (mobile && !web && library) {
+        const opened = openRequest;
+        call("check_linked_folder").then(changed => {
+          if (changed && opened === openRequest) openLibrary(currentFolder);
+        }, () => {});
+      }
     } else {
+      loadingLibrary = false;
       placeLibraryControls();
       aboutButton.disabled = false;
       showWelcome();

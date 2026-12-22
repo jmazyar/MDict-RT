@@ -1,0 +1,248 @@
+//! Reads dictionary folders and files. On Android, a folder chosen on the device is read where
+//! it is, through Android's document access: its files are listed once and placed under a
+//! path in the app's storage that does not exist on disk, and each file is opened through
+//! Android when it is read. Every other path is read from the disk as usual.
+
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) use linked::{keep_only, link, Folder, Opener};
+
+/// Files read whole, such as a stylesheet beside a dictionary, are at most this large.
+const MAX_READ: u64 = 256 * 1024 * 1024;
+
+pub(crate) fn open(path: &Path) -> io::Result<File> {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(path) {
+        return folder.open(path);
+    }
+    File::open(path)
+}
+
+pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(path) {
+        return folder.read(path);
+    }
+    read_file(open(path)?)
+}
+
+fn read_file(file: File) -> io::Result<Vec<u8>> {
+    let len = file.metadata()?.len();
+    if len > MAX_READ {
+        return Err(io::Error::other("the file is too large"));
+    }
+    let mut bytes = Vec::with_capacity(len as usize);
+    file.take(MAX_READ).read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
+pub(crate) fn is_file(path: &Path) -> bool {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(path) {
+        return folder.files.contains_key(path);
+    }
+    path.is_file()
+}
+
+pub(crate) fn is_dir(path: &Path) -> bool {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(path) {
+        return folder.dirs.contains_key(path);
+    }
+    path.is_dir()
+}
+
+/// The files and folders in `dir`, each with whether it is a folder.
+pub(crate) fn children(dir: &Path) -> Vec<(PathBuf, bool)> {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(dir) {
+        let children = folder.dirs.get(dir).map(Vec::as_slice).unwrap_or_default();
+        return children.iter().map(|path| (path.clone(), folder.dirs.contains_key(path))).collect();
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    entries.flatten().map(|entry| {
+        let path = entry.path();
+        // The listing knows the type, except for a link, which is followed.
+        let is_dir = match entry.file_type() {
+            Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+            _ => path.is_dir(),
+        };
+        (path, is_dir)
+    }).collect()
+}
+
+#[cfg(any(target_os = "android", test))]
+mod linked {
+    use std::collections::{HashMap, HashSet};
+    use std::fs::File;
+    use std::io;
+    use std::path::{Component, Path, PathBuf};
+    use std::sync::{Arc, Mutex, RwLock};
+
+    /// Small files, such as stylesheets and scripts, are kept after the first read, so a page
+    /// does not ask Android for them each time.
+    const CACHED_SIZE: u64 = 1024 * 1024;
+
+    /// Opens a file of the folder by its document id.
+    pub(crate) type Opener = Box<dyn Fn(&str) -> io::Result<File> + Send + Sync>;
+
+    pub(crate) struct Folder {
+        root: PathBuf,
+        /// Each file's document id.
+        pub(super) files: HashMap<PathBuf, String>,
+        /// Each folder's files and folders.
+        pub(super) dirs: HashMap<PathBuf, Vec<PathBuf>>,
+        open: Opener,
+        small: Mutex<HashMap<PathBuf, Arc<Vec<u8>>>>,
+    }
+
+    /// The folders read through Android. A library that is being replaced keeps reading
+    /// its own folder until the new one is ready.
+    static FOLDERS: RwLock<Vec<Arc<Folder>>> = RwLock::new(Vec::new());
+
+    impl Folder {
+        /// A folder at `root` with these files: (path inside the folder, with `/` between
+        /// folder names, and document id).
+        pub(crate) fn new(root: PathBuf, files: impl IntoIterator<Item = (String, String)>, open: Opener) -> Self {
+            let mut folder = Self {
+                root: root.clone(),
+                files: HashMap::new(),
+                dirs: HashMap::new(),
+                open,
+                small: Mutex::new(HashMap::new()),
+            };
+            folder.dirs.insert(root.clone(), Vec::new());
+            let mut listed = HashSet::new();
+            for (relative, id) in files {
+                let relative = Path::new(&relative);
+                if relative.as_os_str().is_empty()
+                    || !relative.components().all(|part| matches!(part, Component::Normal(_)))
+                {
+                    continue;
+                }
+                let path = root.join(relative);
+                if folder.files.contains_key(&path) || folder.dirs.contains_key(&path) {
+                    continue;
+                }
+                folder.files.insert(path.clone(), id);
+                let mut child = path;
+                while let Some(parent) = child.parent().map(Path::to_path_buf) {
+                    if listed.insert(child.clone()) {
+                        folder.dirs.entry(parent.clone()).or_default().push(child);
+                    }
+                    if parent == root {
+                        break;
+                    }
+                    child = parent;
+                }
+            }
+            folder
+        }
+
+        pub(crate) fn open(&self, path: &Path) -> io::Result<File> {
+            match self.files.get(path) {
+                Some(id) => (self.open)(id),
+                None => Err(io::ErrorKind::NotFound.into()),
+            }
+        }
+
+        pub(super) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
+            if let Some(bytes) = self.small.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
+                return Ok(bytes.to_vec());
+            }
+            let bytes = super::read_file(self.open(path)?)?;
+            if bytes.len() as u64 <= CACHED_SIZE {
+                self.small.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), Arc::new(bytes.clone()));
+            }
+            Ok(bytes)
+        }
+
+        pub(crate) fn root(&self) -> &Path {
+            &self.root
+        }
+
+        /// The first dictionary in the folder, to check that it can be read where it is.
+        pub(crate) fn first_dictionary(&self) -> Option<&Path> {
+            let mut dictionaries: Vec<&PathBuf> = self.files.keys()
+                .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mdx")))
+                .collect();
+            dictionaries.sort();
+            dictionaries.first().map(|path| path.as_path())
+        }
+    }
+
+    /// Reads `folder` through its opener from now on, in place of an earlier listing of the
+    /// same folder.
+    pub(crate) fn link(folder: Folder) {
+        let mut folders = FOLDERS.write().unwrap_or_else(|e| e.into_inner());
+        folders.retain(|old| old.root != folder.root);
+        folders.push(Arc::new(folder));
+    }
+
+    /// After a library opened: forgets the folders of earlier libraries.
+    pub(crate) fn keep_only(root: Option<&Path>) {
+        FOLDERS.write().unwrap_or_else(|e| e.into_inner()).retain(|folder| Some(folder.root.as_path()) == root);
+    }
+
+    pub(super) fn under(path: &Path) -> Option<Arc<Folder>> {
+        let folders = FOLDERS.read().unwrap_or_else(|e| e.into_inner());
+        folders.iter().rev().find(|folder| path.starts_with(&folder.root)).cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_linked_folder_is_read_through_its_opener() {
+        let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let disk = std::env::temp_dir().join(format!("mdict-linked-{}-{id}", std::process::id()));
+        std::fs::create_dir_all(disk.join("English")).unwrap();
+        use crate::mdict::test_writer::{build, Options};
+        let mdx = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Fruits" };
+        let mdd = Options { utf16: true, ..mdx };
+        std::fs::write(disk.join("English/Fruits.mdx"), build(&[("apple", b"<b>apple</b>" as &[u8])], &mdx)).unwrap();
+        std::fs::write(disk.join("English/Fruits.mdd"), build(&[(r"\a.png", b"image" as &[u8])], &mdd)).unwrap();
+        std::fs::write(disk.join("English/Fruits.css"), b".a {}").unwrap();
+
+        // The folder exists only as a listing; its files are opened by id, here from `disk`.
+        let root = disk.join("linked/Dictionaries");
+        let files = ["English/Fruits.mdx", "English/Fruits.mdd", "English/Fruits.css", "../outside", "/absolute"];
+        let opened = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = opened.clone();
+        let source = disk.clone();
+        let folder = Folder::new(
+            root.clone(),
+            files.iter().map(|path| (path.to_string(), path.to_string())),
+            Box::new(move |id| {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                File::open(source.join(id))
+            }),
+        );
+        assert_eq!(folder.first_dictionary(), Some(root.join("English/Fruits.mdx").as_path()));
+        link(folder);
+
+        assert!(is_dir(&root) && is_dir(&root.join("English")));
+        assert!(is_file(&root.join("English/Fruits.css")) && !is_file(&root.join("English")));
+        assert!(!is_file(&root.join("outside")) && !root.exists());
+        assert_eq!(children(&root), vec![(root.join("English"), true)]);
+        assert_eq!(children(&root.join("English")).len(), 3);
+        assert_eq!(read(&root.join("English/Fruits.css")).unwrap(), b".a {}");
+        let opens = opened.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(read(&root.join("English/Fruits.css")).unwrap(), b".a {}");
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), opens, "kept after the first read");
+        assert!(open(&root.join("English/Missing.css")).is_err());
+
+        let library = crate::library::Library::load(&root).unwrap();
+        let info = library.info();
+        assert_eq!(info.dictionaries.len(), 1);
+        assert_eq!(info.dictionaries[0].resource_files, 1);
+        assert!(opened.load(std::sync::atomic::Ordering::SeqCst) >= 2);
+        std::fs::remove_dir_all(disk).unwrap();
+    }
+}

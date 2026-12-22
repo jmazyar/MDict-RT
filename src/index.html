@@ -58,7 +58,7 @@
             <button id="show-mobile-search" class="mobile-search-reveal" type="button">Search</button>
             <button id="show-word-index" type="button" aria-pressed="false">Word index</button>
             <button id="show-mobile-definitions" type="button" aria-pressed="true">Definitions</button>
-            <select id="mobile-dictionary-jump" aria-label="Jump to dictionary" hidden></select>
+            <button id="mobile-dictionary-sheet" type="button" aria-haspopup="dialog" hidden>Dictionaries</button>
           </div>
           <div id="word-index" class="word-index">
             <div id="index-tools" class="index-tools" hidden>
@@ -247,6 +247,20 @@
         </form>
       </section>
     </main>
+    <dialog id="copy-dialog" class="settings-dialog copy-dialog" aria-labelledby="copy-heading">
+      <form method="dialog">
+        <h2 id="copy-heading">Copy the dictionaries?</h2>
+        <p id="copy-message"></p>
+        <div class="settings-footer">
+          <button value="cancel">Cancel</button>
+          <button value="copy" class="primary">Copy</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="dictionary-sheet" class="dictionary-sheet" aria-labelledby="dictionary-sheet-heading">
+      <h2 id="dictionary-sheet-heading">Dictionaries</h2>
+      <div id="dictionary-sheet-list"></div>
+    </dialog>
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
       <form method="dialog">
         <h2 id="settings-heading">Settings</h2>
@@ -298,6 +312,10 @@
             </div>
             <fieldset id="dictionary-order-settings" class="settings-row dictionary-order">
               <legend>Order and visibility</legend>
+              <div class="dictionary-order-folders">
+                <label for="dictionary-order-folders">Show folders</label>
+                <input id="dictionary-order-folders" type="checkbox" role="switch" />
+              </div>
               <select id="dictionary-order-list" aria-label="Dictionary order" size="6"></select>
               <div class="dictionary-order-actions">
                 <button id="dictionary-order-up" type="button">Move up</button>

@@ -87,13 +87,23 @@ pub struct MdictFile {
     file: Mutex<Option<(File, u64)>>,
 }
 
+/// Opens a dictionary file. Android reads a folder chosen on the device where it is (files.rs).
+#[cfg(not(target_arch = "wasm32"))]
+fn open_source(path: &Path) -> std::io::Result<File> {
+    crate::files::open(path)
+}
+
 impl MdictFile {
     /// Opens an MDict file and reads its key index. Record data is read lazily.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: &Path, is_mdd: bool) -> Res<Self> {
-        let file = File::open(path).map_err(|e| format!("cannot open file: {e}"))?;
+        let file = open_source(path).map_err(|e| format!("cannot open file: {e}"))?;
         let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
-        Self::read_index(path.to_path_buf(), BufReader::new(file), file_len, is_mdd)
+        let mut reader = BufReader::new(file);
+        let archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
+        // Kept open for the records, so the first lookup does not open the file again.
+        *archive.file.lock().unwrap_or_else(|e| e.into_inner()) = Some((reader.into_inner(), file_len));
+        Ok(archive)
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -283,7 +293,7 @@ impl MdictFile {
         let raw = {
             let mut open = self.file.lock().unwrap_or_else(|e| e.into_inner());
             if open.is_none() {
-                let file = File::open(&self.source).map_err(|e| format!("cannot open file: {e}"))?;
+                let file = open_source(&self.source).map_err(|e| format!("cannot open file: {e}"))?;
                 let len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
                 *open = Some((file, len));
             }
@@ -353,7 +363,7 @@ fn read_legacy_index(
     }
     let mut pos = 0;
     let _num_key_blocks = read_number(&key_header, &mut pos, number_width)?;
-    let _num_entries = read_number(&key_header, &mut pos, number_width)?;
+    let num_entries = read_number(&key_header, &mut pos, number_width)?;
     if v2 {
         let _key_info_decompressed_size = read_number(&key_header, &mut pos, number_width)?;
     }
@@ -365,7 +375,8 @@ fn read_legacy_index(
         parse_key_block_info(&key_info, v2, encrypted, utf16, number_width)?;
 
     let key_data = read_vec(reader, at_most(key_blocks_size, MAX_KEY_DATA)?, file_len)?;
-    let mut keys = Vec::new();
+    // Each key takes at least two bytes, which bounds a count from a damaged header.
+    let mut keys = Vec::with_capacity((num_entries as usize).min(key_data.len() / 2));
     let mut pos = 0usize;
     let mut key_block_info = Vec::with_capacity(key_block_sizes.len());
     let mut key_total = 0;

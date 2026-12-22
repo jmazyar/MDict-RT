@@ -1,5 +1,6 @@
-//! Snapshot a selected mobile folder into private storage for seekable archive access.
-use crate::library::find_dictionary_files;
+//! Copies a chosen folder into the phone app's storage, for a folder that cannot be read where
+//! it is (linked_folder.rs), and only when the user agrees.
+use crate::library::MAX_SCAN_DEPTH;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -21,10 +22,18 @@ pub fn is_library(root: &Path, path: &Path) -> bool {
         && fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
+/// Whether the folder holds a dictionary, as deep as the library looks. Stops at the first.
 fn contains_dictionary(folder: &Path) -> bool {
-    let mut paths = Vec::new();
-    find_dictionary_files(folder, 0, &mut paths);
-    !paths.is_empty()
+    fn search(dir: &Path, depth: usize) -> bool {
+        crate::files::children(dir).into_iter().any(|(path, is_dir)| {
+            if is_dir {
+                depth < MAX_SCAN_DEPTH && search(&path, depth + 1)
+            } else {
+                path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mdx"))
+            }
+        })
+    }
+    search(folder, 0)
 }
 
 pub fn restore(root: &Path, saved: Option<&str>) -> Option<PathBuf> {
@@ -36,6 +45,20 @@ pub fn restore(root: &Path, saved: Option<&str>) -> Option<PathBuf> {
     // Older app versions imported individual file sets under this folder.
     let legacy = root.join("dictionaries");
     (is_library(root, &legacy) && contains_dictionary(&legacy)).then_some(legacy)
+}
+
+/// Deletes the copies made earlier, except `keep`: after a folder that is read where it is
+/// opens, or a newer copy.
+pub fn remove_copies(root: &Path, keep: Option<&Path>) {
+    // A copy being made now is left alone.
+    let Ok(_guard) = IMPORT.try_lock() else { return };
+    let Ok(entries) = fs::read_dir(root) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if Some(path.as_path()) != keep && is_library(root, &path) {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
 }
 
 pub fn import(
@@ -126,6 +149,12 @@ mod tests {
         assert_eq!(import(&root, imported.to_str(), |_| Ok(false)).unwrap(), None);
         assert!(!root.join("pending-folder").exists());
         assert!(imported.is_dir());
+        let legacy = root.join("dictionaries");
+        fs::create_dir(&legacy).unwrap();
+        remove_copies(&root, Some(&imported));
+        assert!(imported.is_dir() && !legacy.exists());
+        remove_copies(&root, None);
+        assert!(!imported.exists());
         fs::remove_dir_all(root).unwrap();
     }
 }

@@ -427,8 +427,11 @@ function loadFrameTemplate() {
   frameTemplate ||= fetch(new URL("./entry-frame.html", import.meta.url)).then(response => {
     if (!response.ok) throw new Error("Could not load the entry layout.");
     return response.text();
+  }).catch(error => {
+    // Tried again on the next entry.
+    frameTemplate = null;
+    throw error;
   });
-  frameTemplate.catch(() => { frameTemplate = null; });
   return frameTemplate;
 }
 loadFrameTemplate();

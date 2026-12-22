@@ -14,11 +14,13 @@ pub(crate) struct Appearance {
     pub(crate) show_filenames: bool,
     /// Tapping a word in a definition looks it up.
     pub(crate) tap_lookup: bool,
+    /// Settings lists the dictionaries under folder headings, or as plain filenames.
+    pub(crate) group_folders: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false }
+        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true }
     }
 }
 
@@ -35,6 +37,22 @@ pub(crate) struct Settings {
     /// Dictionaries hidden in Settings, by library like `dictionary_orders`.
     #[serde(default)]
     pub(crate) hidden_dictionaries: HashMap<String, Vec<String>>,
+    /// Phones: the chosen folder, read where it is, when `folder` is its path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) linked: Option<LinkedFolder>,
+}
+
+/// A folder the phone app reads where it is: through Android's document access, or through
+/// a bookmark on iOS that keeps access to the folder between starts.
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct LinkedFolder {
+    /// The Android folder address, or the iOS bookmark.
+    pub(crate) link: String,
+    /// Where the library is loaded from.
+    pub(crate) path: String,
+    /// The folder's name, shown in the app.
+    #[serde(default)]
+    pub(crate) name: String,
 }
 
 pub(crate) struct PortableStorage {

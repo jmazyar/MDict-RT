@@ -17,7 +17,7 @@ ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, l
 
 DICTIONARIES = [
     {"id": 0, "title": "Sample English Dictionary", "file": "English/Sample English.mdx", "entries": 48210, "resource_files": 1},
-    {"id": 1, "title": "Sample Thesaurus", "file": "English/Sample Thesaurus.mdx", "entries": 12034, "resource_files": 0},
+    {"id": 1, "title": "Sample Thesaurus", "file": "Thesaurus/Sample Thesaurus.mdx", "entries": 12034, "resource_files": 0},
     {"id": 2, "title": "Sample Word Origins", "file": "English/Sample Word Origins.mdx", "entries": 9120, "resource_files": 0},
 ]
 
@@ -161,6 +161,9 @@ def main():
         page.press("#dict-query", "Enter")
         page.wait_for_timeout(1500)
         save(page, "phone.png")
+        page.click("#mobile-dictionary-sheet")
+        page.wait_for_timeout(600)
+        save(page, "phone-dictionaries.png")
         page.close()
 
         page = open_page(mobile=True, dark=True)

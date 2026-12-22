@@ -488,6 +488,72 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .dictionary-jumps button:hover { background: var(--raised); }
 
+/* The jump list's folders, on the desktop and in the phone sheet. */
+.jump-folder summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+}
+.jump-folder summary::-webkit-details-marker { display: none; }
+.jump-folder summary::before { content: "▾"; font-size: 10px; transition: transform .15s; }
+.jump-folder:not([open]) summary::before { transform: rotate(-90deg); }
+.jump-count { margin-left: auto; font-weight: 400; }
+.dictionary-jumps .jump-folder > button { padding-left: 22px; }
+
+.dictionary-sheet {
+  inset: auto 0 0 0;
+  width: 100%;
+  max-width: none;
+  max-height: 70dvh;
+  margin: 0;
+  padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  border: 0;
+  border-radius: 16px 16px 0 0;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 -8px 30px rgba(15, 23, 42, .2);
+}
+.dictionary-sheet[open] { animation: sheet-up .18s ease-out; }
+@keyframes sheet-up { from { transform: translateY(100%); } }
+@media (prefers-reduced-motion: reduce) { .dictionary-sheet[open] { animation: none; } }
+.dictionary-sheet::backdrop { background: rgba(15, 23, 42, .4); }
+.dictionary-sheet::before {
+  content: "";
+  display: block;
+  width: 36px;
+  height: 4px;
+  margin: 0 auto 8px;
+  border-radius: 2px;
+  background: var(--border);
+}
+.dictionary-sheet h2 { margin: 0; padding: 4px 18px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.dictionary-sheet .jump-folder summary { padding: 10px 18px 4px; font-size: 13px; }
+#dictionary-sheet-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 18px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+}
+#dictionary-sheet-list .jump-folder > button { padding-left: 34px; }
+#dictionary-sheet-list button:active { background: var(--hover); }
+#dictionary-sheet-list button[aria-current="true"] { color: var(--accent); font-weight: 600; }
+#dictionary-sheet-list button[aria-current="true"]::after { content: "✓"; }
+
 .settings-dialog {
   background: var(--surface);
   max-height: calc(100dvh - 32px);
@@ -598,11 +664,14 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   overflow-y: auto;
 }
 #dictionary-order-list option { padding: 5px 8px; border-radius: 6px; }
+#dictionary-order-list optgroup { padding-top: 4px; font-size: 12px; font-weight: 600; font-style: normal; color: var(--muted); }
+#dictionary-order-list optgroup option { font-size: 14px; font-weight: 400; color: var(--text); }
 #dictionary-order-list option:checked {
   background: linear-gradient(var(--accent-soft), var(--accent-soft));
   color: var(--accent-soft-text);
 }
 .dictionary-order-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.dictionary-order-folders { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; }
 #dictionary-order-list option.hidden-dictionary { color: var(--secondary); font-style: italic; }
 .dictionary-order-actions select { flex: 1 1 200px; min-width: 0; }
 
@@ -618,6 +687,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   border-top: 1px solid var(--separator);
 }
 .settings-footer button { min-height: 36px; padding: 6px 16px; border-radius: 8px; cursor: pointer; }
+.copy-dialog p { margin: 10px 20px 0; line-height: 1.5; color: var(--muted); }
 
 .definition-menu {
   position: fixed;
@@ -840,7 +910,7 @@ body.mobile-app {
   padding: 5px 8px;
   border-bottom: 1px solid var(--border);
 }
-.mobile-dictionary-nav button, .mobile-dictionary-nav select {
+.mobile-dictionary-nav button {
   min-height: 36px;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -853,7 +923,7 @@ body.mobile-app {
   color: var(--accent-soft-text);
   border-color: var(--accent-border);
 }
-.mobile-dictionary-nav select { min-width: 0; max-width: 100%; flex: 1; }
+#mobile-dictionary-sheet { margin-left: auto; padding: 0 10px; }
 .mobile-app .word { min-height: 42px; }
 .mobile-app .definitions { padding: 12px 10px 28px; }
 .mobile-app .placeholder { margin: 28px auto; }

@@ -60,7 +60,7 @@ Some dictionaries do not contain their pronunciations: the sound buttons play th
 - The sounds are kept as MP3 files. Where the website has the same sound as MP3 and as a larger WAV file, the MP3 is downloaded.
 - A few sounds may no longer be on the website. They are listed in `missing.txt` in the work folder. Downloading again later retries any that failed because of a network problem.
 - Large dictionaries have many sounds. Sample Dictionary of English 3rd has about 93,000 (about 2 GB), which takes a while; the download is kept slow enough not to overload the website. Afterwards you can [make them smaller](#making-sounds-smaller).
-- Copy the MDD file along with the dictionary to use the sounds in the phone app or the web version.
+- To use the sounds on a phone, put the MDD file in your dictionary folder beside the dictionary: the phone app finds it the next time it starts. If the app keeps a copy of your folder, choose the folder again. In the web version, choose the MDD file along with the dictionary.
 - The sounds belong to their publisher. Download them only for your own use.
 
 ### Other web addresses
