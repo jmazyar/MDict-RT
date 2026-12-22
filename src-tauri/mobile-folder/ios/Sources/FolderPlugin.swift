@@ -294,7 +294,10 @@ class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegat
                     inCloud = true
                 }
                 let url = source.appendingPathComponent(name)
-                let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? attributes.fileSize
+                // A placeholder's own size is not the file's; only then is the size asked again.
+                let size = inCloud
+                    ? ((try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? attributes.fileSize)
+                    : attributes.fileSize
                 children.append((url: url, name: name, isFolder: false, size: Int64(size ?? 0), inCloud: inCloud))
             }
         }

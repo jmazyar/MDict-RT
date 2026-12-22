@@ -25,6 +25,8 @@
   let downloading = false;
   // Set by Cancel while the sound finder runs, before the download itself starts.
   let findingCancelled = false;
+  // Stops the sound finder while it runs.
+  let stopFinding = null;
 
   function setSoundsStatus(message, error = false) {
     soundsStatus.textContent = message;
@@ -116,15 +118,21 @@
     soundsProgress.removeAttribute("value");
     setSoundsStatus("Finding the sounds…");
     findingCancelled = false;
+    let unchecked = "";
     try {
       // Sound buttons whose script builds the address: the dictionary's own scripts are run
       // in the sound finder, which cannot connect anywhere, to learn the addresses.
       const buttons = await invoke("prepare_sound_finder", { source: soundsSource });
-      const found = buttons.length ? await findSounds(buttons) : [];
+      let found = [];
+      if (buttons.length && !findingCancelled) {
+        // Without them, the sounds written in the entries are still downloaded.
+        try { found = await findSounds(buttons); } catch (error) { unchecked = error instanceof Error ? error.message : String(error); }
+      }
       if (findingCancelled) throw new Error("Cancelled.");
       soundsProgress.removeAttribute("value");
       const result = await invoke("download_online_sounds", { source: soundsSource, destination, found, progress: channel });
       const notes = [];
+      if (unchecked) notes.push(`the sound buttons were left out: ${unchecked.replace(/\.$/, "")}`);
       if (result.missing) notes.push(`${result.missing.toLocaleString()} are no longer on the server (listed in missing.txt in the work folder)`);
       if (result.failed) notes.push(`${result.failed.toLocaleString()} could not be downloaded now; download again to retry them`);
       setSoundsStatus(`${result.saved.toLocaleString()} sounds saved to ${result.path}.` +
@@ -132,7 +140,8 @@
         (result.beside_dictionary ? "" : " The dictionary's folder could not be written: move this file next to the dictionary."));
       if (result.beside_dictionary) window.mdictReloadLibrary?.(soundsSource);
     } catch (error) {
-      setSoundsStatus(error instanceof Error ? error.message : String(error), true);
+      const message = error instanceof Error ? error.message : String(error);
+      setSoundsStatus(unchecked ? `${message} The sound buttons were left out: ${unchecked}` : message, true);
     } finally {
       downloading = false;
       soundsDownload.disabled = false;
@@ -238,13 +247,20 @@
       const urls = new Set();
       let next = 0;
       let timer;
+      let loads = 0;
       const finish = error => {
         clearTimeout(timer);
         removeEventListener("message", onMessage);
+        stopFinding = null;
         frame.remove();
         if (error) reject(error);
         else resolve([...urls]);
       };
+      stopFinding = () => finish();
+      // The finder loads once: a script that opens another page there is stopped.
+      frame.addEventListener("load", () => {
+        if (++loads > 1) finish(new Error("The dictionary's script tried to open a page."));
+      });
       const wait = message => {
         clearTimeout(timer);
         timer = setTimeout(() => finish(new Error(message)), 30000);
@@ -276,6 +292,7 @@
 
   soundsCancel.addEventListener("click", () => {
     findingCancelled = true;
+    stopFinding?.();
     setSoundsStatus("Stopping…");
     invoke("cancel_online_sounds").catch(() => {});
   });

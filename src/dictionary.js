@@ -1660,11 +1660,12 @@
     if (saved) {
       await openLibrary(saved);
       // Android starts from the folder's saved listing, then lists it again: dictionaries
-      // added or removed since then are picked up by opening the library once more.
-      if (mobile && !web && library) {
+      // added or removed since then are picked up by opening the library once more. This
+      // also runs when the saved listing could not be opened, such as after a rename.
+      if (mobile && !web) {
         const opened = openRequest;
         call("check_linked_folder").then(changed => {
-          if (changed && opened === openRequest) openLibrary(currentFolder);
+          if (changed && opened === openRequest) openLibrary(currentFolder || saved);
         }, () => {});
       }
     } else {

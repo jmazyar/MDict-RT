@@ -434,7 +434,7 @@ function loadFrameTemplate() {
   });
   return frameTemplate;
 }
-loadFrameTemplate();
+loadFrameTemplate().catch(() => {});
 
 async function renderEntry(frame, id, query) {
   const word = query === "about" ? null : new URLSearchParams(query).get("entry");

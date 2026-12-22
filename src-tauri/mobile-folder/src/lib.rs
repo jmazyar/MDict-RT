@@ -85,7 +85,10 @@ pub struct Listing {
 /// The files of each folder that holds a dictionary, in the folder at `link`.
 #[cfg(target_os = "android")]
 pub fn list_folder<R: Runtime>(app: &AppHandle<R>, link: &str) -> Result<Listing, String> {
-    run(app, "listFolder", LinkRequest { link })
+    let mut listing: Listing = run(app, "listFolder", LinkRequest { link })?;
+    // In the same order each time, so two listings of an unchanged folder are equal.
+    listing.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    Ok(listing)
 }
 
 /// Opens a listed file for reading. Returns its file descriptor, or `None` when Android

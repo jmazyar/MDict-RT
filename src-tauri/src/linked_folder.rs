@@ -235,13 +235,15 @@ pub(crate) fn check(app: &AppHandle, directory: &Path) -> bool {
                     return false;
                 }
                 save_listing(directory, &link, &listing);
+                true
             }
-            // Opened again without a saved listing, the page shows why the folder cannot be read.
+            // The open library keeps its files. The next start lists the folder again and, if
+            // it still cannot be read, says why.
             Err(_) => {
                 let _ = std::fs::remove_file(directory.join(LISTING));
+                false
             }
         }
-        true
     }
     #[cfg(target_os = "ios")]
     {

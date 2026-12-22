@@ -101,8 +101,11 @@ impl MdictFile {
         let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
         let mut reader = BufReader::new(file);
         let archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
-        // Kept open for the records, so the first lookup does not open the file again.
-        *archive.file.lock().unwrap_or_else(|e| e.into_inner()) = Some((reader.into_inner(), file_len));
+        // A dictionary keeps its file open, so the first lookup does not open it again. An
+        // .mdd opens on its first record read: phones allow only about 256 open files.
+        if !is_mdd {
+            *archive.file.lock().unwrap_or_else(|e| e.into_inner()) = Some((reader.into_inner(), file_len));
+        }
         Ok(archive)
     }
 

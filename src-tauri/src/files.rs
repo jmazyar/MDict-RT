@@ -82,9 +82,18 @@ mod linked {
     use std::path::{Component, Path, PathBuf};
     use std::sync::{Arc, Mutex, RwLock};
 
-    /// Small files, such as stylesheets and scripts, are kept after the first read, so a page
-    /// does not ask Android for them each time.
-    const CACHED_SIZE: u64 = 1024 * 1024;
+    /// Stylesheets, scripts and fonts up to this size are kept after the first read, so each
+    /// page does not ask Android for them again. Pictures and sounds are not kept.
+    const CACHED_SIZE: usize = 1024 * 1024;
+    /// The most all kept files may take together.
+    const CACHE_LIMIT: usize = 8 * 1024 * 1024;
+    const CACHED_TYPES: [&str; 6] = ["css", "js", "woff", "woff2", "ttf", "otf"];
+
+    #[derive(Default)]
+    struct Kept {
+        files: HashMap<PathBuf, Vec<u8>>,
+        size: usize,
+    }
 
     /// Opens a file of the folder by its document id.
     pub(crate) type Opener = Box<dyn Fn(&str) -> io::Result<File> + Send + Sync>;
@@ -96,7 +105,7 @@ mod linked {
         /// Each folder's files and folders.
         pub(super) dirs: HashMap<PathBuf, Vec<PathBuf>>,
         open: Opener,
-        small: Mutex<HashMap<PathBuf, Arc<Vec<u8>>>>,
+        kept: Mutex<Kept>,
     }
 
     /// The folders read through Android. A library that is being replaced keeps reading
@@ -112,7 +121,7 @@ mod linked {
                 files: HashMap::new(),
                 dirs: HashMap::new(),
                 open,
-                small: Mutex::new(HashMap::new()),
+                kept: Mutex::default(),
             };
             folder.dirs.insert(root.clone(), Vec::new());
             let mut listed = HashSet::new();
@@ -150,12 +159,20 @@ mod linked {
         }
 
         pub(super) fn read(&self, path: &Path) -> io::Result<Vec<u8>> {
-            if let Some(bytes) = self.small.lock().unwrap_or_else(|e| e.into_inner()).get(path) {
-                return Ok(bytes.to_vec());
+            let keep = path.extension().and_then(|ext| ext.to_str())
+                .is_some_and(|ext| CACHED_TYPES.iter().any(|kind| ext.eq_ignore_ascii_case(kind)));
+            if keep {
+                if let Some(bytes) = self.kept.lock().unwrap_or_else(|e| e.into_inner()).files.get(path) {
+                    return Ok(bytes.clone());
+                }
             }
             let bytes = super::read_file(self.open(path)?)?;
-            if bytes.len() as u64 <= CACHED_SIZE {
-                self.small.lock().unwrap_or_else(|e| e.into_inner()).insert(path.to_path_buf(), Arc::new(bytes.clone()));
+            if keep && bytes.len() <= CACHED_SIZE {
+                let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+                if kept.size + bytes.len() <= CACHE_LIMIT && !kept.files.contains_key(path) {
+                    kept.size += bytes.len();
+                    kept.files.insert(path.to_path_buf(), bytes.clone());
+                }
             }
             Ok(bytes)
         }
