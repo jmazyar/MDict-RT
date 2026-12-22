@@ -1,8 +1,8 @@
 name: Build/Release
 
-# Started by hand from the Actions tab: pick the branch, the tag, whether to publish a release
-# or only build the files, and what to run: the tests, the README screenshots, and the platforms.
-# With "Build only" and no platform ticked, it only runs the tests and screenshots.
+# Started by hand from the Actions tab: pick the branch, the tag, and what to run: the tests,
+# the README screenshots, and the platforms. The selected platforms are built and published
+# as a release; with no platform ticked, it only runs the tests and screenshots.
 on:
   workflow_dispatch:
     inputs:
@@ -10,13 +10,6 @@ on:
         description: Version tag, such as v0.0.1 or v0.2.0. Leave empty to publish the next patch version (v0.0.1 for the first release).
         type: string
         default: ''
-      mode:
-        description: What to do with the builds
-        type: choice
-        options:
-          - Publish release
-          - Build only
-        default: Publish release
       checks:
         description: Run the tests (always on when publishing)
         type: boolean
@@ -62,7 +55,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ inputs.mode == 'Build only' && format('mdict-build-{0}', github.run_id) || 'mdict-release' }}
+  group: mdict-release
 
 jobs:
   plan:
@@ -113,7 +106,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           REQUESTED_TAG: ${{ inputs.tag }}
-          REQUESTED_MODE: ${{ inputs.mode }}
           CHECKS: ${{ inputs.checks }}
           SCREENSHOTS: ${{ inputs.screenshots }}
           WINDOWS: ${{ inputs.windows }}
@@ -126,10 +118,22 @@ jobs:
           WEB: ${{ inputs.web }}
         shell: bash
         run: |
+          platforms=()
+          for target in windows windows-arm64 linux linux-arm64 macos android ios web; do
+            flag="${target^^}"
+            flag="${flag//-/_}"
+            if [[ "${!flag}" == 'true' ]]; then
+              platforms+=("$target")
+            fi
+          done
+          # Platforms are built to be published; without any, only the tests and screenshots run.
+          if (( ${#platforms[@]} )); then mode='Publish release'; else mode='Tests only'; fi
+
           tag="${REQUESTED_TAG// /}"
-          mode="$REQUESTED_MODE"
           version=''
-          if [[ -z "$tag" && "$mode" != 'Build only' ]]; then
+          if [[ "$mode" != 'Publish release' ]]; then
+            tag=''
+          elif [[ -z "$tag" ]]; then
             # Next patch version after the newest published release, or v0.0.1 for the first one.
             releases="$(gh release list --exclude-drafts --limit 200 --json tagName --jq '.[].tagName')"
             latest="$(grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' <<< "$releases" | sort -V | tail -n 1 || true)"
@@ -151,22 +155,10 @@ jobs:
             [[ "$version" == *.*.* ]] || version="$version.0"
           fi
 
-          platforms=()
-          for target in windows windows-arm64 linux linux-arm64 macos android ios web; do
-            flag="${target^^}"
-            flag="${flag//-/_}"
-            if [[ "${!flag}" == 'true' ]]; then
-              platforms+=("$target")
-            fi
-          done
           # The screenshots are taken by the test job, and a release is only made when the tests pass.
           checks="$CHECKS"
-          if [[ "$SCREENSHOTS" == true || "$mode" != 'Build only' ]]; then
+          if [[ "$SCREENSHOTS" == true || "$mode" == 'Publish release' ]]; then
             checks=true
-          fi
-          if (( ${#platforms[@]} == 0 )) && [[ "$mode" != 'Build only' ]]; then
-            echo "::error::Select at least one platform to publish a release."
-            exit 1
           fi
           if (( ${#platforms[@]} == 0 )) && [[ "$checks" != true ]]; then
             echo "::error::Nothing to do: tick the tests, the screenshots, or a platform."
@@ -177,7 +169,7 @@ jobs:
           desktop="$(jq -c '[.[] | select(startswith("windows") or startswith("linux"))]' <<< "$selected")"
 
           head="$(git rev-parse HEAD)"
-          if [[ "$mode" != 'Build only' ]]; then
+          if [[ "$mode" == 'Publish release' ]]; then
             refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
             if [[ -n "$refs" ]]; then
               # An annotated tag has a second, peeled ref containing the commit.
@@ -188,7 +180,7 @@ jobs:
               fi
             fi
             if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
-              echo "::error::$tag is already published. Choose a new tag or use Build only."
+              echo "::error::$tag is already published. Choose a new tag."
               exit 1
             fi
           fi
@@ -203,7 +195,7 @@ jobs:
             echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### $mode: ${tag:-development build}"
+            echo "### $mode${tag:+: $tag}"
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
             echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
             echo "Tests: $checks. README screenshots: $SCREENSHOTS."
@@ -659,22 +651,12 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/
-      - name: Upload static site files for a manual build
-        if: needs.plan.outputs.mode == 'Build only'
-        uses: actions/upload-artifact@v7
-        with:
-          name: MDict-RT-web
-          path: docs/web/
-          include-hidden-files: true
-          if-no-files-found: error
       - name: Package the static site for the release
-        if: needs.plan.outputs.mode != 'Build only'
         working-directory: docs/web
         run: |
           mkdir -p ../../dist
           zip -q -r ../../dist/MDict-RT-web.zip .
       - name: Upload the web release package
-        if: needs.plan.outputs.mode != 'Build only'
         uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-web
@@ -687,7 +669,7 @@ jobs:
     # Unselected platform jobs are skipped.
     if: >-
       !cancelled() && !failure() && needs.plan.result == 'success' && needs.checks.result == 'success'
-      && needs.plan.outputs.mode != 'Build only'
+      && needs.plan.outputs.mode == 'Publish release'
     runs-on: ubuntu-latest
     permissions:
       contents: write

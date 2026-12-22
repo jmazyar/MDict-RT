@@ -13,7 +13,7 @@ Everything for developers and maintainers: how to test, build, and release MDict
 
 ## Tests
 
-All tests run on GitHub, so nothing needs to be installed to test a change. Open **Actions → Build/Release → Run workflow**, choose **Build only**, keep **Run the tests** ticked, and untick the platforms. The **Tests** job runs:
+All tests run on GitHub, so nothing needs to be installed to test a change. Open **Actions → Build/Release → Run workflow**, keep **Run the tests** ticked, and untick the platforms: nothing is built or published. The **Tests** job runs:
 
 - the Rust unit tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
 - `dev/tests/test_app.py`, which checks the app page in Chromium, Firefox, and WebKit with a stand-in for the Tauri backend
@@ -21,17 +21,15 @@ All tests run on GitHub, so nothing needs to be installed to test a change. Open
 
 ## Build/Release workflow
 
-Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow** ([release.yml](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml)). Choose a branch or tag to build, enter a tag or leave it empty, pick a mode, then tick what to run: **Run the tests**, **Update README screenshots**, and the platforms. Everything is ticked by default. To only run the tests or update the screenshots, choose **Build only** and untick every platform.
+Releases are started by hand only; pushing a tag does not start a build. Open **Actions → Build/Release → Run workflow** ([release.yml](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml)). Choose a branch or tag to build, enter a tag or leave it empty, then tick what to run: **Run the tests**, **Update README screenshots**, and the platforms. Everything is ticked by default.
 
-| Mode | Tag | Where to find the packages |
-| --- | --- | --- |
-| **Publish release** (default) | Optional: empty publishes the next patch version, starting at `v0.0.1` | A published release under **GitHub Releases** once the selected builds and uploads succeed |
-| **Build only** | Optional | **Artifacts** on the workflow run |
+- With any platform ticked, the run publishes a release of those platforms under **GitHub Releases**, once the tests, the selected builds and the uploads succeed. An empty tag publishes the next patch version, starting at `v0.0.1`. The packages are also kept as **Artifacts** on the run.
+- With no platform ticked, the run only runs the tests and, if ticked, updates the screenshots. Nothing is built or published.
 
 | Option | What it does |
 | --- | --- |
-| **Run the tests** | The **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. Always on for **Publish release**, which creates the release only when the tests and all selected builds pass. The platform builds start only after the tests pass; when the tests fail, no platform is built. Untick it to start the builds right away. |
-| **Update README screenshots** | Also runs the tests, takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. With **Publish release**, the README pictures then show the version being published. |
+| **Run the tests** | The **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. Always on when a platform is ticked: the release is created only when the tests and all selected builds pass. The platform builds start only after the tests pass; when the tests fail, no platform is built. |
+| **Update README screenshots** | Also runs the tests, takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. When publishing, the README pictures then show the version being published. |
 
 The screenshots are also kept with every run that tests, as the **screenshots** artifact. Rust and Gradle build caches make repeated runs faster.
 
@@ -39,8 +37,7 @@ macOS (Apple Silicon only) and iOS are built one after the other on a single Mac
 
 Version tags:
 
-- With a blank tag, **Build only** uses the native app version from `src-tauri/tauri.conf.json` on the selected ref.
-- With a blank tag, **Publish release** takes the newest published release and adds one to its last number, so `v0.0.1` is followed by `v0.0.2`.
+- With a blank tag, the run takes the newest published release and adds one to its last number, so `v0.0.1` is followed by `v0.0.2`.
 - A tag such as `v0.2` sets the native package version to `0.2.0`.
 - For releases, a new tag points to the commit being built, and an existing tag must already point to that commit. Published releases are protected from replacement.
 
@@ -48,7 +45,7 @@ Version tags:
 
 Avoid pushing changes to `.github/workflows` while a release is building: GitHub then refuses to let the run create the new tag. The run says so, and you can either start it again from the latest commit or push the tag yourself and re-run the failed jobs.
 
-For a mobile test build, select **Android** or **iOS** and **Build only**. The artifacts are ZIPs: **MDict-RT-Android-arm64** for most Android phones, **MDict-RT-Android-x86_64** for an x86-64 device or emulator. Extract the ZIP and install the APK inside. **iOS** gives **MDict-RT-iOS** (the unsigned `.ipa`) and **MDict-RT-iOS-simulator**. Releases attach the APKs and the `.ipa` directly.
+Each run's packages stay downloadable as **Artifacts** on the run for a while, which is handy for testing a phone build. The Android artifacts are ZIPs: **MDict-RT-Android-arm64** for most Android phones, **MDict-RT-Android-x86_64** for an x86-64 device or emulator. Extract the ZIP and install the APK inside. **iOS** gives **MDict-RT-iOS** (the unsigned `.ipa`) and **MDict-RT-iOS-simulator**. Releases attach the APKs and the `.ipa` directly.
 
 ## Release notes with an annotated tag
 
@@ -70,7 +67,7 @@ git push origin --delete refs/tags/v0.2.0
 
 Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions**. This works on the free plan for a public repository.
 
-The workflow deploys the site after publishing a release with **Web** selected, when the run uses the default branch or an allowed tag. **Build only** provides a downloadable web build instead. Ordinary commits leave the site as published.
+The workflow deploys the site after publishing a release with **Web** selected, when the run uses the default branch or an allowed tag. Ordinary commits leave the site as published.
 
 If GitHub rejects a tag deployment, open **Settings → Environments → github-pages → Deployment branches and tags**. Choose **Selected branches and tags**, add a **Branch** rule for the default branch and a **Tag** rule for `v*`, then rerun the failed deployment job.
 
