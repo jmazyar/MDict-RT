@@ -445,7 +445,7 @@
   });
 
   // The folder each dictionary is listed under, relative to the opened folder. A folder named
-  // after the one dictionary it holds (SD10.2020/SD10.2020.mdx) is that dictionary's own
+  // after the one dictionary it holds (Sample 2024/Sample 2024.mdx) is that dictionary's own
   // folder, so the dictionary is listed with the folder above it.
   let listingFolders = new Map();
   const normalPath = path => path.replaceAll("\\", "/").replace(/\/+$/, "");

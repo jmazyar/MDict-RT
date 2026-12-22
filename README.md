@@ -87,7 +87,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
 - Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names inside their folders, as **Settings › Order and visibility** does; click a folder to fold it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
-- Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as the main entry links in Specimen. Older Speex (`.spx`) pronunciations play too.
+- Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
 - **Always on top** keeps the window above other windows. **Hide to tray** hides it until you click the tray icon; the tray menu also has **Show MDict-RT** and **Quit**.
@@ -105,7 +105,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
-- **Dictionaries → Order and visibility:** dictionaries are listed by filename (hover for the title). With **Show folders** on (the default), they are listed under the name of the folder they are in; a folder that holds just one dictionary and is named after it, such as `SD10.2020/SD10.2020.mdx`, counts as part of the folder above it. Turn it off for a plain list of filenames. Move dictionaries up or down, or sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
+- **Dictionaries → Order and visibility:** dictionaries are listed by filename (hover for the title). With **Show folders** on (the default), they are listed under the name of the folder they are in; a folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn it off for a plain list of filenames. Move dictionaries up or down, or sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
 
 ## Phones
 

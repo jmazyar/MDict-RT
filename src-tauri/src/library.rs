@@ -287,8 +287,8 @@ impl Dictionary {
         }
         let requested_stem = requested.file_stem()?.to_str()?.to_lowercase();
         let dictionary_stem = self.path.file_stem()?.to_str()?.to_lowercase();
-        // For example, an entry can link to sd10.css while its dictionary
-        // ships the stylesheet as SD10.2020.css.
+        // For example, an entry can link to sample.css while its dictionary
+        // ships the stylesheet as Sample.2024.css.
         if dictionary_stem != requested_stem
             && !dictionary_stem
                 .strip_prefix(&requested_stem)

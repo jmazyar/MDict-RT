@@ -23,6 +23,8 @@
   const soundsCancel = document.getElementById("online-sounds-cancel");
   let soundsSource = "";
   let downloading = false;
+  // Set by Cancel while the sound finder runs, before the download itself starts.
+  let findingCancelled = false;
 
   function setSoundsStatus(message, error = false) {
     soundsStatus.textContent = message;
@@ -75,11 +77,16 @@
     }
     if (source !== soundsSource) return;
     showLinks(scan.links);
-    online.hidden = !scan.sounds && !scan.links.length;
-    if (!scan.sounds) return;
-    const servers = scan.servers.map(([server]) => server).join(", ");
+    online.hidden = !scan.sounds && !scan.buttons && !scan.links.length;
+    if (!scan.sounds && !scan.buttons) return;
+    const servers = [...new Set([...scan.servers.map(([server]) => server), ...scan.script_servers])].join(", ");
+    const count = (number, one, many) => `${number.toLocaleString()} ${number === 1 ? one : many}`;
+    const what = [
+      scan.sounds ? count(scan.sounds, "pronunciation", "pronunciations") : "",
+      scan.buttons ? count(scan.buttons, "sound button whose script", "sound buttons whose script") : "",
+    ].filter(Boolean).join(" and ");
     soundsSummary.textContent =
-      `${scan.sounds.toLocaleString()} pronunciation${scan.sounds === 1 ? "" : "s"} in this dictionary play from ${servers}. ` +
+      `This dictionary has ${what} that play${scan.sounds + scan.buttons === 1 ? "s" : ""} from ${servers}. ` +
       "Download them once to hear them offline: they are saved as an extra .mdd file beside the dictionary. " +
       "Downloading connects to that website. For personal use only.";
     if (scan.downloaded) {
@@ -108,8 +115,15 @@
     soundsProgress.hidden = false;
     soundsProgress.removeAttribute("value");
     setSoundsStatus("Finding the sounds…");
+    findingCancelled = false;
     try {
-      const result = await invoke("download_online_sounds", { source: soundsSource, destination, progress: channel });
+      // Sound buttons whose script builds the address: the dictionary's own scripts are run
+      // in the sound finder, which cannot connect anywhere, to learn the addresses.
+      const buttons = await invoke("prepare_sound_finder", { source: soundsSource });
+      const found = buttons.length ? await findSounds(buttons) : [];
+      if (findingCancelled) throw new Error("Cancelled.");
+      soundsProgress.removeAttribute("value");
+      const result = await invoke("download_online_sounds", { source: soundsSource, destination, found, progress: channel });
       const notes = [];
       if (result.missing) notes.push(`${result.missing.toLocaleString()} are no longer on the server (listed in missing.txt in the work folder)`);
       if (result.failed) notes.push(`${result.failed.toLocaleString()} could not be downloaded now; download again to retry them`);
@@ -118,7 +132,7 @@
         (result.beside_dictionary ? "" : " The dictionary's folder could not be written: move this file next to the dictionary."));
       if (result.beside_dictionary) window.mdictReloadLibrary?.(soundsSource);
     } catch (error) {
-      setSoundsStatus(String(error), true);
+      setSoundsStatus(error instanceof Error ? error.message : String(error), true);
     } finally {
       downloading = false;
       soundsDownload.disabled = false;
@@ -213,7 +227,55 @@
     invoke("cancel_smaller_sounds").catch(() => {});
   });
 
+  // Runs the code of each sound button in the sound finder (served at mdict://…/sound-finder
+  // with the dictionary's scripts) and collects the web addresses the scripts ask for.
+  function findSounds(buttons) {
+    const BATCH = 500;
+    return new Promise((resolve, reject) => {
+      const frame = document.createElement("iframe");
+      frame.hidden = true;
+      frame.sandbox = "allow-scripts";
+      const urls = new Set();
+      let next = 0;
+      let timer;
+      const finish = error => {
+        clearTimeout(timer);
+        removeEventListener("message", onMessage);
+        frame.remove();
+        if (error) reject(error);
+        else resolve([...urls]);
+      };
+      const wait = message => {
+        clearTimeout(timer);
+        timer = setTimeout(() => finish(new Error(message)), 30000);
+      };
+      const send = () => {
+        if (findingCancelled || next >= buttons.length) return finish();
+        soundsProgress.max = buttons.length;
+        soundsProgress.value = next;
+        setSoundsStatus(`Finding the sounds: ${next.toLocaleString()} of ${buttons.length.toLocaleString()} sound buttons`);
+        const batch = buttons.slice(next, next + BATCH);
+        frame.contentWindow.postMessage({ batch: next, buttons: batch }, "*");
+        next += batch.length;
+        wait("The dictionary's script stopped answering while finding the sounds.");
+      };
+      const onMessage = event => {
+        if (event.source !== frame.contentWindow) return;
+        if (event.data?.finderReady) send();
+        else if (Array.isArray(event.data?.urls)) {
+          for (const url of event.data.urls) urls.add(url);
+          send();
+        }
+      };
+      addEventListener("message", onMessage);
+      wait("The dictionary's scripts could not be loaded to find the sounds.");
+      frame.src = window.__TAURI__.core.convertFileSrc("sound-finder", "mdict");
+      document.body.append(frame);
+    });
+  }
+
   soundsCancel.addEventListener("click", () => {
+    findingCancelled = true;
     setSoundsStatus("Stopping…");
     invoke("cancel_online_sounds").catch(() => {});
   });

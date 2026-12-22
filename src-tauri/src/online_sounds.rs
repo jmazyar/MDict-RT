@@ -3,6 +3,12 @@
 //! the dictionary. The entry page then plays the local copy instead (see entry-frame.html,
 //! which asks for `online/<server>/<path>`). The viewer itself never goes online.
 //!
+//! Addresses written in the entries are read directly. Sound buttons whose script builds the
+//! address are found by running the dictionary's own scripts, at download time, in a page
+//! that cannot connect anywhere (`sound-finder.js`): each button's code is run there, and the
+//! address the script asks for is recorded. Nothing about any dictionary or website is built
+//! into the app or kept afterwards.
+//!
 //! The same scan reports the entries' other web addresses (pages, pictures, styles, scripts),
 //! which do nothing offline, so Dictionary Tools can suggest how to fix them.
 
@@ -41,75 +47,6 @@ struct Sound {
     key: String,
     /// Addresses to try in order, when one does not have the sound.
     urls: Vec<String>,
-}
-
-/// Dictionaries whose scripts build the address from a name in the entry. A rule applies when
-/// the dictionary's scripts mention the server.
-struct ScriptRule {
-    server: &'static str,
-    /// The call in the entry, capturing the sound's name.
-    call: &'static str,
-    sound: fn(&str) -> Option<Sound>,
-}
-
-const RULES: &[ScriptRule] = &[
-    // Sample Dictionary of English: onclick="o0e.a(this,0,'p/ped/pedig/pedigree__gb_1')"
-    ScriptRule {
-        server: "audio.sounds.example.com/en/mp3/",
-        call: r"\.a\(\s*this\s*,\s*\d+\s*,\s*'([^'\\]+)'\s*\)",
-        sound: sample,
-    },
-    // Example: onclick="dcq.v(this,'11deh01m')"
-    ScriptRule {
-        server: "media.sounds.example.org/",
-        call: r"\.v\(\s*this\s*,\s*'([^'\\]+)'\s*\)",
-        sound: example_example,
-    },
-];
-
-fn plain_name(name: &str) -> bool {
-    name.len() <= 120
-        && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
-        && valid_component(name)
-}
-
-fn sample(argument: &str) -> Option<Sound> {
-    // The script plays the last part of the path, with its first "__" made "_".
-    let name = argument.rsplit('/').next()?.replacen("__", "_", 1);
-    plain_name(&name).then(|| {
-        let key = format!("audio.sounds.example.com/en/mp3/{name}.mp3");
-        Sound { urls: vec![format!("https://{key}")], key }
-    })
-}
-
-fn example_example(argument: &str) -> Option<Sound> {
-    if let Some(name) = argument.strip_prefix("span:") {
-        let first = name.get(..1)?;
-        let key = format!("media.sounds.example.org/audio/prons/{first}/{name}.mp3");
-        return plain_name(name).then(|| Sound { urls: vec![format!("https://{key}")], key });
-    }
-    if !plain_name(argument) {
-        return None;
-    }
-    let folder = if argument.starts_with("gg") {
-        "gg"
-    } else if argument.starts_with("bix") {
-        "bix"
-    } else if argument.starts_with(|ch: char| ch.is_ascii_digit()) {
-        "number"
-    } else {
-        &argument[..1]
-    };
-    // The script asks for a WAV file. The server has the same sound as an MP3 half the size,
-    // which is kept under the WAV's name: the app tells them apart by their contents.
-    let key = format!("media.sounds.example.org/soundc11/{folder}/{argument}.wav");
-    Some(Sound {
-        urls: vec![
-            format!("https://media.sounds.example.org/audio/prons/en/us/mp3/{folder}/{argument}.mp3"),
-            format!("https://{key}"),
-        ],
-        key,
-    })
 }
 
 fn literal_urls() -> &'static Regex {
@@ -169,8 +106,8 @@ pub struct Link {
 }
 
 /// The dictionary's scripts: `.js` files beside it and in its `.mdd` files.
-fn scripts(source: &Path) -> String {
-    let mut text = String::new();
+fn scripts(source: &Path) -> Vec<String> {
+    let mut text = Vec::new();
     let dir = source.parent().unwrap_or(Path::new("."));
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -179,7 +116,7 @@ fn scripts(source: &Path) -> String {
                 && entry.metadata().is_ok_and(|data| data.is_file() && data.len() <= MAX_SCRIPT_SIZE)
             {
                 if let Ok(bytes) = fs::read(&path) {
-                    text.push_str(&String::from_utf8_lossy(&bytes));
+                    text.push(String::from_utf8_lossy(&bytes).into_owned());
                 }
             }
         }
@@ -193,7 +130,7 @@ fn scripts(source: &Path) -> String {
         for (index, key) in resources.keys.iter().enumerate() {
             if key.text.to_ascii_lowercase().ends_with(".js") {
                 if let Ok(bytes) = resources.record_bytes(index) {
-                    text.push_str(&String::from_utf8_lossy(&bytes));
+                    text.push(String::from_utf8_lossy(&bytes).into_owned());
                 }
             }
         }
@@ -201,18 +138,42 @@ fn scripts(source: &Path) -> String {
     text
 }
 
+/// Event handler code in an entry that passes its element to a script, such as
+/// `onclick="sounds.play(this, 'hello')"`: the code of a sound button.
+fn handlers() -> &'static Regex {
+    static HANDLER: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    HANDLER.get_or_init(|| {
+        Regex::new(r#"(?i)\son[a-z]+\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
+    })
+}
+
+fn decode_attribute(value: &str) -> String {
+    value.replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+        .replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+}
+
+/// The servers a dictionary's scripts name, such as `http://sounds.example.com/`.
+fn script_servers(scripts: &[String]) -> Vec<String> {
+    let servers: BTreeSet<String> = scripts.iter()
+        .flat_map(|script| literal_urls().captures_iter(script).map(|found| found[1].to_ascii_lowercase()))
+        .collect();
+    servers.into_iter().collect()
+}
+
 struct Found {
-    /// The online sounds a dictionary plays, each once.
+    /// The online sounds written in the entries, each once.
     sounds: Vec<Sound>,
     links: Vec<Link>,
+    /// The code of the sound buttons whose script may build an address, each once.
+    buttons: Vec<String>,
+    /// The servers the dictionary's scripts name.
+    servers: Vec<String>,
 }
 
 fn find(source: &Path) -> Result<Found, String> {
     let archive = MdictFile::open(source, false)?;
-    let scripts = scripts(source);
-    let calls: Vec<Regex> = RULES.iter().map(|rule| Regex::new(rule.call).unwrap()).collect();
-    let mut active: Vec<bool> = RULES.iter().map(|rule| scripts.contains(rule.server)).collect();
-    let mut names: Vec<BTreeSet<String>> = vec![BTreeSet::new(); RULES.len()];
+    let servers = script_servers(&scripts(source));
+    let mut buttons = BTreeSet::new();
     let mut sounds = BTreeMap::new();
     let mut links: BTreeMap<(&'static str, String), (usize, String)> = BTreeMap::new();
     let mut last_offset = None;
@@ -238,21 +199,14 @@ fn find(source: &Path) -> Result<Found, String> {
                 }
             }
         }
-        if !text.contains("this") {
+        // Buttons only matter when the scripts name a website to build an address with.
+        if servers.is_empty() || !text.contains("this") {
             continue;
         }
-        for (index, rule) in RULES.iter().enumerate() {
-            for found in calls[index].captures_iter(&text) {
-                names[index].insert(found[1].to_string());
-            }
-            // The script can also be in the entry itself.
-            active[index] = active[index] || text.contains(rule.server);
-        }
-    }
-    for ((rule, names), active) in RULES.iter().zip(names).zip(active) {
-        if active {
-            for sound in names.iter().filter_map(|name| (rule.sound)(name)) {
-                sounds.entry(sound.key.to_lowercase()).or_insert(sound);
+        for found in handlers().captures_iter(&text) {
+            let code = decode_attribute(found.get(1).or(found.get(2)).map_or("", |code| code.as_str()));
+            if code.contains("this") && code.contains('(') && code.len() <= 1000 {
+                buttons.insert(code);
             }
         }
     }
@@ -261,7 +215,68 @@ fn find(source: &Path) -> Result<Found, String> {
         .collect();
     links.sort_by(|a, b| b.entries.cmp(&a.entries));
     links.truncate(MAX_LINKS);
-    Ok(Found { sounds: sounds.into_values().collect(), links })
+    Ok(Found { sounds: sounds.into_values().collect(), links, buttons: buttons.into_iter().collect(), servers })
+}
+
+/// A sound at an address the dictionary's script asked for. An `http` address is tried
+/// over `https` first.
+fn script_sound(url: &str) -> Option<Sound> {
+    let found = literal_urls().captures(url).filter(|found| found.get(0).unwrap().start() == 0)?;
+    let mut sound = literal(&found[0], &found[1], &found[2])?;
+    if let Some(rest) = found[0].strip_prefix("http://") {
+        sound.urls.insert(0, format!("https://{rest}"));
+    }
+    Some(sound)
+}
+
+/// The page that finds the addresses of sound buttons: the finder, then the dictionary's
+/// scripts. Made when a download starts, and served once (`sound_finder_page`).
+static FINDER: Mutex<Option<Vec<u8>>> = Mutex::new(None);
+
+fn finder_page(scripts: &[String]) -> Vec<u8> {
+    let mut page = String::from("<!DOCTYPE html><meta charset=\"utf-8\"><body><script>");
+    page.push_str(include_str!("sound-finder.js"));
+    page.push_str("</script>");
+    for script in scripts {
+        // Each in its own element, so one that fails does not stop the others.
+        page.push_str("<script>");
+        page.push_str(&script.replace("</script", "<\\/script").replace("</SCRIPT", "<\\/SCRIPT"));
+        page.push_str("</script>");
+    }
+    page.push_str("<script>parent.postMessage({ finderReady: true }, \"*\")</script>");
+    page.into_bytes()
+}
+
+/// Serves the finder page at `mdict://…/sound-finder`. Its policy lets it run the scripts but
+/// blocks every connection, so finding the addresses does not go online.
+pub(crate) fn sound_finder_page() -> tauri::http::Response<Vec<u8>> {
+    let page = FINDER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let builder = tauri::http::Response::builder()
+        .header("Content-Security-Policy",
+            "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'")
+        .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff");
+    match page {
+        Some(page) => builder.status(200).header("Content-Type", "text/html; charset=utf-8").body(page),
+        None => builder.status(404).body(Vec::new()),
+    }
+    .unwrap_or_default()
+}
+
+/// Before a download: prepares the finder page and returns the sound buttons' code, for the
+/// page to run there. Empty when the dictionary has no such buttons.
+#[tauri::command]
+pub async fn prepare_sound_finder(source: PathBuf) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let found = find(&source)?;
+        if found.buttons.is_empty() {
+            return Ok(Vec::new());
+        }
+        *FINDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(finder_page(&scripts(&source)));
+        Ok(found.buttons)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Where the sounds go: the numbered `.mdd` made by an earlier download, or the next free number.
@@ -283,7 +298,11 @@ fn sounds_file(source: &Path) -> Result<PathBuf, String> {
 
 #[derive(Serialize)]
 pub struct Scan {
+    /// Sounds written in the entries.
     sounds: usize,
+    /// Sound buttons whose script builds the address, and the servers the scripts name.
+    buttons: usize,
+    script_servers: Vec<String>,
     /// Servers with the number of sounds on each, most first.
     servers: Vec<(String, usize)>,
     /// The `.mdd` an earlier download made, if any.
@@ -295,17 +314,17 @@ pub struct Scan {
 #[tauri::command]
 pub async fn scan_online_sounds(source: PathBuf) -> Result<Scan, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<Scan, String> {
-        let Found { sounds, links } = find(&source)?;
+        let Found { sounds, links, buttons, servers: script_servers } = find(&source)?;
         let mut servers = BTreeMap::new();
         for sound in &sounds {
             *servers.entry(sound.key.split('/').next().unwrap_or("").to_string()).or_insert(0) += 1;
         }
         let mut servers: Vec<_> = servers.into_iter().collect();
         servers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-        let downloaded = if sounds.is_empty() { None } else {
+        let downloaded = if sounds.is_empty() && buttons.is_empty() { None } else {
             sounds_file(&source).ok().filter(|path| path.is_file())
         };
-        Ok(Scan { sounds: sounds.len(), servers, downloaded, links })
+        Ok(Scan { sounds: sounds.len(), buttons: buttons.len(), script_servers, servers, downloaded, links })
     })
     .await
     .map_err(|error| error.to_string())?
@@ -338,13 +357,14 @@ pub fn cancel_online_sounds() {
 
 #[tauri::command]
 pub async fn download_online_sounds(
-    source: PathBuf, destination: PathBuf, progress: Channel<Progress>,
+    source: PathBuf, destination: PathBuf, found: Vec<String>, progress: Channel<Progress>,
 ) -> Result<Downloaded, String> {
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err("Sounds are already being downloaded.".into());
     }
     CANCEL.store(false, Ordering::SeqCst);
-    let result = download(source, destination, progress).await;
+    FINDER.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let result = download(source, destination, found, progress).await;
     BUSY.store(false, Ordering::SeqCst);
     result
 }
@@ -366,12 +386,19 @@ struct Tally {
     last_missing: String,
 }
 
-async fn download(source: PathBuf, destination: PathBuf, progress: Channel<Progress>) -> Result<Downloaded, String> {
+/// `found`: the addresses the sound finder recorded for the dictionary's sound buttons.
+async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, progress: Channel<Progress>) -> Result<Downloaded, String> {
     let stem = source.file_stem().and_then(|stem| stem.to_str()).filter(|stem| valid_component(stem))
         .ok_or("The dictionary filename cannot be used.")?.to_string();
     let found = source.clone();
-    let (sounds, target) = tauri::async_runtime::spawn_blocking(move || Ok::<_, String>((find(&found)?.sounds, sounds_file(&found)?)))
+    let dictionary = source.clone();
+    let (written, target) = tauri::async_runtime::spawn_blocking(move || Ok::<_, String>((find(&dictionary)?.sounds, sounds_file(&dictionary)?)))
         .await.map_err(|error| error.to_string())??;
+    let mut sounds = BTreeMap::new();
+    for sound in written.into_iter().chain(found.iter().filter_map(|url| script_sound(url))) {
+        sounds.entry(sound.key.to_lowercase()).or_insert(sound);
+    }
+    let sounds: Vec<Sound> = sounds.into_values().collect();
     if sounds.is_empty() {
         return Err("This dictionary has no online sounds.".into());
     }
@@ -578,21 +605,16 @@ mod tests {
     use crate::mdict::test_writer::{build, Options};
 
     #[test]
-    fn builds_the_addresses_the_dictionary_scripts_use() {
-        let sound = sample("p/ped/pedig/pedigree__gb_1").unwrap();
-        assert_eq!(sound.key, "audio.sounds.example.com/en/mp3/pedigree_gb_1.mp3");
-        assert_eq!(sound.urls, ["https://audio.sounds.example.com/en/mp3/pedigree_gb_1.mp3"]);
-        assert_eq!(sample("0/007/007__/007__gb_1").unwrap().key, "audio.sounds.example.com/en/mp3/007_gb_1.mp3");
-        assert!(sample("x/../..").is_none());
-
-        let sound = example_example("11deh01m").unwrap();
-        assert_eq!(sound.key, "media.sounds.example.org/soundc11/number/11deh01m.wav");
-        assert_eq!(sound.urls[0], "https://media.sounds.example.org/audio/prons/en/us/mp3/number/11deh01m.mp3");
-        assert_eq!(example_example("ggdown05").unwrap().key, "media.sounds.example.org/soundc11/gg/ggdown05.wav");
-        assert_eq!(example_example("bixin01m").unwrap().key, "media.sounds.example.org/soundc11/bix/bixin01m.wav");
-        assert_eq!(example_example("aamin01m").unwrap().key, "media.sounds.example.org/soundc11/a/aamin01m.wav");
-        assert_eq!(example_example("span:hola01").unwrap().key, "media.sounds.example.org/audio/prons/h/hola01.mp3");
-        assert!(example_example("a/b").is_none());
+    fn takes_the_addresses_the_scripts_ask_for() {
+        let sound = script_sound("http://sounds.example.com/en/hello_1.mp3").unwrap();
+        assert_eq!(sound.key, "sounds.example.com/en/hello_1.mp3");
+        assert_eq!(sound.urls, ["https://sounds.example.com/en/hello_1.mp3", "http://sounds.example.com/en/hello_1.mp3"]);
+        assert_eq!(script_sound("https://sounds.example.com/a/b.wav").unwrap().urls, ["https://sounds.example.com/a/b.wav"]);
+        // Only sound files, and only whole addresses.
+        assert!(script_sound("https://sounds.example.com/page.html").is_none());
+        assert!(script_sound("see https://sounds.example.com/a.mp3").is_none());
+        assert!(script_sound("https://sounds.example.com/../a.mp3").is_none());
+        assert_eq!(decode_attribute("x.v(this,&#39;a&amp;b&#39;)"), "x.v(this,'a&b')");
     }
 
     #[test]
@@ -617,22 +639,27 @@ mod tests {
             fs::write(dir.join(name), build(entries, &options)).unwrap();
         };
         write("Sample.mdx", &[
-            ("pedigree", &br#"<img onclick="o0e.a(this,0,'p/ped/pedig/pedigree__gb_1')"> <a href="sound://http://example.com/a%20b/hello.MP3">x</a>"#[..]),
-            ("pedigrees", &br#"<img onclick="o0e.a(this,1,'p/ped/pedig/pedigree__gb_1')"><a href="https://example.com/page.html">"#[..]),
+            ("pedigree", &br#"<img onclick="x.a(this,0,'p/ped/pedig/pedigree__gb_1')"> <a href="sound://http://example.com/a%20b/hello.MP3">x</a>"#[..]),
+            ("pedigrees", &br#"<img onclick="x.a(this,1,'p/ped/pedig/pedigree__gb_1')"><a href="https://example.com/page.html">"#[..]),
             ("picture", &br#"<img class="x" src="http://pictures.example.org/a.png"> see https://example.com/text"#[..]),
             ("plain", &b"<a href=\"sound://local.mp3\">"[..]),
         ], false);
-        let Found { sounds, links } = find(&dir.join("Sample.mdx")).unwrap();
-        // Without the dictionary's script, a call is not taken for a sound.
+        let Found { sounds, links, buttons, servers } = find(&dir.join("Sample.mdx")).unwrap();
+        // Without a script that names a website, buttons are not taken for sounds.
+        assert!(buttons.is_empty() && servers.is_empty());
         let links: Vec<_> = links.iter().map(|link| (link.kind, link.server.as_str(), link.entries, link.example.as_str())).collect();
         // An address written as text reads the same offline, so it is not reported.
         assert_eq!(links, [("page", "example.com", 1, "pedigrees"), ("picture", "pictures.example.org", 1, "picture")]);
         assert_eq!(sounds.iter().map(|sound| sound.key.as_str()).collect::<Vec<_>>(), ["example.com/a b/hello.MP3"]);
         assert_eq!(sounds[0].urls, ["http://example.com/a%20b/hello.MP3"]);
 
-        write("Sample.mdd", &[("\\a.css", &b"p{}"[..]), ("\\o3.js", &b"var u=\"http://audio.sounds.example.com/en/mp3/\"+name"[..])], true);
-        let keys: Vec<_> = find(&dir.join("Sample.mdx")).unwrap().sounds.into_iter().map(|sound| sound.key).collect();
-        assert_eq!(keys, ["audio.sounds.example.com/en/mp3/pedigree_gb_1.mp3", "example.com/a b/hello.MP3"]);
+        write("Sample.mdd", &[("\\a.css", &b"p{}"[..]), ("\\x.js", &b"var u=\"http://sounds.example.com/en/\"+name"[..])], true);
+        let found = find(&dir.join("Sample.mdx")).unwrap();
+        // The buttons are run in the sound finder; each different one once.
+        assert_eq!(found.servers, ["sounds.example.com"]);
+        assert_eq!(found.buttons, ["x.a(this,0,'p/ped/pedig/pedigree__gb_1')", "x.a(this,1,'p/ped/pedig/pedigree__gb_1')"]);
+        let page = String::from_utf8(finder_page(&scripts(&dir.join("Sample.mdx")))).unwrap();
+        assert!(page.contains("http://sounds.example.com/en/") && page.contains("finderReady"));
         assert_eq!(sounds_file(&dir.join("Sample.mdx")).unwrap(), dir.join("Sample.1.mdd"));
         fs::remove_dir_all(dir).unwrap();
     }

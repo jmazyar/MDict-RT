@@ -588,6 +588,11 @@ pub fn run() {
         })
         .register_asynchronous_uri_scheme_protocol("mdict", |_ctx, request, responder| {
             tauri::async_runtime::spawn_blocking(move || {
+                // Dictionary Tools' sound finder, made when a sound download starts.
+                #[cfg(desktop)]
+                if request.uri().path() == "/sound-finder" {
+                    return responder.respond(online_sounds::sound_finder_page());
+                }
                 responder.respond(protocol::serve_resource(
                     library().as_deref(),
                     request.uri().path(),
@@ -606,6 +611,8 @@ pub fn run() {
             archive_tools::open_archive_project,
             #[cfg(desktop)]
             online_sounds::scan_online_sounds,
+            #[cfg(desktop)]
+            online_sounds::prepare_sound_finder,
             #[cfg(desktop)]
             online_sounds::download_online_sounds,
             #[cfg(desktop)]
