@@ -487,53 +487,80 @@
     library.dictionaries.sort((a, b) => rank(a) - rank(b) || compareByFolder(a.file, b.file));
   }
 
-  // Settings lists the dictionaries under a heading for each folder they come from, in their
-  // order: a dictionary moved among another folder's gets a heading of its own.
-  function groupOrderList() {
-    const selected = orderList.value;
-    const options = [...orderList.options];
-    const labels = options.map(option => listingFolders.get(option.value)?.label ?? "");
-    if (!orderFolders.checked || new Set(labels).size < 2) {
-      orderList.replaceChildren(...options);
+  // The order in Settings: each dictionary, in order, and whether it is hidden. With
+  // "Show folders", the list shows the folders instead, and moves or hides a folder's
+  // dictionaries together.
+  let orderItems = [];
+  // Folder rows have values no file can have.
+  const FOLDER_ROW = "\u0000";
+  const orderFolder = file => listingFolders.get(file)?.dir ?? "";
+  const byFolders = () => orderFolders.checked && new Set(orderItems.map(item => orderFolder(item.file))).size > 1;
+
+  // Each folder's dictionaries together, the folders in the order of their first dictionary.
+  function gatherFolders() {
+    const groups = new Map();
+    for (const item of orderItems) {
+      const dir = orderFolder(item.file);
+      if (!groups.has(dir)) groups.set(dir, []);
+      groups.get(dir).push(item);
+    }
+    orderItems = [...groups.values()].flat();
+    return [...groups];
+  }
+
+  function renderOrderList(selected = orderList.value) {
+    const folders = byFolders();
+    orderList.setAttribute("aria-label", folders ? "Folder order" : "Dictionary order");
+    if (folders) {
+      orderList.replaceChildren(...gatherFolders().map(([dir, items]) => {
+        const label = listingFolders.get(items[0].file)?.label || "Other";
+        const hidden = items.filter(item => item.hidden).length;
+        const count = `${items.length} ${items.length === 1 ? "dictionary" : "dictionaries"}`;
+        const note = hidden === items.length ? ", hidden" : hidden ? `, ${hidden} hidden` : "";
+        const option = new Option(`${label} (${count}${note})`, FOLDER_ROW + dir);
+        option.title = items.map(item => item.name).join("\n");
+        option.classList.toggle("hidden-dictionary", hidden === items.length);
+        return option;
+      }));
     } else {
-      const groups = [];
-      options.forEach((option, index) => {
-        if (index === 0 || labels[index] !== labels[index - 1]) {
-          groups.push(Object.assign(document.createElement("optgroup"), { label: labels[index] }));
-        }
-        groups.at(-1).append(option);
-      });
-      orderList.replaceChildren(...groups);
+      orderList.replaceChildren(...orderItems.map(item => {
+        // Listed by filename; the title and the full path show on hover.
+        const option = new Option(item.name + (item.hidden ? " (hidden)" : ""), item.file);
+        option.title = `${item.title}\n${item.file}`;
+        option.classList.toggle("hidden-dictionary", item.hidden);
+        return option;
+      }));
     }
     orderList.value = selected;
+    if (orderList.selectedIndex < 0) orderList.selectedIndex = 0;
+    updateOrderButtons();
+  }
+
+  // The dictionaries of the selected row: one, or a folder's.
+  function selectedOrderItems() {
+    const value = orderList.value;
+    if (!value) return [];
+    if (!value.startsWith(FOLDER_ROW)) return orderItems.filter(item => item.file === value);
+    return orderItems.filter(item => orderFolder(item.file) === value.slice(FOLDER_ROW.length));
   }
 
   function updateOrderButtons() {
     const index = orderList.selectedIndex;
     moveUpButton.disabled = index <= 0;
     moveDownButton.disabled = index < 0 || index >= orderList.length - 1;
-    const option = orderList.selectedOptions[0];
-    hideButton.disabled = !option;
-    hideButton.textContent = option?.dataset.hidden ? "Show" : "Hide";
+    const items = selectedOrderItems();
+    hideButton.disabled = !items.length;
+    hideButton.textContent = items.length && items.every(item => item.hidden) ? "Show" : "Hide";
   }
 
-  function markHidden(option, hidden) {
-    if (hidden) option.dataset.hidden = "true";
-    else delete option.dataset.hidden;
-    option.classList.toggle("hidden-dictionary", hidden);
-    option.text = option.dataset.name + (hidden ? " (hidden)" : "");
-  }
-
-  function moveDictionary(delta) {
-    const option = orderList.selectedOptions[0];
-    const neighbor = orderList.options[orderList.selectedIndex + delta];
-    if (!option || !neighbor) return;
-    if (delta < 0) neighbor.before(option);
-    else neighbor.after(option);
-    option.selected = true;
-    groupOrderList();
+  function moveOrderRow(delta) {
+    const index = orderList.selectedIndex;
+    if (index < 0 || !orderList.options[index + delta]) return;
+    const rows = byFolders() ? gatherFolders().map(([, items]) => items) : orderItems.map(item => [item]);
+    [rows[index], rows[index + delta]] = [rows[index + delta], rows[index]];
+    orderItems = rows.flat();
     orderSort.value = "";
-    updateOrderButtons();
+    renderOrderList();
   }
 
   // ------------------------------------------------------------ suggestions
@@ -1531,64 +1558,50 @@
     settingsTapLookup.checked = appearance.tap_lookup;
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
-    orderList.replaceChildren(...(library?.dictionaries ?? []).map(dictionary => {
-      // Listed by filename; the title and the full path show on hover.
-      const name = dictionaryFilename(dictionary.file);
-      const option = Object.assign(new Option(name, dictionary.file), { title: `${dictionary.title}\n${dictionary.file}` });
-      option.dataset.name = name;
-      option.dataset.title = dictionary.title;
-      markHidden(option, !shown(dictionary));
-      return option;
+    orderItems = (library?.dictionaries ?? []).map(dictionary => ({
+      file: dictionary.file,
+      name: dictionaryFilename(dictionary.file),
+      title: dictionary.title,
+      entries: dictionary.entries,
+      hidden: !shown(dictionary),
     }));
-    const files = [...orderList.options].map(option => option.value);
-    orderSort.value = files.every((file, index) => index === 0 || compareByFolder(files[index - 1], file) <= 0)
+    orderSort.value = orderItems.every((item, index) => index === 0 || compareByFolder(orderItems[index - 1].file, item.file) <= 0)
       ? "path" : "";
-    groupOrderList();
-    orderList.selectedIndex = 0;
-    updateOrderButtons();
+    renderOrderList(orderItems[0]?.file ?? "");
     settingsDialog.returnValue = "";
     settingsDialog.showModal();
   });
   orderList.addEventListener("change", updateOrderButtons);
   orderFolders.addEventListener("change", () => {
-    groupOrderList();
-    updateOrderButtons();
+    // The same place stays selected: the folder of the dictionary, or its first dictionary.
+    const first = selectedOrderItems()[0]?.file ?? "";
+    renderOrderList(byFolders() ? FOLDER_ROW + orderFolder(first) : first);
   });
-  moveUpButton.addEventListener("click", () => moveDictionary(-1));
-  moveDownButton.addEventListener("click", () => moveDictionary(1));
+  moveUpButton.addEventListener("click", () => moveOrderRow(-1));
+  moveDownButton.addEventListener("click", () => moveOrderRow(1));
   hideButton.addEventListener("click", () => {
-    const option = orderList.selectedOptions[0];
-    if (!option) return;
-    markHidden(option, !option.dataset.hidden);
-    updateOrderButtons();
+    const items = selectedOrderItems();
+    const hide = !items.every(item => item.hidden);
+    for (const item of items) item.hidden = hide;
+    renderOrderList();
   });
   orderSort.addEventListener("change", () => {
     const sort = orderSort.value;
     if (!sort) return;
-    const selected = orderList.value;
-    const dictionaries = new Map(library.dictionaries.map(item => [item.file, item]));
-    const options = [...orderList.options].sort((a, b) => {
-      if (sort === "path") return compareByFolder(a.value, b.value);
-      if (sort.startsWith("filename")) {
-        const direction = sort.endsWith("-desc") ? -1 : 1;
-        return direction * compareNames(filename(a.value), filename(b.value));
-      }
-      if (sort.startsWith("entries")) {
-        const count = dictionaries.get(b.value).entries - dictionaries.get(a.value).entries;
-        return sort.endsWith("-desc") ? -count : count;
-      }
-      const titles = compareNames(a.dataset.title, b.dataset.title);
-      return sort === "title-desc" ? -titles : titles;
+    const direction = sort.endsWith("-desc") ? -1 : 1;
+    orderItems.sort((a, b) => {
+      if (sort === "path") return compareByFolder(a.file, b.file);
+      if (sort.startsWith("filename")) return direction * compareNames(filename(a.file), filename(b.file));
+      if (sort.startsWith("entries")) return direction * (b.entries - a.entries);
+      return direction * compareNames(a.title, b.title);
     });
-    orderList.replaceChildren(...options);
-    orderList.value = selected;
-    groupOrderList();
-    updateOrderButtons();
+    // With folders shown, the folders follow their first dictionary in the new order.
+    renderOrderList();
   });
   settingsDialog.addEventListener("close", async () => {
     if (settingsDialog.returnValue !== "save") return;
-    const files = Array.from(orderList.options, option => option.value);
-    const hidden = Array.from(orderList.options).filter(option => option.dataset.hidden).map(option => option.value);
+    const files = orderItems.map(item => item.file);
+    const hidden = orderItems.filter(item => item.hidden).map(item => item.file);
     const folder = files.length > 1 ? currentFolder : null;
     const next = {
       dark: settingsTheme.value === "dark",

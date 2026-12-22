@@ -19,6 +19,7 @@ DICTIONARIES = [
     {"id": 0, "title": "Sample English Dictionary", "file": "English/Sample English.mdx", "entries": 48210, "resource_files": 1},
     {"id": 1, "title": "Sample Thesaurus", "file": "Thesaurus/Sample Thesaurus.mdx", "entries": 12034, "resource_files": 0},
     {"id": 2, "title": "Sample Word Origins", "file": "English/Sample Word Origins.mdx", "entries": 9120, "resource_files": 0},
+    {"id": 3, "title": "Sample Idioms", "file": "Idioms/Sample Idioms.mdx", "entries": 6480, "resource_files": 0},
 ]
 
 WORDS = sorted("""race radio rain raise range rapid rare rate reach read ready real reason
@@ -49,6 +50,8 @@ ENTRIES = {
     (2, "serendipity"): """<p>Coined in 1754 by the writer Horace Walpole, after <i>The Three Princes of Serendip</i>,
 a tale whose heroes were always discovering, by chance, things they were not seeking.
 Serendip is an old name for Sri Lanka.</p>""",
+    (3, "serendipity"): """<p><b>by serendipity</b> — by a lucky chance.
+<div class=ex>We found the café by serendipity, looking for somewhere to shelter from the rain.</div></p>""",
 }
 
 
@@ -149,6 +152,9 @@ def main():
             if not dark:
                 page.click("#open-settings")
                 page.wait_for_timeout(400)
+                # The order list, which shows the folders.
+                page.locator("#dictionary-order-settings").scroll_into_view_if_needed()
+                page.wait_for_timeout(200)
                 save(page, "settings.png")
                 page.keyboard.press("Escape")
                 page.click('.tab[data-tab="tools"]')

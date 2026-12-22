@@ -14,7 +14,7 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/desktop.png" height="360" alt="MDict-RT on the desktop, showing a word from three dictionaries">
+  <img src="docs/screenshots/desktop.png" height="360" alt="MDict-RT on the desktop, showing a word from four dictionaries">
   <img src="docs/screenshots/phone.png" height="360" alt="A definition on a phone">
 </p>
 
@@ -25,7 +25,7 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
   <img src="docs/screenshots/desktop-dark.png" width="720" alt="The dark theme on the desktop">
 </p>
 <p align="center">
-  <img src="docs/screenshots/settings.png" width="720" alt="Settings">
+  <img src="docs/screenshots/settings.png" width="720" alt="Settings, with the dictionary folders in order">
 </p>
 <p align="center">
   <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
@@ -54,7 +54,7 @@ The desktop app has two more tabs, for making and repairing dictionaries and for
 | --- | --- | --- |
 | **Windows** | [x64 or ARM64 installer](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-win64.zip) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-windows-arm64.zip) |
 | **Linux** | [x64 or ARM64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
-| **macOS** | [Apple Silicon or Intel DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
+| **macOS** | [Apple Silicon DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
 | **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
 | **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Offline copy (ZIP)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
@@ -64,7 +64,7 @@ The links always download the newest version. For installers, AppImages, and DMG
 ### Installing
 
 - **Windows:** run the installer, or extract the portable ZIP and run `MDict-RT.exe`. Windows needs the Microsoft Edge WebView2 Runtime, which most current Windows systems already have.
-- **macOS:** open the DMG and copy MDict-RT to your Applications folder before opening it.
+- **macOS:** for Macs with Apple silicon (M1 or later); there is no build for Intel Macs. Open the DMG and copy MDict-RT to your Applications folder before opening it.
 - **Linux:** the AppImage runs on most systems. The smaller portable archive needs GTK 3, WebKitGTK 4.1, and the Ayatana AppIndicator libraries; extract it and run `./mdict-rt`.
 - **Android:** download the APK and open it. Your phone may ask you to allow installing apps from your browser or file manager.
 - **iPhone and iPad:** MDict-RT is not in the App Store. Download the `.ipa` and install it with a sideloading tool such as [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/), which signs it with your Apple ID. With a free Apple ID, Apple lets an app installed this way run for 7 days at a time; AltStore and SideStore renew it for you. The Simulator build is for trying the app in Xcode's Simulator on an Apple Silicon Mac.
@@ -86,7 +86,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
-- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names inside their folders, as **Settings › Order and visibility** does; click a folder to fold it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
@@ -105,7 +105,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
-- **Dictionaries → Order and visibility:** dictionaries are listed by filename (hover for the title). With **Show folders** on (the default), they are listed under the name of the folder they are in; a folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn it off for a plain list of filenames. Move dictionaries up or down, or sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
+- **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
 
 ## Phones
 

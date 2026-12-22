@@ -488,22 +488,25 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .dictionary-jumps button:hover { background: var(--raised); }
 
-/* The jump list's folders, on the desktop and in the phone sheet. */
+/* The jump list's folders, on the desktop and in the phone sheet: as large as the
+   dictionaries' names, in bold. */
 .jump-folder summary {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 3px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
+  padding: 5px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
   cursor: pointer;
   list-style: none;
 }
+.dictionary-jumps .jump-folder summary:hover { background: var(--raised); }
 .jump-folder summary::-webkit-details-marker { display: none; }
-.jump-folder summary::before { content: "▾"; font-size: 10px; transition: transform .15s; }
+.jump-folder summary::before { content: "▾"; font-size: 10px; color: var(--muted); transition: transform .15s; }
 .jump-folder:not([open]) summary::before { transform: rotate(-90deg); }
-.jump-count { margin-left: auto; font-weight: 400; }
+.jump-count { margin-left: auto; font-weight: 400; color: var(--muted); }
 .dictionary-jumps .jump-folder > button { padding-left: 22px; }
 
 .dictionary-sheet {
@@ -534,7 +537,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   background: var(--border);
 }
 .dictionary-sheet h2 { margin: 0; padding: 4px 18px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.dictionary-sheet .jump-folder summary { padding: 10px 18px 4px; font-size: 13px; }
+.dictionary-sheet .jump-folder summary { min-height: 48px; padding: 0 18px; border-radius: 0; font-size: 15px; }
 #dictionary-sheet-list button {
   display: flex;
   align-items: center;
@@ -664,8 +667,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   overflow-y: auto;
 }
 #dictionary-order-list option { padding: 5px 8px; border-radius: 6px; }
-#dictionary-order-list optgroup { padding-top: 4px; font-size: 12px; font-weight: 600; font-style: normal; color: var(--muted); }
-#dictionary-order-list optgroup option { font-size: 14px; font-weight: 400; color: var(--text); }
 #dictionary-order-list option:checked {
   background: linear-gradient(var(--accent-soft), var(--accent-soft));
   color: var(--accent-soft-text);
