@@ -6,7 +6,8 @@ use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_opener::OpenerExt;
 
-const PROJECT: &str = "https://github.com/jmazyar/MDict-RT";
+/// The project on GitHub, as owner/name.
+const REPOSITORY: &str = "jmazyar/MDict-RT";
 
 /// The version shown in Settings › About.
 #[tauri::command]
@@ -19,8 +20,8 @@ pub fn app_version(app: AppHandle) -> String {
 #[tauri::command]
 pub fn open_project_page(app: AppHandle, page: Option<String>) -> Result<(), String> {
     let url = match page.as_deref() {
-        Some("releases") => format!("{PROJECT}/releases/latest"),
-        _ => PROJECT.to_string(),
+        Some("releases") => format!("https://github.com/{REPOSITORY}/releases/latest"),
+        _ => format!("https://github.com/{REPOSITORY}"),
     };
     app.opener().open_url(url, None::<&str>).map_err(|error| error.to_string())
 }
@@ -41,18 +42,9 @@ pub async fn check_for_updates(app: AppHandle) -> Result<Update, String> {
     struct Release {
         tag_name: String,
     }
-    // Linux uses rustls with ring, as for downloading sounds (online_sounds.rs).
-    #[cfg(target_os = "linux")]
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("MDict-RT/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(std::time::Duration::from_secs(15))
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = crate::online_sounds::http_client(15, 30)?;
     let response = client
-        .get("https://api.github.com/repos/jmazyar/MDict-RT/releases/latest")
+        .get(format!("https://api.github.com/repos/{REPOSITORY}/releases/latest"))
         .header("Accept", "application/vnd.github+json")
         .send()
         .await

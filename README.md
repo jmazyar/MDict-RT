@@ -28,6 +28,9 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
   <img src="docs/screenshots/settings.png" width="720" alt="Settings, with the dictionary folders in order">
 </p>
 <p align="center">
+  <img src="docs/screenshots/settings-lookup.png" width="720" alt="Settings for looking up, with the dictionary opened first">
+</p>
+<p align="center">
   <img src="docs/screenshots/phone-groups.png" width="200" alt="The word index groups on a phone">
   <img src="docs/screenshots/phone-index-dark.png" width="200" alt="The word index on a phone in the dark theme">
   <img src="docs/screenshots/phone-dictionaries.png" width="200" alt="The dictionaries with the word, by folder, on a phone">
@@ -86,7 +89,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
-- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- Each lookup opens the first dictionary that has the word, or the last one you opened when **Dictionary opened first** in Settings is set to **Last opened dictionary**. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
@@ -126,7 +129,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 
 **Inside the app:**
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
-- Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition; the one you are reading has a ✓.
+- Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. With two or more folders, the **−**/**+** button at the top folds or unfolds them all.
 - Scrolling down a definition hides the search bar so you can read. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
 **Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.

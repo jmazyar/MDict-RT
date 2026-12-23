@@ -16,7 +16,7 @@ Everything for developers and maintainers: how to test, build, and release MDict
 All tests run on GitHub, so nothing needs to be installed to test a change. Open **Actions → Build/Release → Run workflow** and untick the platforms: nothing is built or published. The **Tests** job runs:
 
 - the Rust unit tests (`cargo test --manifest-path src-tauri/Cargo.toml`)
-- `dev/tests/test_app.py`, which checks the app page in Chromium, Firefox, and WebKit with a stand-in for the Tauri backend
+- `dev/tests/test_app.py`, which checks the app page in Chromium, Firefox, and WebKit with a stand-in for the Tauri backend, including a library in two folders: folding the dictionary list's folders, and which dictionary opens first
 - `dev/tests/test_web.py`, which checks the web version, built from the current code, with small generated dictionaries
 
 ## Build/Release workflow
@@ -28,7 +28,7 @@ Releases are started by hand only; pushing a tag does not start a build. Open **
 
 | Option | What it does |
 | --- | --- |
-| **Update README screenshots** | Also runs the tests, takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. When publishing, the README pictures then show the version being published. |
+| **Update README screenshots** | Takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. When publishing, the README pictures then show the version being published. |
 
 Every run starts with the **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. The platform builds start only after the tests pass, and the release is created only when the tests and all selected builds pass. A run that only tests has a queue of its own, so it never pushes a waiting release out.
 
@@ -104,8 +104,10 @@ Android and iOS:
 ```bash
 # Android with JDK, SDK, and NDK installed
 cargo tauri android init
-cargo tauri icon src-tauri/icons/icon.png
+# The icons go to a temporary folder, so the ones kept in src-tauri/icons stay as they are.
+cargo tauri icon src-tauri/icons/icon.png --output /tmp/mdict-icons
 android_res=src-tauri/gen/android/app/src/main/res
+cp -R /tmp/mdict-icons/android/. "$android_res/"
 for icon in ic_launcher ic_launcher_round; do
   cp src-tauri/icons/android-launcher.xml "$android_res/mipmap-anydpi-v26/$icon.xml"
 done
@@ -131,13 +133,14 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 - Dictionaries hidden in Settings are kept per library in `hidden_dictionaries` (beside `dictionary_orders`), applied when the library opens, and set later with `set_hidden_dictionaries`. `Library::searched`, `lookup`, and `similar` skip them (the web worker's `searched` does the same); the page also leaves them out of About and the **Words from** menu.
 - Opening a library reads only the `.mdx` headwords. Each dictionary's `.mdd` files are indexed on first use, and a background thread reads those of the shown dictionaries right after loading (`prepare_resources`), so the word list is ready sooner and the first pictures and sounds do not wait. It stops when another library is opened. Each open gets a number (`OPENED` in `lib.rs`): an older open that finishes after a newer one is discarded, and the page ignores its answer too (`openRequest`). A dictionary's icon is only looked for when its About page asks for it (`mdict://…/<id>/?icon`). A `.mdx` is opened once: the file its index was read from is kept open for its records. A `.mdd` opens on its first record read, so a large library does not reach the open-file limit of phones (about 256).
 - All file access of the library and the reader goes through `files.rs` (`open`, `read`, `is_file`, `is_dir`, `children`), so the phone app can read a folder through Android's document access (see Phones). `children` returns whether each entry is a folder from the listing itself. Files read whole, such as a stylesheet beside a dictionary, are at most 256 MB (`MAX_READ`).
-- The page gets each dictionary's path relative to the opened folder (`Library::info`; on the web, `relativePath` in `web/worker.js`), or the full path for individually chosen files. `findListingFolders` in `dictionary.js` turns them into the folders shown in **Order and visibility** and in the dictionary jump list (`renderJumpTree`, used for the desktop sidebar and the phone sheet `#dictionary-sheet`); both follow **Show folders** (`group_folders`). In Settings the order is kept as `orderItems` (one per dictionary, with its hidden flag); with folders shown, `gatherFolders` keeps each folder's dictionaries together and the list shows one row per folder, which **Move up**, **Move down** and **Hide** apply to as a whole. The jump list shows folder names at the size of the dictionary names, in bold.
+- The page gets each dictionary's path relative to the opened folder (`Library::info`; on the web, `relativePath` in `web/worker.js`), or the full path for individually chosen files. `findListingFolders` in `dictionary.js` turns them into the folders shown in **Order and visibility** and in the dictionary jump list (`renderJumpTree`, used for the desktop sidebar and the phone sheet `#dictionary-sheet`); both follow **Show folders** (`group_folders`). In Settings the order is kept as `orderItems` (one per dictionary, with its hidden flag); with folders shown, `gatherFolders` keeps each folder's dictionaries together and the list shows one row per folder, which **Move up**, **Move down** and **Hide** apply to as a whole. The jump list shows folder names at the size of the dictionary names, in bold. Its heading has a −/+ button (`updateFoldButtons`) that folds or unfolds every folder; it is shown only with two or more folders. The list marks no dictionary as the current one, on desktop or phones.
 - `@@@LINK=` redirects are followed up to 5 steps, in the app and on the web.
 - Dictionary Tools writes MDict 2.0. When building an MDX it keeps only the headwords and the position of each definition in `entries.txt`, and reads each definition again while writing.
 
 ### Entries and audio
 
 - Each definition is shown in its own frame (`src-tauri/src/entry-frame.html`), served through the `mdict://` protocol (`protocol.rs`), which only serves files inside the dictionary's folder, and never the `.mdx` or `.mdd` files themselves. Dictionary scripts and styles run inside the frame. On the web the frames use `srcdoc`, and the page's `frame-src 'none'` policy, added by `web/build.mjs`, stops their scripts from opening other pages.
+- The first dictionary with the word opens, unless the word index shows one dictionary (that one opens) or **Dictionary opened first** is **Last opened dictionary** (`open_last`): then the dictionary whose section was last opened by hand (`lastOpenedFile`, set in `openSection`, kept until the app closes) opens when it has the word. When that is not the first section, it is scrolled into view.
 - An entry's frame is created when its section first opens, so a word found in many dictionaries does not load every entry at once. `lookup_word` returns only the dictionary ids; `definition` builds each entry from the last lookup when it is shown.
 - `sound://` links and audio players play MP3, WAV, OGG, and M4A from the MDD files. Speex (`.spx`) is decoded to WAV (`audio.rs`, and `decodeSpeex` in the web reader), since web views cannot play it; a decoder panic is caught, which is why the release profile keeps `panic = "unwind"`.
 
@@ -152,7 +155,7 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 - The embedded browser's cache is in `mdict-data/webview` on Windows and Linux; macOS uses an in-memory profile.
 - An `M Dict` folder beside the executable is opened on the first start.
 - The page saves the dark or light theme in `localStorage` (`mdict-theme`), and `src/theme.js` applies it before the page draws, so the window does not flash light.
-- Settings → About (`about.rs`): `app_version` gives the version, and `open_project_page` opens the GitHub page or its latest release with `tauri-plugin-opener`; it opens only those two addresses. On desktop, **Check for updates** calls `check_for_updates`, which reads the latest release from the GitHub API and compares version numbers. This is the only place the viewer connects to the internet, and only when the button is clicked.
+- Settings → About (`about.rs`): `app_version` gives the version, and `open_project_page` opens the GitHub page or its latest release with `tauri-plugin-opener` (a dependency on every platform, since phones show the link too); it opens only those two addresses. On desktop, **Check for updates** calls `check_for_updates`, which reads the latest release from the GitHub API and compares version numbers. This is the only place the viewer connects to the internet, and only when the button is clicked. It uses the same client as the sound downloads (`http_client` in `online_sounds.rs`): native TLS on Windows and macOS, and rustls with ring on Linux and other Unix desktops, so no system OpenSSL is needed.
 - Windows packages list Javad Mazyar as publisher; the macOS and iOS bundles carry the creator credit in their metadata.
 
 ### Phones

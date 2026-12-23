@@ -462,9 +462,15 @@ impl Library {
 
     /// Hides the dictionaries with these files, as listed in `info`.
     pub fn hide_files(&self, files: &[String]) {
-        let ids: Vec<usize> = self.info().dictionaries.into_iter()
-            .filter(|d| files.contains(&d.file)).map(|d| d.id).collect();
-        self.set_hidden(&ids);
+        for dictionary in &self.dictionaries {
+            let file = self.relative_file(dictionary);
+            dictionary.hidden.store(files.iter().any(|hidden| *hidden == file), Ordering::Relaxed);
+        }
+    }
+
+    /// The dictionary's path relative to the opened folder, or its full path.
+    fn relative_file(&self, dictionary: &Dictionary) -> String {
+        dictionary.path.strip_prefix(&self.folder).unwrap_or(&dictionary.path).to_string_lossy().into_owned()
     }
 
     pub fn info(&self) -> LibraryInfo {
@@ -476,12 +482,7 @@ impl Library {
                 .map(|(id, d)| DictionaryInfo {
                     id,
                     title: d.title.clone(),
-                    file: d
-                        .path
-                        .strip_prefix(&self.folder)
-                        .unwrap_or(&d.path)
-                        .to_string_lossy()
-                        .into_owned(),
+                    file: self.relative_file(d),
                     entries: d.mdx.keys.len(),
                     resource_files: d.mdd_paths.len(),
                 })
@@ -632,11 +633,11 @@ impl Library {
         }
         let mut words: Vec<_> = found.into_iter().collect();
         words.sort_by(|(a_key, (a_edits, a_count, _)), (b_key, (b_edits, b_count, _))| {
-            let same_start = |key: &str| key.chars().next() != query.first().copied();
+            let other_start = |key: &str| key.chars().next() != query.first().copied();
             a_edits
                 .cmp(b_edits)
                 .then(b_count.cmp(a_count))
-                .then(same_start(a_key).cmp(&same_start(b_key)))
+                .then(other_start(a_key).cmp(&other_start(b_key)))
                 .then(a_key.cmp(b_key))
         });
         words.into_iter().take(limit).map(|(_, (_, _, text))| text.to_string()).collect()

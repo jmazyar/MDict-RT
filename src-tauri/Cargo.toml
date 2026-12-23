@@ -20,13 +20,13 @@ lzokay-native = { version = "0.2", default-features = false, features = ["decomp
 ripemd = "0.2"
 regex = "1"
 oxideav-speex = "0.0.12"
+# Opens the project's GitHub page from Settings › About in the system's browser.
+tauri-plugin-opener = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 # The folder and file pickers; the phone apps use their own in mobile-folder.
 tauri-plugin-dialog = "2"
-# Opens the project's GitHub page from Settings › About in the system's browser.
-tauri-plugin-opener = "2"
 # Unpacks the Character Components table. Tauri already uses it for the page files.
 brotli = { version = "9", default-features = false, features = ["std"] }
 # Downloads a dictionary's online sounds (Dictionary Tools); reqwest is set per system below.
@@ -42,8 +42,11 @@ reqwest = { version = "0.13", default-features = false, features = ["native-tls-
 
 [target.'cfg(target_os = "linux")'.dependencies]
 tauri = { version = "2", features = ["linux-ksni"] }
-# Linux TLS in Rust with ring, so the app does not need the system's OpenSSL (libssl) to start.
-# Certificates come from the system (rustls-platform-verifier).
+
+# Linux (and other Unix desktops): TLS in Rust with ring, so the app does not need the
+# system's OpenSSL (libssl) to start. Certificates come from the system
+# (rustls-platform-verifier).
+[target.'cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 

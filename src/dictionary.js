@@ -1014,7 +1014,7 @@
 
   // The jump list as a tree: a folder for each folder of dictionaries with the word, holding
   // their filenames, as Settings lists them. One folder, or Show folders off, gives a plain list.
-  function renderJumpTree(container, pick, current = -1) {
+  function renderJumpTree(container, pick) {
     const groups = new Map();
     jumps.forEach((jump, index) => {
       const folder = appearance.group_folders ? listingFolders.get(jump.file)?.label ?? "" : "";
@@ -1026,7 +1026,6 @@
       button.type = "button";
       button.textContent = jumps[index].name;
       button.title = jumps[index].file;
-      if (index === current) button.setAttribute("aria-current", "true");
       button.addEventListener("click", () => pick(index));
       return button;
     };
@@ -1038,11 +1037,12 @@
     container.replaceChildren(...[...groups].map(([folder, indexes]) => {
       const node = document.createElement("details");
       node.className = "jump-folder";
-      node.open = !foldedFolders.has(folder) || indexes.includes(current);
+      node.open = !foldedFolders.has(folder);
       const summary = document.createElement("summary");
       const count = document.createElement("span");
       count.className = "jump-count";
       count.textContent = String(indexes.length);
+      count.setAttribute("aria-label", `${indexes.length} ${indexes.length === 1 ? "dictionary" : "dictionaries"}`);
       summary.append(folder, count);
       node.append(summary, ...indexes.map(item));
       node.addEventListener("toggle", () => {
@@ -1074,22 +1074,6 @@
       // Each folder's toggle event remembers the choice.
       for (const folder of folders) folder.open = open;
     });
-  }
-
-  // The dictionary being read: the open one, or with every section open, the last one whose
-  // section starts above the top of the view.
-  function readingIndex() {
-    if (!expandAll) {
-      const open = pageSections.findIndex(page => !page.section.classList.contains("collapsed"));
-      if (open >= 0) return open;
-    }
-    if (!definitions.getClientRects().length) return -1;
-    const top = definitions.getBoundingClientRect().top + 40;
-    let reading = 0;
-    pageSections.forEach((page, index) => {
-      if (page.section.getBoundingClientRect().top <= top) reading = index;
-    });
-    return reading;
   }
 
   function showDictionaryJumps(visible) {
@@ -1170,6 +1154,8 @@
       ? library.dictionaries.find(dictionary => dictionary.file === lastOpenedFile && resultsByDictionary.has(dictionary.id))?.id
       : undefined;
     const opensFirst = query !== "about" && resultsByDictionary.has(indexFilter) ? indexFilter : lastOpened ?? null;
+    // The section opened first, when it is not the first one, is scrolled into view.
+    let firstOpened = null;
     for (const dictionary of library.dictionaries) {
       const result = resultsByDictionary.get(dictionary.id);
       if (!result) continue;
@@ -1212,6 +1198,7 @@
       const page = { section, header, frame: null, label, dictionary, dictId: result.dict_id, query, requested: false };
       updateDefinitionLabel(page);
       setExpanded(page, expandAll || (opensFirst === null ? !pageSections.length : dictionary.id === opensFirst));
+      if (dictionary.id === opensFirst && pageSections.length) firstOpened = section;
       pageSections.push(page);
       header.addEventListener("click", () => {
         if (section.classList.contains("collapsed")) {
@@ -1233,6 +1220,7 @@
       });
     }
     renderJumpTree(jumpList, index => jumps[index].go());
+    if (firstOpened && !expandAll) firstOpened.scrollIntoView({ block: "start" });
     if (mobile) {
       sheetButton.textContent = `Dictionaries (${jumps.length})`;
       sheetButton.hidden = false;
@@ -1600,9 +1588,8 @@
       sheet.close();
       showMobileIndex(false);
       jumps[index].go();
-    }, readingIndex());
+    });
     sheet.showModal();
-    sheetList.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
   });
   // A tap above the sheet closes it.
   sheet.addEventListener("click", event => {
@@ -1626,7 +1613,7 @@
   }
   function openProject(page) {
     if (web) window.open(page === "releases" ? `${PROJECT_URL}/releases/latest` : PROJECT_URL, "_blank", "noopener");
-    else call("open_project_page", { page }).catch(error => { updateStatus.textContent = String(error); });
+    else call("open_project_page", { page }).catch(error => setStatus(String(error)));
   }
   document.getElementById("open-project").addEventListener("click", () => openProject());
   getUpdateButton.addEventListener("click", () => openProject("releases"));

@@ -2,7 +2,8 @@
 
 Covers the folder and file buttons, About, the mobile search area and Back steps,
 "MDict-RT" from other apps, the definition menu, tapping a word to look it up,
-and the spacing between dictionaries.
+the spacing between dictionaries, folding the folders of the dictionary list, and which
+dictionary opens first.
 """
 import http.server
 
@@ -33,8 +34,8 @@ ANDROID = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, l
 BACKEND = """(() => {
   const options = %s;
   const library = { errors: [], dictionary_order: [], dictionaries: [
-    { id: 0, title: "Alpha", file: "a.mdx", entries: 10, resource_files: 0 },
-    { id: 1, title: "Beta", file: "b.mdx", entries: 20, resource_files: 1 } ] };
+    { id: 0, title: "Alpha", file: options.folders ? "English/a.mdx" : "a.mdx", entries: 10, resource_files: 0 },
+    { id: 1, title: "Beta", file: options.folders ? "German/b.mdx" : "b.mdx", entries: 20, resource_files: 1 } ] };
   // Words for scrolling the word index: w0000 to w0999.
   const index = Array.from({ length: 1000 }, (_, i) => "w" + String(i).padStart(4, "0"));
   window.opened = [];
@@ -92,10 +93,10 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
 
-        def open_page(mobile=False, saved=False, shared=None):
+        def open_page(mobile=False, saved=False, shared=None, folders=False):
             page = browser.new_page(viewport={"width": 390 if mobile else 1180, "height": 700},
                                     user_agent=ANDROID if mobile else None)
-            options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries}
+            options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries, "folders": folders}
             page.add_init_script(BACKEND % __import__("json").dumps(options))
             page.goto(app + "index.html")
             page.wait_for_timeout(600)
@@ -405,6 +406,64 @@ def main():
         page.click(".spelling-suggestions >> text=zap")
         page.wait_for_timeout(400)
         check("choosing a similar word looks it up", headword(page) == "zap")
+        page.close()
+
+        # Dictionaries in two folders: folding them, and the dictionary opened first.
+        page = open_page(folders=True)
+        page.click("#choose-folder")
+        page.wait_for_timeout(300)
+        look_up(page, "one")
+        folders = "[...document.querySelectorAll('#dictionary-jump-list .jump-folder')].map(folder => folder.open)"
+        opened = "[...document.querySelectorAll('.dict-result')].map(section => !section.classList.contains('collapsed'))"
+        check("the dictionary list shows both folders", page.evaluate(folders) == [True, True])
+        check("the fold button shows with two folders",
+              page.is_visible("#jump-fold") and page.inner_text("#jump-fold") == "−")
+        page.click("#dictionary-jump-list .jump-folder >> nth=0 >> summary")
+        page.wait_for_timeout(200)
+        look_up(page, "two")
+        check("a folded folder stays folded for the next word",
+              headword(page) == "two" and page.evaluate(folders) == [False, True])
+        page.click("#jump-fold")
+        page.wait_for_timeout(200)
+        check("the fold button folds every folder",
+              page.evaluate(folders) == [False, False] and page.inner_text("#jump-fold") == "+")
+        page.click("#jump-fold")
+        page.wait_for_timeout(200)
+        check("and unfolds them all", page.evaluate(folders) == [True, True])
+        check("the first dictionary opens first", page.evaluate(opened) == [True, False])
+        page.click(".dict-result >> nth=1 >> .dict-title")
+        page.wait_for_timeout(200)
+        look_up(page, "three")
+        check("by default the first dictionary opens for the next word", page.evaluate(opened) == [True, False])
+        page.click("#open-settings")
+        page.select_option("#settings-open-first", "last")
+        page.click("text=Save settings")
+        page.wait_for_timeout(300)
+        page.click(".dict-result >> nth=1 >> .dict-title")
+        page.wait_for_timeout(200)
+        look_up(page, "two")
+        check("Last opened dictionary opens it for the next word", page.evaluate(opened) == [False, True])
+        page.click("#dictionary-jump-list button:not(.jump-fold) >> nth=0")
+        page.wait_for_timeout(200)
+        look_up(page, "one")
+        check("a dictionary picked in the list is the last opened one", page.evaluate(opened) == [True, False])
+        page.close()
+
+        # On a phone the Dictionaries sheet opens with a folder folded.
+        page = open_page(mobile=True, saved=True, folders=True)
+        external = lambda word: (page.evaluate(f"window.mdictExternalLookup('{word}')"), page.wait_for_timeout(400))
+        external("one")
+        page.click("#mobile-dictionary-sheet")
+        page.wait_for_timeout(300)
+        page.click("#dictionary-sheet-list .jump-folder >> nth=0 >> summary")
+        page.keyboard.press("Escape")
+        page.wait_for_timeout(200)
+        external("two")
+        page.click("#mobile-dictionary-sheet")
+        page.wait_for_timeout(300)
+        check("the phone sheet opens with a folder folded",
+              page.evaluate("document.getElementById('dictionary-sheet').open")
+              and page.is_visible("#sheet-fold"))
 
         browser.close()
     results.finish()

@@ -243,6 +243,8 @@ fn decode(bytes: Vec<u8>) -> Option<Pcm> {
     let (id, parameters) = (track.id, track.codec_params.clone());
     let mut decoder = symphonia::default::get_codecs().make(&parameters, &DecoderOptions::default()).ok()?;
     let mut pcm = Pcm { samples: Vec::new(), channels: 0, rate: 0 };
+    // One buffer for the whole sound, made larger when a packet does not fit.
+    let mut buffer: Option<SampleBuffer<i16>> = None;
     loop {
         let packet = match format.next_packet() {
             Ok(packet) => packet,
@@ -265,7 +267,10 @@ fn decode(bytes: Vec<u8>) -> Option<Pcm> {
             return None;
         }
         (pcm.rate, pcm.channels) = (spec.rate, channels);
-        let mut buffer = SampleBuffer::<i16>::new(decoded.capacity() as u64, spec);
+        if buffer.as_ref().is_none_or(|buffer| buffer.capacity() < decoded.capacity() * source) {
+            buffer = Some(SampleBuffer::new(decoded.capacity() as u64, spec));
+        }
+        let Some(buffer) = buffer.as_mut() else { return None };
         buffer.copy_interleaved_ref(decoded);
         if source <= 2 {
             pcm.samples.extend_from_slice(buffer.samples());

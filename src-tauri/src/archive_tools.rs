@@ -15,7 +15,6 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 pub async fn pick_archive_path(app: AppHandle, kind: String) -> std::result::Result<Option<PathBuf>, String> {
     let dialog = app.dialog().file();
     let path = match kind.as_str() {
-        #[cfg(desktop)]
         "folder" => dialog.blocking_pick_folder(),
         "archive" => dialog.add_filter("MDict archives", &["mdx", "mdd"]).blocking_pick_file(),
         "text" => dialog.add_filter("MDX source text", &["txt"]).blocking_pick_file(),

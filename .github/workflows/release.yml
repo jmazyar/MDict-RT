@@ -1,8 +1,8 @@
 name: Build/Release
 
-# Started by hand from the Actions tab: pick the branch, the tag, and what to run: the tests,
-# the README screenshots, and the platforms. The selected platforms are built and published
-# as a release; with no platform ticked, it only runs the tests and screenshots.
+# Started by hand from the Actions tab: pick the branch, the tag, the README screenshots, and
+# the platforms. The tests always run. The selected platforms are built and published as a
+# release; with no platform ticked, it only runs the tests and screenshots.
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,7 @@ on:
         type: string
         default: ''
       screenshots:
-        description: Update README screenshots (runs the tests too; committed only when they pass)
+        description: Update README screenshots (committed only when every test passes)
         type: boolean
         default: true
       windows:
@@ -70,7 +70,6 @@ jobs:
       selected: ${{ steps.plan.outputs.selected }}
       desktop: ${{ steps.plan.outputs.desktop }}
       head: ${{ steps.plan.outputs.head }}
-      checks: ${{ steps.plan.outputs.checks }}
       screenshots: ${{ steps.plan.outputs.screenshots }}
     steps:
       - uses: actions/checkout@v7
@@ -154,9 +153,6 @@ jobs:
             [[ "$version" == *.*.* ]] || version="$version.0"
           fi
 
-          # The tests always run: the screenshots are taken by the test job, and a release is
-          # only made when the tests pass.
-          checks=true
           selected="$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n")[:-1]')"
           # macOS is built with iOS, on one Mac (the apple job).
           desktop="$(jq -c '[.[] | select(startswith("windows") or startswith("linux"))]' <<< "$selected")"
@@ -184,14 +180,13 @@ jobs:
             echo "selected=$selected"
             echo "desktop=$desktop"
             echo "head=$head"
-            echo "checks=$checks"
             echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### $mode${tag:+: $tag}"
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
             echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
-            echo "Tests: $checks. README screenshots: $SCREENSHOTS."
+            echo "README screenshots: $SCREENSHOTS."
           } >> "$GITHUB_STEP_SUMMARY"
 
   # Rust unit tests, the browser tests of the app page and the web version, and the README
@@ -199,7 +194,6 @@ jobs:
   checks:
     name: Tests
     needs: plan
-    if: needs.plan.outputs.checks == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:

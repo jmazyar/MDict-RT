@@ -513,12 +513,11 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   padding: 10px 8px;
   background: var(--sidebar);
 }
-.dictionary-jumps h2 { margin: 0 8px 8px; font-size: 13px; color: var(--muted); }
+.dictionary-jumps h2 { font-size: 13px; color: var(--muted); }
 /* The heading, with a button at its far right that folds or unfolds every folder. */
 .jump-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .dictionary-jumps .jump-heading { margin: 0 8px 8px; }
 .jump-heading h2 { margin: 0; }
-.dictionary-jumps .jump-heading h2 { margin: 0; }
 .jump-fold {
   display: grid;
   place-items: center;
@@ -535,7 +534,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .jump-fold:hover { color: var(--text); border-color: var(--accent-border); }
 .jump-fold[hidden] { display: none; }
-.dictionary-jumps button {
+#dictionary-jump-list button {
   display: block;
   width: 100%;
   padding: 5px 8px;
@@ -549,7 +548,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   white-space: nowrap;
   cursor: pointer;
 }
-.dictionary-jumps button:hover { background: var(--raised); }
+#dictionary-jump-list button:hover { background: var(--raised); }
 
 /* The jump list's folders, on the desktop and in the phone sheet: as large as the
    dictionaries' names, in bold. */
@@ -570,7 +569,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .jump-folder summary::before { content: "▾"; font-size: 10px; color: var(--muted); transition: transform .15s; }
 .jump-folder:not([open]) summary::before { transform: rotate(-90deg); }
 .jump-count { margin-left: auto; font-weight: 400; color: var(--muted); }
-.dictionary-jumps .jump-folder > button { padding-left: 22px; }
+#dictionary-jump-list .jump-folder > button { padding-left: 22px; }
 
 .dictionary-sheet {
   inset: auto 0 0 0;
@@ -606,7 +605,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 #dictionary-sheet-list button {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   width: 100%;
   min-height: 48px;
   padding: 0 18px;
@@ -619,8 +617,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 #dictionary-sheet-list .jump-folder > button { padding-left: 34px; }
 #dictionary-sheet-list button:active { background: var(--hover); }
-#dictionary-sheet-list button[aria-current="true"] { color: var(--accent); font-weight: 600; }
-#dictionary-sheet-list button[aria-current="true"]::after { content: "✓"; }
 
 .settings-dialog {
   background: var(--surface);

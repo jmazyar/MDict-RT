@@ -21,6 +21,7 @@ mod smaller_sounds;
 use library::{Library, LibraryInfo, Match};
 use settings::{Appearance, PortableStorage};
 use serde::Serialize;
+#[cfg(desktop)]
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};

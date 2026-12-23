@@ -26,8 +26,15 @@ impl Archive {
     /// The headwords, separated by NUL (a key ends at NUL, so none contains one). They are
     /// handed over: records are read by offset, so the reader does not keep them. Called once.
     pub fn keys(&mut self) -> String {
-        let keys: Vec<String> = self.0.keys.iter_mut().map(|entry| std::mem::take(&mut entry.text)).collect();
-        keys.join("\0")
+        let keys = &mut self.0.keys;
+        let mut joined = String::with_capacity(keys.iter().map(|entry| entry.text.len() + 1).sum());
+        for (index, entry) in keys.iter_mut().enumerate() {
+            if index > 0 {
+                joined.push('\0');
+            }
+            joined.push_str(&std::mem::take(&mut entry.text));
+        }
+        joined
     }
 
     pub fn text(&self, index: usize) -> Result<String, String> {

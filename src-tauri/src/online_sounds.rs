@@ -38,6 +38,24 @@ const AUDIO: &[&str] = &["mp3", "wav", "ogg", "oga", "m4a", "aac", "spx"];
 /// The most kinds of other web addresses reported, those in the most entries first.
 const MAX_LINKS: usize = 30;
 
+/// The client for Dictionary Tools downloads and Check for updates, with these timeouts in
+/// seconds.
+pub(crate) fn http_client(connect: u64, total: u64) -> Result<reqwest::Client, String> {
+    // Linux and other Unix desktops use rustls with ring (see Cargo.toml); installing it again
+    // later does nothing.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    // Deprecated only because ring has no post-quantum key exchange; aws-lc-rs would add a
+    // heavy C build, which downloading files does not need.
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(concat!("MDict-RT/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(connect))
+        .timeout(Duration::from_secs(total))
+        .build()
+        .map_err(|error| error.to_string())
+}
+
 static BUSY: AtomicBool = AtomicBool::new(false);
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
@@ -468,18 +486,7 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
         ).map_err(|error| error.to_string())?;
     }
     let online = project.join("resources").join("online");
-    // Linux uses rustls with ring (see Cargo.toml); installing it again later does nothing.
-    #[cfg(target_os = "linux")]
-    // Deprecated only because ring has no post-quantum key exchange; aws-lc-rs would add a
-    // heavy C build, which downloading sound files does not need.
-    #[allow(deprecated)]
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
-        .user_agent(concat!("MDict-RT/", env!("CARGO_PKG_VERSION")))
-        .connect_timeout(Duration::from_secs(20))
-        .timeout(Duration::from_secs(60))
-        .build()
-        .map_err(|error| error.to_string())?;
+    let client = http_client(20, 60)?;
 
     let total = sounds.len();
     let sounds = Arc::new(sounds);
@@ -634,7 +641,8 @@ async fn fetch(client: &reqwest::Client, sound: &Sound, path: &Path, partial: &P
     }
 }
 
-async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Fetch> {
+/// The sound's bytes as received, without a copy.
+async fn get(client: &reqwest::Client, url: &str) -> Result<impl AsRef<[u8]>, Fetch> {
     let response = client.get(url).send().await.map_err(|error| Fetch::Failed(error.to_string()))?;
     let status = response.status();
     if matches!(status.as_u16(), 400 | 403 | 404 | 410) {
@@ -650,7 +658,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Fetch> {
     if bytes.is_empty() || bytes.len() > MAX_SOUND_SIZE || crate::protocol::audio_type(&bytes).is_none() {
         return Err(Fetch::Missing("not a sound file".into()));
     }
-    Ok(bytes.to_vec())
+    Ok(bytes)
 }
 
 #[cfg(test)]

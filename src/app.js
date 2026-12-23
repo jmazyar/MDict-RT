@@ -16,7 +16,6 @@ const READY = "Type components above, or pick them below.";
 const blockNames = ["BMP","ExA","ExB","ExC","ExD","ExE","ExF","ExG","ExH","CMP","SUP","OTH"];
 const enabledBlocks = new Set(blockNames);
 let categories = [];
-let keyboardGroups = [];
 let debounceTimer;
 let searchRequest = 0;
 // The most characters a search lists.
@@ -98,9 +97,7 @@ async function loadKeyboard() {
 }
 
 function splitKeyboardGroups(category) {
-  const raw = category.groups || [];
-  if (!raw.length) return [];
-  return raw.map(group => [...group].filter(ch => ch !== ","));
+  return (category.groups || []).map(group => [...group].filter(ch => ch !== ","));
 }
 
 function selectCategory(index) {
@@ -109,8 +106,7 @@ function selectCategory(index) {
     else button.removeAttribute("aria-current");
   }
   keyboardHeading.textContent = categories[index]?.name ?? "Components";
-  keyboardGroups = splitKeyboardGroups(categories[index]);
-  renderKeyboard(keyboardGroups);
+  renderKeyboard(splitKeyboardGroups(categories[index]));
 }
 
 function renderKeyboard(groups) {

@@ -81,6 +81,7 @@ BACKEND = """(() => {
   const library = { errors: [], dictionary_order: [], dictionaries: options.dictionaries };
   const commands = {
     is_mobile_app: () => options.mobile,
+    app_version: () => "2.0.0",
     get_appearance: () => ({ dark: options.dark, text_size: 15, show_filenames: false, tap_lookup: false }),
     saved_folder: () => "/home/user/Dictionaries",
     saved_files: () => [],
@@ -152,6 +153,11 @@ def main():
             if not dark:
                 page.click("#open-settings")
                 page.wait_for_timeout(400)
+                # Looking up, with the dictionary opened first set to the last opened one.
+                page.select_option("#settings-open-first", "last")
+                page.locator("#settings-lookup").evaluate("heading => heading.scrollIntoView({ block: 'start' })")
+                page.wait_for_timeout(200)
+                save(page, "settings-lookup.png")
                 # The order list, which shows the folders.
                 page.locator("#dictionary-order-settings").scroll_into_view_if_needed()
                 page.wait_for_timeout(200)
