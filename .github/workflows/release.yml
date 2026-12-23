@@ -240,6 +240,19 @@ jobs:
             tar -xz --strip-components=2 -C "$RUNNER_TEMP" "binaryen-$binaryen/bin/wasm-opt"
           PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
 
+      # The web job packages this build, so the web version is built only once. Kept before
+      # the tests run, exactly as built.
+      - name: Keep the web build
+        if: contains(fromJSON(needs.plan.outputs.selected), 'web')
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-build
+          path: docs/web
+          if-no-files-found: error
+          retention-days: 1
+          # build.mjs writes a .nojekyll file.
+          include-hidden-files: true
+
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -603,32 +616,16 @@ jobs:
     name: Web package
     runs-on: ubuntu-latest
     steps:
+      # The redirect page and the rest of docs/ come from the commit; the site is the one the
+      # Tests job built and tested.
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.head }}
-      - uses: actions/setup-node@v7
+      - name: Get the tested web build
+        uses: actions/download-artifact@v8
         with:
-          node-version: '26'
-      - name: Add the WebAssembly target
-        run: rustup target add wasm32-unknown-unknown
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: web/reader
-      - name: Build WebAssembly reader
-        run: |
-          cargo build --locked --release --target wasm32-unknown-unknown --manifest-path web/reader/Cargo.toml
-      - name: Assemble static site
-        run: |
-          version=0.2.130
-          curl --fail --silent --show-error --location \
-            "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$version/wasm-bindgen-$version-x86_64-unknown-linux-musl.tar.gz" |
-            tar -xz --strip-components=1 -C "$RUNNER_TEMP" "wasm-bindgen-$version-x86_64-unknown-linux-musl/wasm-bindgen"
-          # wasm-opt shrinks the WebAssembly reader.
-          binaryen=version_133
-          curl --fail --silent --show-error --location \
-            "https://github.com/WebAssembly/binaryen/releases/download/$binaryen/binaryen-$binaryen-x86_64-linux.tar.gz" |
-            tar -xz --strip-components=2 -C "$RUNNER_TEMP" "binaryen-$binaryen/bin/wasm-opt"
-          PATH="$RUNNER_TEMP:$PATH" node web/build.mjs
+          name: web-build
+          path: docs/web
       - name: Upload the GitHub Pages site
         if: >-
           needs.plan.outputs.mode == 'Publish release'

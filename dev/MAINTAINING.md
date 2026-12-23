@@ -30,7 +30,7 @@ Releases are started by hand only; pushing a tag does not start a build. Open **
 | --- | --- |
 | **Update README screenshots** | Takes the screenshots with sample dictionaries (`dev/tests/screenshots.py`), and commits them to `docs/screenshots` in your name, only when every test passes. When publishing, the README pictures then show the version being published. |
 
-Every run starts with the **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. The platform builds start only after the tests pass, and the release is created only when the tests and all selected builds pass. A run that only tests has a queue of its own, so it never pushes a waiting release out.
+Every run starts with the **Tests** job: Rust unit tests, a web build from the current code, and the browser tests in Chromium, Firefox, and WebKit. When **Web** is ticked, the **Web package** job packages and publishes that same tested build (the `web-build` artifact), so the web version is built only once. The platform builds start only after the tests pass, and the release is created only when the tests and all selected builds pass. A run that only tests has a queue of its own, so it never pushes a waiting release out.
 
 The screenshots are also kept with every run, as the **screenshots** artifact. Rust and Gradle build caches make repeated runs faster.
 
@@ -72,7 +72,7 @@ The workflow deploys the site after publishing a release with **Web** selected, 
 
 If GitHub rejects a tag deployment, open **Settings → Environments → github-pages → Deployment branches and tags**. Choose **Selected branches and tags**, add a **Branch** rule for the default branch and a **Tag** rule for `v*`, then rerun the failed deployment job.
 
-The web build writes the site to `docs/web`, which is not kept in the repository; Pages publishes `docs/` (the redirect page and the built site) from the workflow artifact. `web/build.mjs` adapts the app page for the web. If a change to `src/index.html` means one of its edits no longer applies, the build stops with an error instead of producing a broken site.
+The web build writes the site to `docs/web`, which is not kept in the repository. It is built once, in the **Tests** job; the **Web package** job takes that build (the `web-build` artifact, kept for a day) and adds it to the checked-out `docs/`. Pages publishes `docs/` (the redirect page and the built site) from the workflow artifact. `web/build.mjs` adapts the app page for the web. If a change to `src/index.html` means one of its edits no longer applies, the build stops with an error instead of producing a broken site.
 
 ## Android signing
 
