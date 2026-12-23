@@ -123,6 +123,18 @@ fn redirect_entry_navigation(html: &str) -> Cow<'_, str> {
     code.replace_all(html, |found: &Captures| redirect_navigation(&found[0]).into_owned())
 }
 
+/// Removes what the entry's policy may not cover: tags that send the frame to another
+/// address after a delay, and hints that make the web view contact a server ahead of time
+/// (DNS prefetch, preconnect, prefetch, prerender). The web version drops all `meta` and such
+/// `link` tags (web/backend.js `prepareEntry`).
+fn remove_web_hints(html: &str) -> Cow<'_, str> {
+    static HINTS: OnceLock<Regex> = OnceLock::new();
+    let hints = HINTS.get_or_init(|| {
+        Regex::new(r#"(?i)<meta(?-u:\b)[^>]*http-equiv\s*=\s*["']?refresh[^>]*>|<link(?-u:\b)[^>]*rel\s*=\s*["']?[^"'>]*(?:dns-prefetch|preconnect|prefetch|prerender)[^>]*>"#).unwrap()
+    });
+    hints.replace_all(html, "")
+}
+
 fn entry_document(html: &str) -> String {
     static ROOT_URL: OnceLock<regex::Regex> = OnceLock::new();
     static FILE_URL: OnceLock<regex::Regex> = OnceLock::new();
@@ -135,6 +147,7 @@ fn entry_document(html: &str) -> String {
     });
     let html = root_url.replace_all(html, "${1}${2}");
     let html = file_url.replace_all(&html, "${1}./");
+    let html = remove_web_hints(&html);
     let html = redirect_entry_navigation(&html);
     format!(
         "{}{}{}",
@@ -219,6 +232,14 @@ pub(crate) fn serve_resource(
 #[cfg(test)]
 mod tests {
     use super::redirect_navigation;
+
+    #[test]
+    fn removes_refresh_tags_and_server_hints() {
+        assert_eq!(
+            super::remove_web_hints(r#"<META HTTP-EQUIV="refresh" content="0;url=https://example.com"><link rel="dns-prefetch" href="//t.example.com"><link rel=preconnect href="https://t.example.com"><link rel="stylesheet" href="a.css"><p>a</p>"#),
+            r#"<link rel="stylesheet" href="a.css"><p>a</p>"#
+        );
+    }
 
     #[test]
     fn scripts_open_entries_through_the_entry_frame() {

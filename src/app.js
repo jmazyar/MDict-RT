@@ -18,8 +18,10 @@ const enabledBlocks = new Set(blockNames);
 let categories = [];
 let debounceTimer;
 let searchRequest = 0;
-// The most characters a search lists.
+// The most characters a search lists, and how many are asked for: more than that, since
+// those no installed font can show are left out.
 const MAX_MATCHES = 99;
+const ASKED_MATCHES = 400;
 
 async function search() {
   const query = queryInput.value.trim();
@@ -36,8 +38,7 @@ async function search() {
       query,
       variant: variantInput.checked,
       enabledBlocks: [...enabledBlocks],
-      // One more than is shown, to tell whether there are more.
-      limit: MAX_MATCHES + 1
+      limit: ASKED_MATCHES
     });
   } catch (error) {
     if (request === searchRequest) summaryElement.textContent = `Search failed: ${error}`;
@@ -49,16 +50,20 @@ async function search() {
 }
 
 function renderMatches(matches, query, elapsedMs) {
-  matchesElement.replaceChildren();
-  const more = matches.length > MAX_MATCHES;
-  for (const result of matches.slice(0, MAX_MATCHES)) {
+  // Characters no installed font has would only be empty boxes, so they are left out.
+  const visible = matches.filter(result => hasGlyph(result.word));
+  const hidden = matches.length - visible.length;
+  const more = visible.length > MAX_MATCHES || matches.length >= ASKED_MATCHES;
+  matchesElement.replaceChildren(...visible.slice(0, MAX_MATCHES).map(result => {
     const button = characterButton("match", result.word, `Components: ${result.minimum_components || result.components}`);
     button.dataset.block = result.block;
-    matchesElement.appendChild(button);
-  }
+    return button;
+  }));
+  const count = more ? `more than ${MAX_MATCHES}` : visible.length;
   summaryElement.textContent =
-    `“${query}”: ${more ? `more than ${MAX_MATCHES}` : matches.length} ` +
-    `character${matches.length === 1 ? "" : "s"} (${elapsedMs / 1000} s)`;
+    `“${query}”: ${count} character${count === 1 ? "" : "s"}` +
+    (hidden && !more ? `, and ${hidden} that no font on this computer can show` : "") +
+    ` (${elapsedMs / 1000} s)`;
 }
 
 function appendComponent(component) {
@@ -82,9 +87,10 @@ async function decompose() {
   if (await search() && (!result || result === word)) summaryElement.textContent += " These are already basic components.";
 }
 
-// Characters that no installed font has are shown by their code point, not as empty boxes:
-// each is drawn on a canvas and compared with a character that no font has. Where the system
-// draws a different missing-character box per block (macOS), they still show as boxes.
+// Characters that no installed font has, such as the table's own components in the private
+// use area, are left out instead of being shown as empty boxes: each is drawn on a canvas and
+// compared with a character that no font has. Where the system draws a different
+// missing-character box per block (macOS), they still show as boxes.
 const glyphContext = Object.assign(document.createElement("canvas"), { width: 40, height: 40 })
   .getContext("2d", { willReadFrequently: true });
 const glyphs = new Map();
@@ -97,7 +103,7 @@ function drawGlyph(text) {
 function hasGlyph(text) {
   if (!glyphContext) return true;
   if (!missingGlyph) {
-    const font = getComputedStyle(document.querySelector(".components")).getPropertyValue("--cjk-font").trim();
+    const font = getComputedStyle(document.querySelector(".components")).getPropertyValue("--cjk-font").replace(/\s+/g, " ").trim();
     glyphContext.font = `28px ${font || "serif"}`;
     missingGlyph = drawGlyph("\u{10FFFD}");
   }
@@ -109,20 +115,12 @@ function hasGlyph(text) {
   }
   return glyphs.get(text);
 }
-// A button for a character, or for its code point when it cannot be shown.
 function characterButton(className, text, title = "") {
   const button = document.createElement("button");
   button.type = "button";
   button.className = className;
-  button.dataset.text = text;
-  if (hasGlyph(text)) {
-    button.textContent = text;
-    button.title = title;
-  } else {
-    button.classList.add("no-glyph");
-    button.textContent = [...text].map(ch => `U+${ch.codePointAt(0).toString(16).toUpperCase()}`).join(" ");
-    button.title = `${title ? `${title}. ` : ""}No font on this computer shows this character.`;
-  }
+  button.textContent = text;
+  if (title) button.title = title;
   return button;
 }
 
@@ -156,7 +154,8 @@ function renderKeyboard(groups) {
   const keys = [];
   for (const group of groups) {
     for (const component of group) {
-      if (!component.trim()) continue;
+      // A component no installed font has cannot be recognised, so it gets no key.
+      if (!component.trim() || !hasGlyph(component)) continue;
       keys.push(characterButton("key", component));
     }
   }
@@ -220,12 +219,12 @@ document.getElementById("components-form").addEventListener("submit", event => {
 matchesElement.addEventListener("click", event => {
   const match = event.target.closest(".match");
   if (!match) return;
-  queryInput.value = match.dataset.text;
+  queryInput.value = match.textContent;
   search();
 });
 keyboardElement.addEventListener("click", event => {
   const key = event.target.closest(".key");
-  if (key) appendComponent(key.dataset.text);
+  if (key) appendComponent(key.textContent);
 });
 categoryElement.addEventListener("click", event => {
   const button = event.target.closest(".category");

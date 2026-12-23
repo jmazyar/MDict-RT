@@ -1277,6 +1277,23 @@
     for (const page of pageSections) setExpanded(page, expanded);
   }
 
+  // A shield on the title bar of a dictionary whose entry tried to reach websites, which its
+  // frame's policy refused: the hosts are in its tooltip.
+  function showBlocked(frame, hosts) {
+    const page = pageSections.find(page => page.frame === frame);
+    if (!page || !hosts.length) return;
+    let badge = page.header.querySelector(".dict-blocked");
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "dict-blocked";
+      badge.textContent = "🛡";
+      page.header.append(badge);
+    }
+    const text = `Blocked: this entry tried to reach ${hosts.join(", ")}. MDict-RT stays offline.`;
+    badge.title = text;
+    badge.setAttribute("aria-label", text);
+  }
+
   function dictionaryBase(dictId) {
     return `${resourceBase}${dictId}/`;
   }
@@ -1306,6 +1323,7 @@
         frame
       );
     } else if (typeof value === "string" && value.length <= 8192) {
+      if (type === "blocked") showBlocked(frame, value.split(" ").filter(Boolean));
       if (type === "lookup") lookup(safeDecode(value));
       if (type === "sound") {
         const path = safeDecode(value).replaceAll("\\", "/").replace(/^\/+/, "");
@@ -1606,11 +1624,10 @@
   chooseButton.addEventListener("click", () => chooseLibrary("choose_folder"));
   chooseFilesButton.addEventListener("click", () => chooseLibrary("choose_files"));
   aboutButton.addEventListener("click", showAbout);
-  // Settings › About: the project's page, its latest release (Check for updates), and the
-  // sponsor pages, opened in the browser. The app itself never goes online. The apps open
-  // only the addresses open_project_page knows; the web version opens these.
+  // Settings › About: the latest release (Check for updates), the sponsor pages, and what
+  // MDict-RT is built with, opened in the browser. The app itself never goes online. The apps
+  // open only the addresses open_project_page knows; the web version opens these.
   const ABOUT_LINKS = {
-    project: "https://github.com/jmazyar/MDict-RT",
     releases: "https://github.com/jmazyar/MDict-RT/releases/latest",
     sponsor: "https://github.com/sponsors/jmazyar",
     paypal: "https://paypal.me/JMazyar",
@@ -1619,8 +1636,6 @@
     webassembly: "https://webassembly.org/",
   };
   if (web) {
-    // The web version is always the latest.
-    document.getElementById("check-updates").remove();
     const platform = document.getElementById("about-platform");
     platform.dataset.link = "webassembly";
     platform.style.setProperty("--badge", "#654ff0");

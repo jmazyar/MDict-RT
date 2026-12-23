@@ -531,9 +531,9 @@ jobs:
     env: &apple-env
       MACOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'macos') }}
       IOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'ios') }}
-    # The same steps run in apple-14, then apple-intel, when no Mac takes this job.
+    # The same steps run in apple-intel when no Apple silicon Mac takes this job.
     steps: &apple-steps
-      # Tells the next fallback job that a Mac took this job, so a failed build is not repeated.
+      # Tells apple-intel that a Mac took this job, so a failed build is not repeated.
       - id: started
         run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
@@ -542,18 +542,21 @@ jobs:
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
-      - name: Install iOS tools
+      - &ios-tools
+        name: Install iOS tools
         if: env.IOS == 'true'
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
           brew install xcodegen
           rustup target add aarch64-apple-ios-sim aarch64-apple-ios
-      - uses: Swatinem/rust-cache@v2
+      - &apple-rust-cache
+        uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
           key: apple
-      - name: Install prebuilt Tauri CLI
+      - &apple-tauri-cli
+        name: Install prebuilt Tauri CLI
         run: npm install --global @tauri-apps/cli@2.13.0
 
       - name: Generate the macOS bundle icon
@@ -575,7 +578,8 @@ jobs:
           args: --target aarch64-apple-darwin --bundles dmg --config tauri.ci.conf.json
 
       # iOS is built even when the macOS build failed, so one problem does not hide another.
-      - name: Build iOS for the simulator
+      - &ios-prepare
+        name: Prepare the iOS project
         if: ${{ !cancelled() && env.IOS == 'true' }}
         run: |
           tauri ios init --ci --skip-targets-install
@@ -583,6 +587,12 @@ jobs:
           ruby src-tauri/ios-share/add-share-extension.rb
           (cd src-tauri/gen/apple && xcodegen generate)
           tauri icon src-tauri/icons/icon.png
+      # The Simulator app is for Apple silicon Macs, so it is built only on one (not in
+      # apple-intel); it is for trying the app in Xcode, not for installing it.
+      - &ios-simulator-build
+        name: Build iOS for the simulator
+        if: ${{ !cancelled() && env.IOS == 'true' && runner.arch == 'ARM64' }}
+        run: |
           tauri ios build --ci --no-sign --target aarch64-sim
           app="$(find src-tauri/gen/apple -type d -name '*.app' ! -path '*.xcarchive/*' -print -quit)"
           test -n "$app"
@@ -604,7 +614,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/ipa/Payload"
           cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
           (cd "$RUNNER_TEMP/ipa" && zip -qry "$GITHUB_WORKSPACE/MDict-RT-iOS.ipa" Payload)
-      - if: ${{ !cancelled() && env.IOS == 'true' }}
+      - if: ${{ !cancelled() && env.IOS == 'true' && runner.arch == 'ARM64' }}
         uses: actions/upload-artifact@v7
         with:
           name: MDict-RT-iOS-simulator
@@ -621,25 +631,12 @@ jobs:
 
 
   # GitHub sometimes has no Apple silicon Mac free, and the apple job then ends without
-  # starting. The same build is then tried on macOS 14, and then on an Intel Mac, which builds
-  # the same Apple silicon and iPhone apps. A build that started and failed is not repeated.
-  apple-14:
+  # starting. The same build then runs on an Intel Mac, which builds the same Apple silicon
+  # and iPhone apps. A build that started and failed is not repeated.
+  apple-intel:
     needs: [plan, checks, apple]
     if: >-
       !cancelled() && needs.checks.result == 'success' && needs.apple.outputs.started != 'true'
-      && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
-    name: Build macOS and iOS (macOS 14)
-    runs-on: macos-14
-    outputs:
-      started: ${{ steps.started.outputs.started }}
-    env: *apple-env
-    steps: *apple-steps
-
-  apple-intel:
-    needs: [plan, checks, apple, apple-14]
-    if: >-
-      !cancelled() && needs.checks.result == 'success'
-      && needs.apple.outputs.started != 'true' && needs.apple-14.outputs.started != 'true'
       && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
     name: Build macOS and iOS (Intel Mac)
     runs-on: macos-15-intel
@@ -683,15 +680,15 @@ jobs:
           compression-level: 0
 
   create-release:
-    needs: [plan, checks, desktop, android, apple, apple-14, apple-intel, web]
+    needs: [plan, checks, desktop, android, apple, apple-intel, web]
     # Unselected platform jobs are skipped. macOS and iOS come from the apple job, or from
-    # apple-14 or apple-intel when no Mac was free for the one before.
+    # apple-intel when no Apple silicon Mac was free.
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.checks.result == 'success'
       && needs.plan.outputs.mode == 'Publish release'
       && needs.desktop.result != 'failure' && needs.android.result != 'failure' && needs.web.result != 'failure'
       && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
-        || needs.apple.result == 'success' || needs.apple-14.result == 'success' || needs.apple-intel.result == 'success')
+        || needs.apple.result == 'success' || needs.apple-intel.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -807,6 +804,48 @@ jobs:
           gh release edit "$RELEASE_TAG" --title "MDict-RT $RELEASE_TAG" \
             --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest
 
+
+  # When apple-intel built the Apple apps (no Apple silicon Mac was free), the Simulator app,
+  # which is for Apple silicon Macs, is added to the published release here, once an Apple
+  # silicon Mac is free. It does not hold the release back: if no Mac comes, that release has
+  # no Simulator ZIP.
+  ios-simulator:
+    name: Add the iOS Simulator app
+    needs: [plan, create-release, apple-intel, publish]
+    if: >-
+      !cancelled() && needs.publish.result == 'success' && needs.apple-intel.result == 'success'
+      && contains(fromJSON(needs.plan.outputs.selected), 'ios')
+    runs-on: macos-15
+    permissions:
+      contents: write
+    env: *apple-env
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.head }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-version
+        with:
+          version: ${{ needs.plan.outputs.version }}
+      - *ios-tools
+      - *apple-rust-cache
+      - *apple-tauri-cli
+      - *ios-prepare
+      - *ios-simulator-build
+      - name: Add it to the release and its download guide
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+        run: |
+          gh release upload "$RELEASE_TAG" MDict-RT-iOS-simulator.zip --clobber
+          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
+          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
+          # The guide between its markers is written again, now with the Simulator ZIP.
+          node .github/scripts/release-downloads.mjs "$RUNNER_TEMP/release-body.md" \
+            "$RUNNER_TEMP/release-assets.json" "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
+          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
   deploy-web:
     name: Deploy web app to GitHub Pages
     needs: [plan, publish]

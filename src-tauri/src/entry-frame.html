@@ -2,6 +2,7 @@
 <html>
 <head>
 <meta charset="utf-8">
+<meta http-equiv="x-dns-prefetch-control" content="off">
 <base href="./">
 <style>
   html, body { margin: 0; overflow-y: hidden; }
@@ -18,6 +19,17 @@
 <script>
   (() => {
     const send = (type, value) => parent.postMessage({ type, value }, "*");
+
+    // The entry's policy refuses everything from websites, such as trackers and scripts. The
+    // servers it tried to reach are reported, so the page can show that something was blocked.
+    const blocked = new Set();
+    document.addEventListener("securitypolicyviolation", event => {
+      let host = "";
+      try { host = new URL(event.blockedURI).host; } catch {}
+      if (!host || blocked.has(host) || blocked.size >= 20) return;
+      blocked.add(host);
+      send("blocked", [...blocked].join(" "));
+    });
 
     // Some dictionaries play their sounds from a website. The viewer never goes online:
     // it plays the copy downloaded with Dictionary Tools, stored as online/<server>/<path>.
