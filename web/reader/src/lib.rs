@@ -23,9 +23,11 @@ impl Archive {
         self.0.attribute(name).map(str::to_owned)
     }
 
-    pub fn keys(&self) -> Result<String, String> {
-        let keys: Vec<_> = self.0.keys.iter().map(|entry| &entry.text).collect();
-        serde_json::to_string(&keys).map_err(|error| error.to_string())
+    /// The headwords, separated by NUL (a key ends at NUL, so none contains one). They are
+    /// handed over: records are read by offset, so the reader does not keep them. Called once.
+    pub fn keys(&mut self) -> String {
+        let keys: Vec<String> = self.0.keys.iter_mut().map(|entry| std::mem::take(&mut entry.text)).collect();
+        keys.join("\0")
     }
 
     pub fn text(&self, index: usize) -> Result<String, String> {

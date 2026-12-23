@@ -118,7 +118,7 @@ fn redirect_entry_navigation(html: &str) -> Cow<'_, str> {
         return Cow::Borrowed(html);
     }
     let code = CODE.get_or_init(|| {
-        Regex::new(r#"(?is)<script\b[^>]*>.*?</script\s*>|\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)|\shref\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')"#).unwrap()
+        Regex::new(r#"(?is)<script(?-u:\b)[^>]*>.*?</script\s*>|\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)|\shref\s*=\s*(?:"\s*javascript:[^"]*"|'\s*javascript:[^']*')"#).unwrap()
     });
     code.replace_all(html, |found: &Captures| redirect_navigation(&found[0]).into_owned())
 }
@@ -128,7 +128,7 @@ fn entry_document(html: &str) -> String {
     static FILE_URL: OnceLock<regex::Regex> = OnceLock::new();
     // Keep root-relative and legacy file:// resource attributes inside the dictionary.
     let root_url = ROOT_URL.get_or_init(|| {
-        regex::Regex::new(r#"(?i)(\b(?:src|href)\s*=\s*["'])/([^/])"#).unwrap()
+        regex::Regex::new(r#"(?i)((?-u:\b)(?:src|href)\s*=\s*["'])/([^/])"#).unwrap()
     });
     let file_url = FILE_URL.get_or_init(|| {
         regex::Regex::new(r#"(?i)([\s<](?:src|href|poster|background)\s*=\s*["']?)file:/+"#).unwrap()

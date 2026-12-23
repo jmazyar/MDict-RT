@@ -122,7 +122,15 @@ fn run(source: &Path, destination: &Path, kbps: u32, progress: &Channel<Progress
 
 fn shrink_archive(source: &Path, work: &Path, rate: Bitrate, progress: &Channel<Progress>) -> Result<Smaller, String> {
     let _ = progress.send(Progress { stage: "extracting", done: 0, total: 0 });
-    let (project, _) = extract(source, work).map_err(|error| error.to_string())?;
+    let (project, damaged) = extract(source, work).map_err(|error| error.to_string())?;
+    // The smaller copy would quietly leave those files out.
+    if damaged > 0 {
+        return Err(format!(
+            "{damaged} file{} in this .mdd could not be read, so a smaller copy would leave {} out. Repair the file first.",
+            if damaged == 1 { "" } else { "s" },
+            if damaged == 1 { "it" } else { "them" },
+        ));
+    }
     let mut files = Vec::new();
     collect_sounds(&project.join("resources"), &mut files).map_err(|error| error.to_string())?;
 
@@ -199,7 +207,10 @@ fn collect_sounds(folder: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()
 fn shrink_file(path: &Path, rate: Bitrate) -> std::io::Result<bool> {
     let original = fs::read(path)?;
     let size = original.len() as u64;
-    let Some(encoded) = decode(original).and_then(|pcm| encode(&pcm, rate)) else {
+    let Some(encoded) = decode(original).and_then(|mut pcm| {
+        trim_end_silence(&mut pcm);
+        encode(&pcm, rate)
+    }) else {
         return Ok(false);
     };
     if encoded.len() as u64 * 10 >= size * 9 {
@@ -274,6 +285,24 @@ fn decode(bytes: Vec<u8>) -> Option<Pcm> {
     (!pcm.samples.is_empty() && pcm.rate > 0).then_some(pcm)
 }
 
+/// Samples this quiet or quieter count as silence: about -50 dB.
+const SILENCE: i16 = 100;
+/// Kept after the last sound, so a word does not end abruptly: a tenth of a second.
+const KEPT_TAIL_MS: u32 = 100;
+
+/// Cuts the silence at the end of a sound, keeping a short quiet tail. A sound that is silent
+/// throughout is left as it is.
+fn trim_end_silence(pcm: &mut Pcm) {
+    let channels = pcm.channels.max(1);
+    let Some(last) = pcm.samples.chunks(channels).rposition(|frame| frame.iter().any(|sample| sample.unsigned_abs() > SILENCE as u16)) else {
+        return;
+    };
+    let keep = last + 1 + (pcm.rate * KEPT_TAIL_MS / 1000) as usize;
+    if keep * channels < pcm.samples.len() {
+        pcm.samples.truncate(keep * channels);
+    }
+}
+
 /// MP3 at a constant bitrate, mono or joint stereo like the sound itself. LAME picks the
 /// output sample rate that suits the bitrate.
 fn encode(pcm: &Pcm, rate: Bitrate) -> Option<Vec<u8>> {
@@ -329,6 +358,21 @@ mod tests {
             wav.extend_from_slice(&sample.to_le_bytes());
         }
         wav
+    }
+
+    #[test]
+    fn cuts_the_silence_at_the_end() {
+        // Half a second of sound, then a second of silence, in stereo at 1,000 Hz.
+        let mut samples = vec![5_000i16; 1_000];
+        samples.extend(std::iter::repeat_n(0i16, 2_000));
+        let mut pcm = Pcm { samples, channels: 2, rate: 1_000 };
+        trim_end_silence(&mut pcm);
+        // The sound and a tenth of a second after it.
+        assert_eq!(pcm.samples.len(), (500 + 100) * 2);
+
+        let mut quiet = Pcm { samples: vec![0; 400], channels: 1, rate: 1_000 };
+        trim_end_silence(&mut quiet);
+        assert_eq!(quiet.samples.len(), 400);
     }
 
     #[test]

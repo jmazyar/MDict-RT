@@ -51,9 +51,13 @@ function selectFiles(files) {
 
 function choose(input) {
   return new Promise((resolve, reject) => {
+    let settled = false;
     function done() {
+      if (settled) return;
+      settled = true;
       input.removeEventListener("change", done);
       input.removeEventListener("cancel", done);
+      removeEventListener("focus", returned);
       const files = Array.from(input.files);
       input.value = "";
       if (!files.length) {
@@ -68,8 +72,14 @@ function choose(input) {
         reject(error.message);
       }
     }
+    // Browsers without the picker's cancel event: the page gets the focus back, and a choice
+    // has had time to arrive by then.
+    function returned() {
+      setTimeout(() => { if (!input.files.length) done(); }, 1000);
+    }
     input.addEventListener("change", done);
     input.addEventListener("cancel", done);
+    addEventListener("focus", returned);
     input.click();
   });
 }
@@ -224,6 +234,8 @@ function pageAssets(id) {
   }
 
   async function css(text, from = "", ancestors = new Set()) {
+    // Most styles, such as the style="" of each element, load nothing.
+    if (!/url\(|@import/i.test(text)) return text;
     const imports = [];
     const placeholder = () => `/*mdict-import-${imports.length - 1}*/`;
     // Process imports before asset URLs so nested styles resolve their own relative paths.
@@ -345,6 +357,8 @@ function entryResources() {
     if (src !== undefined) audio.src = src;
     return audio;
   };
+  // So `x instanceof Audio` still holds for audio elements.
+  window.Audio.prototype = HTMLAudioElement.prototype;
 
   // Markup added by scripts bypasses the setters above.
   new MutationObserver(changes => {
@@ -387,10 +401,8 @@ async function prepareEntry(html, { asset, css, stylesheet, script }) {
       }
     }
     if (element.localName === "style") {
-      const link = document.createElement("link");
-      link.rel = "stylesheet";
-      link.href = await dataUrl(new Blob([await css(element.textContent)], { type: "text/css" }));
-      element.replaceWith(link);
+      // The entry's policy allows inline styles; the text cannot end its element early.
+      element.textContent = (await css(element.textContent)).replace(/<\/style/gi, "<\\/style");
     } else if (element.localName === "link") {
       const url = element.rel.toLowerCase() === "stylesheet" ? await stylesheet(element.getAttribute("href") || "") : "";
       if (url) {

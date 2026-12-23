@@ -16,11 +16,13 @@ pub(crate) struct Appearance {
     pub(crate) tap_lookup: bool,
     /// Settings lists the dictionaries under folder headings, or as plain filenames.
     pub(crate) group_folders: bool,
+    /// A new word opens the dictionary whose entry was opened last, when it has the word.
+    pub(crate) open_last: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true }
+        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_last: false }
     }
 }
 

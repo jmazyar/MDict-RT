@@ -9,6 +9,10 @@ const queryInput = document.getElementById("query");
 const matchesElement = document.getElementById("matches");
 const summaryElement = document.getElementById("summary");
 const variantInput = document.getElementById("variant");
+const categoryElement = document.getElementById("categories");
+const keyboardElement = document.getElementById("keyboard");
+const keyboardHeading = document.getElementById("keyboard-heading");
+const READY = "Type components above, or pick them below.";
 const blockNames = ["BMP","ExA","ExB","ExC","ExD","ExE","ExF","ExG","ExH","CMP","SUP","OTH"];
 const enabledBlocks = new Set(blockNames);
 let categories = [];
@@ -24,7 +28,7 @@ async function search() {
   const request = ++searchRequest;
   if (!query) {
     matchesElement.replaceChildren();
-    summaryElement.textContent = "Ready";
+    summaryElement.textContent = READY;
     return;
   }
   let response;
@@ -54,10 +58,6 @@ function renderMatches(matches, query, elapsedMs) {
     button.dataset.block = result.block;
     button.textContent = result.word;
     button.title = `Components: ${result.minimum_components || result.components}`;
-    button.addEventListener("click", () => {
-      queryInput.value = result.word;
-      search();
-    });
     matchesElement.appendChild(button);
   }
   summaryElement.textContent =
@@ -74,23 +74,26 @@ function appendComponent(component) {
 async function decompose() {
   const word = queryInput.value.trim();
   if (!word) return;
-  const result = await invoke("decompose", { word });
-  if (result) queryInput.value = result;
+  try {
+    const result = await invoke("decompose", { word });
+    if (result) queryInput.value = result;
+  } catch (error) {
+    summaryElement.textContent = String(error);
+    return;
+  }
   search();
 }
 
 async function loadKeyboard() {
   categories = await invoke("get_keyboard");
-  const categoryElement = document.getElementById("categories");
-  categoryElement.replaceChildren();
-  categories.forEach((category, index) => {
+  categoryElement.replaceChildren(...categories.map((category, index) => {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "category";
     button.textContent = category.name;
-    button.addEventListener("click", () => selectCategory(index));
-    categoryElement.appendChild(button);
-  });
+    button.dataset.index = String(index);
+    return button;
+  }));
   selectCategory(0);
 }
 
@@ -101,16 +104,17 @@ function splitKeyboardGroups(category) {
 }
 
 function selectCategory(index) {
-  document.querySelectorAll(".category").forEach((element, i) =>
-    element.classList.toggle("active", i === index)
-  );
+  for (const button of categoryElement.children) {
+    if (Number(button.dataset.index) === index) button.setAttribute("aria-current", "true");
+    else button.removeAttribute("aria-current");
+  }
+  keyboardHeading.textContent = categories[index]?.name ?? "Components";
   keyboardGroups = splitKeyboardGroups(categories[index]);
   renderKeyboard(keyboardGroups);
 }
 
 function renderKeyboard(groups) {
-  const keyboard = document.getElementById("keyboard");
-  keyboard.replaceChildren();
+  const keys = [];
   for (const group of groups) {
     for (const component of group) {
       if (!component.trim()) continue;
@@ -118,11 +122,11 @@ function renderKeyboard(groups) {
       key.type = "button";
       key.className = "key";
       key.textContent = component;
-      key.title = component;
-      key.addEventListener("click", () => appendComponent(component));
-      keyboard.appendChild(key);
+      keys.push(key);
     }
   }
+  keyboardElement.replaceChildren(...keys);
+  keyboardElement.scrollTop = 0;
 }
 
 function setupBlocks() {
@@ -145,9 +149,22 @@ function setupBlocks() {
     label.append(checkbox, document.createTextNode(labels[block]));
     container.appendChild(label);
   }
-  document.getElementById("block-toggle").addEventListener("click", () =>
-    container.classList.toggle("open")
-  );
+  const toggle = document.getElementById("block-toggle");
+  const show = open => {
+    container.classList.toggle("open", open);
+    toggle.setAttribute("aria-expanded", String(open));
+  };
+  toggle.addEventListener("click", () => show(!container.classList.contains("open")));
+  // Closes on a click elsewhere or Escape, like a menu.
+  document.addEventListener("click", event => {
+    if (!event.target.closest(".block-menu")) show(false);
+  });
+  container.addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      show(false);
+      toggle.focus();
+    }
+  });
 }
 
 document.getElementById("clear").addEventListener("click", () => {
@@ -160,14 +177,31 @@ document.getElementById("backspace").addEventListener("click", () => {
   search();
 });
 document.getElementById("decompose").addEventListener("click", decompose);
-document.getElementById("search").addEventListener("click", search);
+document.getElementById("components-form").addEventListener("submit", event => {
+  event.preventDefault();
+  search();
+});
+// One listener each for the characters, the component keys, and the groups.
+matchesElement.addEventListener("click", event => {
+  const match = event.target.closest(".match");
+  if (!match) return;
+  queryInput.value = match.textContent;
+  search();
+});
+keyboardElement.addEventListener("click", event => {
+  const key = event.target.closest(".key");
+  if (key) appendComponent(key.textContent);
+});
+categoryElement.addEventListener("click", event => {
+  const button = event.target.closest(".category");
+  if (button) selectCategory(Number(button.dataset.index));
+});
 variantInput.addEventListener("change", search);
 queryInput.addEventListener("input", () => {
   clearTimeout(debounceTimer);
   debounceTimer = setTimeout(search, 120);
 });
 queryInput.addEventListener("keydown", event => {
-  if (event.key === "Enter") search();
   if (event.key === "Escape") {
     queryInput.value = "";
     search();
@@ -185,11 +219,19 @@ document.querySelectorAll(".tab").forEach(tab =>
 
 // The character table is large: it is only unpacked when the tab is first opened.
 let componentsReady = false;
+let keyboardReady = false;
 document.querySelector('.tab[data-tab="components"]')?.addEventListener("click", () => {
-  if (componentsReady) return;
-  componentsReady = true;
-  setupBlocks();
-  loadKeyboard();
+  if (!componentsReady) {
+    componentsReady = true;
+    setupBlocks();
+  }
+  if (keyboardReady) return;
+  keyboardReady = true;
+  // Tried again the next time the tab is opened.
+  loadKeyboard().catch(error => {
+    keyboardReady = false;
+    summaryElement.textContent = String(error);
+  });
 });
 
 (() => {

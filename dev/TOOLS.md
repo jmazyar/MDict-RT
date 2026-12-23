@@ -80,6 +80,7 @@ Pronunciations are often stored at a much higher quality than spoken words need.
 4. To use the new file, close MDict-RT, replace the dictionary's `.mdd` with it, and open MDict-RT again.
 
 - A stereo sound shares the bitrate between its two channels, so for stereo sounds choose 48 or 64 kbps.
+- Silence at the end of a sound is cut off, keeping a tenth of a second after the last sound, so the sounds play back to back without gaps. Sounds that are silent all the way through are kept.
 - Sounds that are already small, or that cannot be read, are kept as they are. Other files in the `.mdd`, such as pictures and styles, are copied unchanged.
 - While it works, the work folder needs room for the sounds taken out of the file plus the new file. That space is freed when it is done.
 - It uses all of the computer's processor cores, and takes a few minutes for tens of thousands of sounds.
@@ -90,13 +91,13 @@ Supported: sounds written in the entries as web addresses (for example `sound://
 
 **Character Components** helps you find a Chinese character that you cannot type because you do not know how it is pronounced. Every Chinese character is built from smaller parts (components), such as 氵 (water) or 木 (tree), and these are usually easy to recognise even when the whole character is not.
 
-1. Pick the parts you can see from the on-screen keyboard (choose a group on its left), or type them in the search box.
+1. Pick the parts you can see from the keyboard at the bottom (choose a group from the list on the left), or type them in the search box and press Enter.
 2. The characters that contain all of those parts are listed. Each part you add narrows the list; ⌫ removes the last one.
 3. Hover over a character to see its parts. Choose it to put it in the search box, where you can copy it and look it up in the Dictionary tab.
 
-- **↗** splits what is in the search box into its smallest parts. Use it on a character you have to find others that share its parts.
+- The button with four squares, beside ⌫ in the search bar, splits what is in the search box into its smallest parts. Use it on a character you have to find others that share its parts.
 - Choosing a character also lists the characters built on it, so you can keep going to a more complex one.
 - **Include variants** also matches the different shapes a part can have, such as 氵 for 水.
-- **Unicode blocks** chooses which parts of Unicode are searched; the rarer blocks hold old and uncommon characters.
+- **Unicode blocks** chooses which parts of Unicode are searched; the rarer blocks hold old and uncommon characters. The coloured line under each character shows its block.
 
 For example, picking 女 and 子 finds 好 (good). You do not need this tab if your dictionaries are not Chinese.

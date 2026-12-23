@@ -37,7 +37,7 @@ pub(crate) fn matching_icon(dictionary: &Path) -> Option<PathBuf> {
 pub(crate) fn icon_candidates(archive: &MdictFile, stem: &str) -> Vec<String> {
     static IMAGE_SOURCE: OnceLock<regex::Regex> = OnceLock::new();
     let sources = IMAGE_SOURCE.get_or_init(|| {
-        regex::Regex::new(r#"(?i)<img\b[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))"#)
+        regex::Regex::new(r#"(?i)<img(?-u:\b)[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))"#)
             .unwrap()
     });
     let description = archive.attribute("Description").unwrap_or_default();
@@ -91,10 +91,15 @@ pub struct LibraryInfo {
     pub errors: Vec<String>,
 }
 
-#[derive(Clone, Serialize)]
+/// A dictionary that has the word looked up; its definition is asked for by the entry frame.
+#[derive(Serialize)]
+pub struct Match {
+    pub dict_id: usize,
+}
+
+#[derive(Clone)]
 pub struct Definition {
     pub dict_id: usize,
-    #[serde(skip_serializing)]
     pub html: String,
 }
 
@@ -170,7 +175,7 @@ fn normalize_resource(path: &str) -> String {
 }
 
 impl Dictionary {
-    fn load(path: &Path) -> Result<(Self, Vec<String>), String> {
+    fn load(path: &Path) -> Result<Self, String> {
         let mdx = MdictFile::open(path, false)?;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let stem = path
@@ -185,7 +190,6 @@ impl Dictionary {
             .map(str::to_string)
             .unwrap_or_else(|| stem.clone());
 
-        let warnings = Vec::new();
         let mdd_paths = find_resource_files(&dir, &stem);
 
         let mut index: Vec<(String, u32)> = mdx
@@ -196,19 +200,16 @@ impl Dictionary {
             .collect();
         index.sort_unstable();
 
-        Ok((
-            Self {
-                title,
-                path: path.to_path_buf(),
-                dir,
-                mdx,
-                index,
-                mdd_paths,
-                hidden: AtomicBool::new(false),
-                resources: OnceLock::new(),
-            },
-            warnings,
-        ))
+        Ok(Self {
+            title,
+            path: path.to_path_buf(),
+            dir,
+            mdx,
+            index,
+            mdd_paths,
+            hidden: AtomicBool::new(false),
+            resources: OnceLock::new(),
+        })
     }
 
     fn matching<'a>(&'a self, normalized: &'a str) -> impl Iterator<Item = u32> + 'a {
@@ -393,7 +394,7 @@ impl Library {
             .min(MAX_LOAD_THREADS)
             .min(files.len());
         let next = AtomicUsize::new(0);
-        let slots: Vec<Mutex<Option<Result<(Dictionary, Vec<String>), String>>>> =
+        let slots: Vec<Mutex<Option<Result<Dictionary, String>>>> =
             files.iter().map(|_| Mutex::new(None)).collect();
         std::thread::scope(|scope| {
             for _ in 0..threads {
@@ -415,9 +416,8 @@ impl Library {
         let mut errors = Vec::new();
         for (path, result) in results {
             match result {
-                Ok((dictionary, warnings)) => {
+                Ok(dictionary) => {
                     dictionaries.push(dictionary);
-                    errors.extend(warnings);
                 }
                 Err(e) => errors.push(format!("{}: {e}", path.display())),
             }
@@ -644,13 +644,14 @@ impl Library {
 
     /// Definitions of `word` from every dictionary that contains it. They are kept until the
     /// next lookup, because each entry frame then asks for its own definition again.
-    pub fn lookup(&self, word: &str) -> Vec<Definition> {
+    pub fn lookup(&self, word: &str) -> Vec<Match> {
         let found: Vec<Definition> = (0..self.dictionaries.len())
             .filter(|&id| !self.dictionaries[id].hidden.load(Ordering::Relaxed))
             .filter_map(|id| self.read_definition(id, word))
             .collect();
-        *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found.clone());
-        found
+        let matches = found.iter().map(|definition| Match { dict_id: definition.dict_id }).collect();
+        *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found);
+        matches
     }
 
     pub fn definition(&self, id: usize, word: &str) -> Option<Definition> {
@@ -813,8 +814,9 @@ mod tests {
 
         let found = library.lookup("APPLE");
         assert_eq!(found.len(), 1);
-        assert!(found[0].html.contains("A fruit"));
-        assert!(library.lookup("apples")[0].html.contains("A fruit"));
+        assert!(library.definition(found[0].dict_id, "APPLE").unwrap().html.contains("A fruit"));
+        let found = library.lookup("apples");
+        assert!(library.definition(found[0].dict_id, "apples").unwrap().html.contains("A fruit"));
         assert!(library.lookup("durian").is_empty());
         assert_eq!(library.similar("aple", 8), ["Apple"]);
         assert_eq!(library.similar("appels", 8), ["apples", "Apple"]);

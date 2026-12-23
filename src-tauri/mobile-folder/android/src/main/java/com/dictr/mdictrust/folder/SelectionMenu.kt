@@ -40,6 +40,8 @@ class SelectionMenu private constructor(
     // Items hidden and added for the current menu, so a longer selection can restore it.
     private val hidden = mutableListOf<MenuItem>()
     private val added = mutableListOf<MenuItem>()
+    // Copies hidden by an earlier arrangement of this menu, used again instead of adding more.
+    private val spare = mutableListOf<MenuItem>()
     // The menu items and selection last handled, so unchanged frames are skipped quickly.
     private var seen: List<MenuItem> = emptyList()
     private var seenWord: Boolean? = null
@@ -82,6 +84,7 @@ class SelectionMenu private constructor(
     private fun forget() {
         hidden.clear()
         added.clear()
+        spare.clear()
         seen = emptyList()
         seenWord = null
     }
@@ -95,9 +98,10 @@ class SelectionMenu private constructor(
                 return@runCatching
             }
             // A rebuilt menu no longer holds the items added to it.
-            if (added.any { item -> items.none { it === item } }) {
+            if ((added + spare).any { item -> items.none { it === item } }) {
                 hidden.clear()
                 added.clear()
+                spare.clear()
             }
             if (word && !editable(items)) {
                 if (added.isEmpty()) arrange(current, items)
@@ -132,8 +136,8 @@ class SelectionMenu private constructor(
 
     private fun arrange(mode: ActionMode, items: List<MenuItem>) {
         val menu = mode.menu
-        // Copies hidden by an earlier arrangement stay in the menu, so visible items come first.
-        val visibleFirst = items.sortedByDescending { it.isVisible }
+        // Copies hidden by an earlier arrangement are not candidates; visible items come first.
+        val visibleFirst = items.filter { it !in spare }.sortedByDescending { it.isVisible }
         val ownLookUp = visibleFirst.firstOrNull { isOwnItem(it) }
         val copy = visibleFirst.firstOrNull { it.itemId == android.R.id.copy || name(it).endsWith("_copy") }
         val selectAll = visibleFirst.firstOrNull {
@@ -144,7 +148,7 @@ class SelectionMenu private constructor(
             moveToFront(menu, ownLookUp, "Look up")
         } else {
             // Without the web view's own item, look up the selection from the page instead.
-            added += menu.add(Menu.NONE, LOOK_UP, 0, "Look up").apply {
+            added += (reuse(Menu.NONE, LOOK_UP) ?: menu.add(Menu.NONE, LOOK_UP, 0, "Look up")).apply {
                 setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
                 setOnMenuItemClickListener {
                     lookUp { mode.finish() }
@@ -162,18 +166,26 @@ class SelectionMenu private constructor(
         if (added.isEmpty() && hidden.isEmpty()) return
         // The copies are hidden rather than removed: they share ids with the originals.
         for (item in added) item.isVisible = false
+        spare += added
         for (item in hidden) if (!isOwnItem(item)) item.isVisible = true
         hidden.clear()
         added.clear()
         mode.invalidateContentRect()
     }
 
+    private fun reuse(groupId: Int, itemId: Int): MenuItem? =
+        spare.firstOrNull { it.groupId == groupId && it.itemId == itemId }?.also {
+            spare.remove(it)
+            it.isVisible = true
+        }
+
     // Menu items cannot be reordered, so the item is hidden and an identical copy is
     // added after the ones already moved to the front.
     private fun moveToFront(menu: Menu, item: MenuItem, title: CharSequence?) {
         item.isVisible = false
         hidden += item
-        added += menu.add(item.groupId, item.itemId, 0, title ?: "").apply {
+        added += (reuse(item.groupId, item.itemId) ?: menu.add(item.groupId, item.itemId, 0, title ?: "")).apply {
+            this.title = title ?: ""
             intent = item.intent
             icon = item.icon
             setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)

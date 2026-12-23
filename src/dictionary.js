@@ -32,6 +32,8 @@
   const sheetButton = document.getElementById("mobile-dictionary-sheet");
   const sheet = document.getElementById("dictionary-sheet");
   const sheetList = document.getElementById("dictionary-sheet-list");
+  const jumpFold = document.getElementById("jump-fold");
+  const sheetFold = document.getElementById("sheet-fold");
   let mobile = false;
   const aboutButton = document.getElementById("about-dictionaries");
   const settingsButton = document.getElementById("open-settings");
@@ -68,6 +70,7 @@
   const copySelection = document.getElementById("definition-copy");
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
+  const settingsOpenLast = document.getElementById("settings-open-last");
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
   const systemMenu = () => mobile && !web;
   // The newest selected text, here or in an entry. Android's "Look up" uses it, because
@@ -78,10 +81,14 @@
 
   let library = null;
   let currentPage = null;
+  // The word a "No entry" page is showing, looked up again when hidden dictionaries change.
+  let missingWord = "";
   // Files of the dictionaries hidden in Settings: left out of lookups, the word index, and About.
   let hiddenFiles = new Set();
   const shown = dictionary => !hiddenFiles.has(dictionary.file);
   let expandAll = false;
+  // The dictionary whose entry was opened last (its file), for the Open last setting.
+  let lastOpenedFile = null;
   let showingAbout = false;
   let currentFolder = null;
   let currentSource = null;
@@ -108,7 +115,7 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_last: false };
   const orderFolders = document.getElementById("dictionary-order-folders");
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
@@ -127,12 +134,14 @@
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
       group_folders: value?.group_folders !== false,
+      open_last: value?.open_last === true,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
+    try { localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light"); } catch {}
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
     for (const page of pageSections) {
       updateDefinitionLabel(page);
-      sendAppearance(page.frame);
+      if (page.frame) sendAppearance(page.frame);
     }
     if (jumps.length) renderJumpTree(jumpList, index => jumps[index].go());
     if (library) fillIndexDictionaries();
@@ -239,7 +248,10 @@
     else if (historyIndex >= 0 && !dictionaryBody.classList.contains("show-word-index")) {
       showMobileIndex(true);
       focusSearch();
-    } else return false;
+    }
+    // In the word groups, Back goes up one level.
+    else if (library && showingGroups() && groupPath.length) openGroups(groupPath.slice(0, -1));
+    else return false;
     return true;
   };
 
@@ -657,6 +669,9 @@
   }
 
   function renderGroups(groups, current) {
+    // The path these groups are under: a second tap before the next groups show does not
+    // add another step.
+    const base = groupPath.slice();
     suggestions = [];
     selectedIndex = -1;
     wordList.replaceChildren();
@@ -693,6 +708,7 @@
       button.title = `${count.toLocaleString()} word${count === 1 ? "" : "s"}`;
       button.append(name, size);
       button.addEventListener("click", () => {
+        groupPath = base.slice();
         enterGroup([prefix, count]);
         updateSuggestions();
       });
@@ -1016,6 +1032,7 @@
     };
     if (groups.size < 2) {
       container.replaceChildren(...jumps.map((_, index) => item(index)));
+      updateFoldButtons();
       return;
     }
     container.replaceChildren(...[...groups].map(([folder, indexes]) => {
@@ -1031,13 +1048,41 @@
       node.addEventListener("toggle", () => {
         if (node.open) foldedFolders.delete(folder);
         else foldedFolders.add(folder);
+        updateFoldButtons();
       });
       return node;
     }));
+    updateFoldButtons();
   }
 
-  // The dictionary being read: the last one whose section starts above the top of the view.
+  // The button beside each list's heading: − folds every folder, + unfolds them all.
+  function updateFoldButtons() {
+    for (const [button, list] of [[jumpFold, jumpList], [sheetFold, sheetList]]) {
+      const folders = [...list.querySelectorAll(".jump-folder")];
+      button.hidden = folders.length < 2;
+      const anyOpen = folders.some(folder => folder.open);
+      button.textContent = anyOpen ? "−" : "+";
+      const label = anyOpen ? "Fold all folders" : "Unfold all folders";
+      button.title = label;
+      button.setAttribute("aria-label", label);
+    }
+  }
+  for (const [button, list] of [[jumpFold, jumpList], [sheetFold, sheetList]]) {
+    button.addEventListener("click", () => {
+      const folders = [...list.querySelectorAll(".jump-folder")];
+      const open = !folders.some(folder => folder.open);
+      // Each folder's toggle event remembers the choice.
+      for (const folder of folders) folder.open = open;
+    });
+  }
+
+  // The dictionary being read: the open one, or with every section open, the last one whose
+  // section starts above the top of the view.
   function readingIndex() {
+    if (!expandAll) {
+      const open = pageSections.findIndex(page => !page.section.classList.contains("collapsed"));
+      if (open >= 0) return open;
+    }
     if (!definitions.getClientRects().length) return -1;
     const top = definitions.getBoundingClientRect().top + 40;
     let reading = 0;
@@ -1059,8 +1104,10 @@
     entryFrames.clear();
     pageSections.length = 0;
     currentPage = null;
+    missingWord = "";
     expandButton.disabled = collapseButton.disabled = true;
     jumpList.replaceChildren();
+    updateFoldButtons();
     jumps.length = 0;
     sheetButton.hidden = true;
     if (sheet.open) sheet.close();
@@ -1070,6 +1117,7 @@
   function renderDefinitions(word, results) {
     if (!results.length) {
       const box = showMessage(`No entry for “${word}”`, "Check the spelling or pick a word from the list.");
+      missingWord = word;
       call("similar_words", { word, limit: 8 }).then(words => {
         if (!box.isConnected || !Array.isArray(words) || !words.length) return;
         box.querySelector("p").textContent = "Did you mean:";
@@ -1093,7 +1141,7 @@
     const name = query !== "about" && appearance.show_filenames
       ? dictionaryFilename(dictionary.file) : dictionary.title;
     label.nodeValue = name;
-    frame.title = name;
+    if (frame) frame.title = name;
   }
 
   function renderPages(title, results, query) {
@@ -1116,8 +1164,12 @@
     showDictionaryJumps(true);
     expandButton.disabled = collapseButton.disabled = false;
     const resultsByDictionary = new Map(results.map(result => [result.dict_id, result]));
-    // While the word index shows one dictionary, its entry is the one opened.
-    const opensFirst = query !== "about" && resultsByDictionary.has(indexFilter) ? indexFilter : null;
+    // While the word index shows one dictionary, its entry is the one opened; otherwise, with
+    // Open last on, the dictionary opened last when it has the word.
+    const lastOpened = appearance.open_last && query !== "about"
+      ? library.dictionaries.find(dictionary => dictionary.file === lastOpenedFile && resultsByDictionary.has(dictionary.id))?.id
+      : undefined;
+    const opensFirst = query !== "about" && resultsByDictionary.has(indexFilter) ? indexFilter : lastOpened ?? null;
     for (const dictionary of library.dictionaries) {
       const result = resultsByDictionary.get(dictionary.id);
       if (!result) continue;
@@ -1154,14 +1206,10 @@
         header.classList.add("with-icon");
       }
 
-      const frame = document.createElement("iframe");
-      frame.className = "dict-frame";
-      frame.setAttribute("sandbox", "allow-scripts");
-      frame.addEventListener("load", () => sendAppearance(frame));
-      section.append(header, frame);
+      section.append(header);
       definitions.appendChild(section);
-      entryFrames.set(frame.contentWindow, { frame, dictId: result.dict_id });
-      const page = { section, header, frame, label, dictionary, dictId: result.dict_id, query, requested: false };
+      // The entry's frame is made when its section first opens (setExpanded).
+      const page = { section, header, frame: null, label, dictionary, dictId: result.dict_id, query, requested: false };
       updateDefinitionLabel(page);
       setExpanded(page, expandAll || (opensFirst === null ? !pageSections.length : dictionary.id === opensFirst));
       pageSections.push(page);
@@ -1192,11 +1240,22 @@
   }
 
   function setExpanded(page, expanded) {
-    const { section, header, frame, dictId, query } = page;
+    const { section, header, dictId, query } = page;
     section.classList.toggle("collapsed", !expanded);
     header.setAttribute("aria-expanded", String(expanded));
     if (!expanded || page.requested) return;
     page.requested = true;
+    if (!page.frame) {
+      const frame = document.createElement("iframe");
+      frame.className = "dict-frame";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.addEventListener("load", () => sendAppearance(frame));
+      section.append(frame);
+      entryFrames.set(frame.contentWindow, { frame, dictId });
+      page.frame = frame;
+      updateDefinitionLabel(page);
+    }
+    const { frame } = page;
     if (web) {
       web.renderEntry(frame, dictId, query).catch(() => {
         page.requested = false;
@@ -1208,6 +1267,7 @@
   }
 
   function openSection(page) {
+    if (page.query !== "about") lastOpenedFile = page.dictionary.file;
     if (!expandAll) {
       for (const other of pageSections) {
         if (other !== page) setExpanded(other, false);
@@ -1551,11 +1611,49 @@
   chooseButton.addEventListener("click", () => chooseLibrary("choose_folder"));
   chooseFilesButton.addEventListener("click", () => chooseLibrary("choose_files"));
   aboutButton.addEventListener("click", showAbout);
+  // Settings › About: the project's page, and in the desktop app a check for a newer version,
+  // which is the only time the viewer goes online, and only when asked.
+  const PROJECT_URL = "https://github.com/jmazyar/MDict-RT";
+  const updateRow = document.getElementById("update-row");
+  const updateStatus = document.getElementById("update-status");
+  const checkUpdatesButton = document.getElementById("check-updates");
+  const getUpdateButton = document.getElementById("get-update");
+  document.getElementById("about-platform").textContent = web ? "WebAssembly" : "Tauri v2";
+  if (!web) {
+    call("app_version").then(version => {
+      document.getElementById("app-version").textContent = version;
+    }, () => {});
+  }
+  function openProject(page) {
+    if (web) window.open(page === "releases" ? `${PROJECT_URL}/releases/latest` : PROJECT_URL, "_blank", "noopener");
+    else call("open_project_page", { page }).catch(error => { updateStatus.textContent = String(error); });
+  }
+  document.getElementById("open-project").addEventListener("click", () => openProject());
+  getUpdateButton.addEventListener("click", () => openProject("releases"));
+  checkUpdatesButton.addEventListener("click", async () => {
+    checkUpdatesButton.disabled = true;
+    getUpdateButton.hidden = true;
+    updateStatus.textContent = "Checking…";
+    try {
+      const update = await call("check_for_updates");
+      updateStatus.textContent = update.newer
+        ? `MDict-RT ${update.latest} is available. You have ${update.current}.`
+        : `You have the latest version (${update.current}).`;
+      getUpdateButton.hidden = !update.newer;
+    } catch (error) {
+      updateStatus.textContent = String(error);
+    } finally {
+      checkUpdatesButton.disabled = false;
+    }
+  });
+
   settingsButton.addEventListener("click", () => {
+    updateRow.hidden = web || mobile;
     settingsTheme.value = appearance.dark ? "dark" : "light";
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
+    settingsOpenLast.checked = appearance.open_last;
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderItems = (library?.dictionaries ?? []).map(dictionary => ({
@@ -1609,6 +1707,7 @@
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
       group_folders: orderFolders.checked,
+      open_last: settingsOpenLast.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });
@@ -1637,8 +1736,9 @@
     if (!hiddenChanged && library.dictionaries.every((dictionary, index) => dictionary.file === files[index])) return;
     applyDictionaryOrder(files);
     // Lookups leave hidden dictionaries out, so the open word is looked up again.
-    if (hiddenChanged && currentPage && !showingAbout) {
-      lookup(currentPage.title, { record: false, keepInput: true });
+    const shownWord = currentPage?.title ?? missingWord;
+    if (hiddenChanged && shownWord && !showingAbout) {
+      lookup(shownWord, { record: false, keepInput: true });
       return;
     }
     if (hiddenChanged && showingAbout) {
@@ -1648,7 +1748,7 @@
     if (currentPage) {
       const { title, results, query } = currentPage;
       renderPages(title, results, query);
-    } else {
+    } else if (!missingWord) {
       showWelcome();
     }
   });

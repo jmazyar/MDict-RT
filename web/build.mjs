@@ -35,6 +35,7 @@ try {
 let html = await readFile(fromRoot("src/index.html"), "utf8");
 for (const [pattern, replacement] of [
   ['href="/styles.css"', 'href="./styles.css"'],
+  ['src="/theme.js"', 'src="./theme.js"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.
   ["<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />`],
   ["</head>", '  <link rel="stylesheet" href="./web.css" />\n    <link rel="icon" href="./icon.png" />\n  </head>'],
@@ -60,6 +61,7 @@ await writeFile(dist(".nojekyll"), "");
 for (const [from, to] of [
   ["src/styles.css", "styles.css"],
   ["src/dictionary.js", "dictionary.js"],
+  ["src/theme.js", "theme.js"],
   ["src-tauri/src/entry-frame.html", "entry-frame.html"],
   // The 256 px icon is plenty for a favicon and the 28 px header, at a quarter of the size.
   ["src-tauri/icons/icon-256.png", "icon.png"],

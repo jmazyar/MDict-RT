@@ -37,9 +37,11 @@ impl BlockDecoder {
         let header = block.get(..8).ok_or("truncated MDict 3.0 block header")?;
         let codec = header[0] & 0x0f;
         let encryption = header[0] >> 4;
-        let mut data = block[8..].to_vec();
+        // Copied only when it must be decrypted.
+        let mut data = std::borrow::Cow::Borrowed(&block[8..]);
         if encryption != 0 {
             let key = self.uuid_key.unwrap_or_else(|| Ripemd128::digest(&header[4..8]).into());
+            let data = data.to_mut();
             let prefix = usize::from(header[1]).min(data.len());
             match encryption {
                 1 => xor_prefix(&mut data[..prefix], &key),
@@ -54,7 +56,7 @@ impl BlockDecoder {
 
         let decoded = if codec == 2 {
             let mut decoded = Vec::new();
-            flate2::read::ZlibDecoder::new(data.as_slice())
+            flate2::read::ZlibDecoder::new(&data[..])
                 .take(expected as u64 + 1)
                 .read_to_end(&mut decoded)
                 .map_err(|error| format!("MDict 3.0 zlib decompression failed: {error}"))?;
@@ -281,11 +283,12 @@ mod tests {
 
         let library = Library::load(&dir).unwrap();
         let definitions = library.lookup("你好");
+        let html = library.definition(definitions[0].dict_id, "你好").map(|definition| definition.html);
         let resource = library.resource(0, "声音.wav");
         fs::remove_dir_all(&dir).unwrap();
 
         assert_eq!(definitions.len(), 1);
-        assert_eq!(definitions[0].html, "<p>hello</p>");
+        assert_eq!(html.as_deref(), Some("<p>hello</p>"));
         assert_eq!(resource.as_deref(), Some([0, 1, 255].as_slice()));
     }
 

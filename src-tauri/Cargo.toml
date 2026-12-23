@@ -25,6 +25,8 @@ oxideav-speex = "0.0.12"
 tauri = { version = "2", features = ["tray-icon"] }
 # The folder and file pickers; the phone apps use their own in mobile-folder.
 tauri-plugin-dialog = "2"
+# Opens the project's GitHub page from Settings › About in the system's browser.
+tauri-plugin-opener = "2"
 # Unpacks the Character Components table. Tauri already uses it for the page files.
 brotli = { version = "9", default-features = false, features = ["std"] }
 # Downloads a dictionary's online sounds (Dictionary Tools); reqwest is set per system below.
@@ -65,9 +67,6 @@ strip = "symbols"
 # Smallest code everywhere, except where lookups spend their time: unpacking dictionary
 # blocks, decoding text, and Speex audio stay optimised for size and speed together.
 [profile.release.package.miniz_oxide]
-opt-level = "s"
-# flate2 unpacks with zlib-rs.
-[profile.release.package.zlib-rs]
 opt-level = "s"
 [profile.release.package.lzokay-native]
 opt-level = "s"

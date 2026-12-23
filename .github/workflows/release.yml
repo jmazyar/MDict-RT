@@ -10,10 +10,6 @@ on:
         description: Version tag, such as v0.0.1 or v0.2.0. Leave empty to publish the next patch version (v0.0.1 for the first release).
         type: string
         default: ''
-      checks:
-        description: Run the tests (always on when publishing)
-        type: boolean
-        default: true
       screenshots:
         description: Update README screenshots (runs the tests too; committed only when they pass)
         type: boolean
@@ -54,8 +50,12 @@ on:
 permissions:
   contents: read
 
+# Releases run one at a time; a run that only tests runs on its own, so it cannot push a
+# waiting release out of the queue.
 concurrency:
-  group: mdict-release
+  group: >-
+    ${{ (inputs.windows || inputs.windows-arm64 || inputs.linux || inputs.linux-arm64 || inputs.macos
+    || inputs.android || inputs.ios || inputs.web) && 'mdict-release' || format('mdict-tests-{0}', github.run_id) }}
 
 jobs:
   plan:
@@ -106,7 +106,6 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           REQUESTED_TAG: ${{ inputs.tag }}
-          CHECKS: ${{ inputs.checks }}
           SCREENSHOTS: ${{ inputs.screenshots }}
           WINDOWS: ${{ inputs.windows }}
           WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
@@ -155,15 +154,9 @@ jobs:
             [[ "$version" == *.*.* ]] || version="$version.0"
           fi
 
-          # The screenshots are taken by the test job, and a release is only made when the tests pass.
-          checks="$CHECKS"
-          if [[ "$SCREENSHOTS" == true || "$mode" == 'Publish release' ]]; then
-            checks=true
-          fi
-          if (( ${#platforms[@]} == 0 )) && [[ "$checks" != true ]]; then
-            echo "::error::Nothing to do: tick the tests, the screenshots, or a platform."
-            exit 1
-          fi
+          # The tests always run: the screenshots are taken by the test job, and a release is
+          # only made when the tests pass.
+          checks=true
           selected="$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n")[:-1]')"
           # macOS is built with iOS, on one Mac (the apple job).
           desktop="$(jq -c '[.[] | select(startswith("windows") or startswith("linux"))]' <<< "$selected")"
@@ -329,11 +322,11 @@ jobs:
           git pull --rebase origin "$GITHUB_REF_NAME"
           git push origin "HEAD:$GITHUB_REF_NAME"
 
-  # The builds start once the tests have passed, or right away when the tests are not ticked:
-  # a build of code that fails its tests would be thrown away.
+  # The builds start once the tests have passed: a build of code that fails its tests would be
+  # thrown away.
   desktop:
     needs: [plan, checks]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && needs.plan.outputs.desktop != '[]' }}
+    if: needs.plan.outputs.desktop != '[]'
     name: Build ${{ matrix.platform }}
     strategy:
       fail-fast: false
@@ -426,7 +419,7 @@ jobs:
 
   android:
     needs: [plan, checks]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && contains(fromJSON(needs.plan.outputs.selected), 'android') }}
+    if: contains(fromJSON(needs.plan.outputs.selected), 'android')
     name: Android APKs
     runs-on: ubuntu-latest
     steps:
@@ -522,9 +515,7 @@ jobs:
   # scarcest, and the builds share the downloaded and compiled dependencies.
   apple:
     needs: [plan, checks]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
-      && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
+    if: contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios')
     name: Build macOS and iOS
     runs-on: macos-15
     env:
@@ -614,7 +605,7 @@ jobs:
 
   web:
     needs: [plan, checks]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.checks.result == 'success' || needs.checks.result == 'skipped') && contains(fromJSON(needs.plan.outputs.selected), 'web') }}
+    if: contains(fromJSON(needs.plan.outputs.selected), 'web')
     name: Web package
     runs-on: ubuntu-latest
     steps:

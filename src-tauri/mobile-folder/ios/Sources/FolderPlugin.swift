@@ -110,9 +110,14 @@ class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegat
     // folder, so it can be read again at the next start.
     @objc public func pickFolder(_ invoke: Invoke) throws {
         DispatchQueue.main.async {
-            guard self.pending == nil, let presenter = self.manager.viewController else {
+            guard self.pending == nil, var presenter = self.manager.viewController else {
                 invoke.reject("Could not open the dictionary folder picker")
                 return
+            }
+            // Shown over whatever is on screen, such as a share sheet: a controller that already
+            // shows something cannot show the picker, and the choice would never come back.
+            while let shown = presenter.presentedViewController, !shown.isBeingDismissed {
+                presenter = shown
             }
             self.pending = invoke
             let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.folder], asCopy: false)

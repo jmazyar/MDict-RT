@@ -672,13 +672,9 @@ fn create(request: CreateRequest) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The Adler-32 checksum MDict files use.
 fn checksum(bytes: &[u8]) -> u32 {
-    let (mut a, mut b) = (1u32, 0u32);
-    for &byte in bytes {
-        a = (a + u32::from(byte)) % 65521;
-        b = (b + a) % 65521;
-    }
-    (b << 16) | a
+    adler2::adler32_slice(bytes)
 }
 
 fn write_block(

@@ -5,6 +5,7 @@
     <meta name="author" content="Javad Mazyar" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>MDict-RT</title>
+    <script src="/theme.js"></script>
     <link rel="stylesheet" href="/styles.css" />
   </head>
   <body>
@@ -32,7 +33,7 @@
               </button>
             </div>
             <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" aria-label="Look up a word" />
-            <button id="dict-clear" title="Clear" aria-label="Clear" type="button">
+            <button id="dict-clear" class="search-clear" title="Clear" aria-label="Clear" type="button">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7.5 7.5 9 9m0-9-9 9" /></svg>
             </button>
             <button id="dict-search" class="search-submit" title="Look up" aria-label="Look up" type="submit">
@@ -65,7 +66,7 @@
               <select id="index-dictionary" aria-label="Words from" hidden></select>
               <nav id="index-path" class="index-path" aria-label="Word groups" hidden></nav>
             </div>
-            <div id="index-groups" class="index-groups" aria-label="Word groups" hidden></div>
+            <div id="index-groups" class="index-groups" role="group" aria-label="Groups of words" hidden></div>
             <button id="index-earlier" class="index-more" type="button" aria-label="Earlier words" title="Earlier words" hidden>▲</button>
             <aside id="word-list" class="word-list" tabindex="-1" aria-label="Word index"></aside>
             <button id="index-later" class="index-more" type="button" aria-label="Later words" title="Later words" hidden>▼</button>
@@ -76,7 +77,10 @@
           <div id="dictionaries-divider" class="sidebar-divider" role="separator" aria-orientation="vertical"
             aria-label="Dictionary list width" aria-controls="dictionary-jumps" tabindex="0" hidden></div>
           <nav id="dictionary-jumps" class="dictionary-jumps" aria-label="Dictionaries" hidden>
-            <h2>Dictionaries</h2>
+            <div class="jump-heading">
+              <h2>Dictionaries</h2>
+              <button id="jump-fold" class="jump-fold" type="button" hidden>−</button>
+            </div>
             <div id="dictionary-jump-list"></div>
           </nav>
         </div>
@@ -84,31 +88,48 @@
 
       <section id="tab-components" class="tab-panel components">
         <header class="topbar">
-          <div class="search-box">
-            <input id="query" autocomplete="off" placeholder="Enter components or a character" />
-            <button id="clear" title="Clear" type="button">×</button>
-            <button id="backspace" title="Delete last component" type="button">⌫</button>
-            <button id="decompose" title="Decompose into basic components" type="button">↗</button>
-            <button id="search" class="primary" title="Search" type="button">Search</button>
-          </div>
+          <form id="components-form" class="search-box dict-search" role="search">
+            <input id="query" type="search" autocomplete="off" spellcheck="false" placeholder="Components or a character, such as 女子" aria-label="Components or a character" />
+            <button id="clear" class="search-clear" title="Clear" aria-label="Clear" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7.5 7.5 9 9m0-9-9 9" /></svg>
+            </button>
+            <button id="backspace" class="search-tool" title="Delete the last component" aria-label="Delete the last component" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5-6z" /><path d="m12 10 4 4m0-4-4 4" /></svg>
+            </button>
+            <button id="decompose" class="search-tool" title="Break into basic components" aria-label="Break into basic components" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5" /><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5" /><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5" /></svg>
+            </button>
+            <button id="search" class="search-submit" title="Search" aria-label="Search" type="submit">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5" /><path d="m15.5 15.5 5 5" /></svg>
+            </button>
+          </form>
           <div class="options">
-            <label><input id="variant" type="checkbox" checked /> Include variants</label>
+            <label class="option-switch"><input id="variant" type="checkbox" role="switch" checked /> Include variants</label>
             <div class="block-menu">
-              <button id="block-toggle" type="button">Unicode blocks</button>
-              <div id="block-options" class="block-options"></div>
+              <button id="block-toggle" type="button" aria-expanded="false" aria-controls="block-options">Unicode blocks</button>
+              <div id="block-options" class="block-options" role="group" aria-label="Unicode blocks"></div>
             </div>
           </div>
         </header>
-
-        <section class="results">
-          <div id="summary" class="summary">Ready</div>
-          <div id="matches" class="matches"></div>
-        </section>
-
-        <section class="keyboard-panel">
-          <aside id="categories" class="categories"></aside>
-          <div id="keyboard" class="keyboard"></div>
-        </section>
+        <div class="components-body">
+          <aside class="components-sidebar" aria-labelledby="categories-heading">
+            <h2 id="categories-heading">Component groups</h2>
+            <div id="categories" class="categories"></div>
+          </aside>
+          <div class="components-main">
+            <section class="results" aria-labelledby="matches-heading">
+              <div class="section-heading">
+                <h2 id="matches-heading">Characters</h2>
+                <span id="summary" class="summary" role="status">Type components above, or pick them below.</span>
+              </div>
+              <div id="matches" class="matches"></div>
+            </section>
+            <section class="keyboard-panel" aria-labelledby="keyboard-heading">
+              <h2 id="keyboard-heading">Components</h2>
+              <div id="keyboard" class="keyboard"></div>
+            </section>
+          </div>
+        </div>
       </section>
       <section id="tab-tools" class="tab-panel dictionary-tools" aria-label="Dictionary tools">
         <header class="tools-intro">
@@ -258,7 +279,10 @@
       </form>
     </dialog>
     <dialog id="dictionary-sheet" class="dictionary-sheet" aria-labelledby="dictionary-sheet-heading">
-      <h2 id="dictionary-sheet-heading">Dictionaries</h2>
+      <div class="jump-heading">
+        <h2 id="dictionary-sheet-heading">Dictionaries</h2>
+        <button id="sheet-fold" class="jump-fold" type="button" hidden>−</button>
+      </div>
       <div id="dictionary-sheet-list"></div>
     </dialog>
     <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-heading">
@@ -299,6 +323,10 @@
               <label for="settings-tap-lookup">Tapping/Clicking a word in an entry looks it up</label>
               <input id="settings-tap-lookup" type="checkbox" role="switch" />
             </div>
+            <div class="settings-row">
+              <label for="settings-open-last">Open the dictionary you opened last</label>
+              <input id="settings-open-last" type="checkbox" role="switch" />
+            </div>
           </div>
         </section>
         <section id="settings-library" class="settings-group" aria-labelledby="settings-dictionaries" hidden>
@@ -333,6 +361,23 @@
                 </select>
               </div>
             </fieldset>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="settings-about">
+          <h3 id="settings-about">About</h3>
+          <div class="settings-card">
+            <div class="settings-row about-row">
+              <div class="about-text">
+                <strong>MDict-RT <span id="app-version"></span></strong>
+                <small>Created by Javad Mazyar. Built with Rust and <span id="about-platform">Tauri v2</span>.</small>
+              </div>
+              <button id="open-project" type="button">GitHub</button>
+            </div>
+            <div id="update-row" class="settings-row about-row" hidden>
+              <span id="update-status" class="about-text" role="status">Asks GitHub for a newer version, only when you click.</span>
+              <button id="get-update" type="button" class="primary" hidden>Download</button>
+              <button id="check-updates" type="button">Check for updates</button>
+            </div>
           </div>
         </section>
         <div class="settings-footer">

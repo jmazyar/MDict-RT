@@ -16,7 +16,6 @@ js-sys = "0.3.107"
 lzokay-native = { version = "0.2", default-features = false, features = ["decompress"] }
 oxideav-speex = "0.0.12"
 ripemd = "0.2"
-serde_json = "1"
 wasm-bindgen = "=0.2.130"
 web-sys = { version = "0.3.107", features = ["Blob", "FileReaderSync"] }
 xxhash-rust = { version = "0.8", features = ["xxh64"] }
@@ -34,9 +33,6 @@ strip = "debuginfo"
 
 # As in the app: the code that unpacks blocks, decodes text, and plays Speex stays fast.
 [profile.release.package.miniz_oxide]
-opt-level = "s"
-# flate2 unpacks with zlib-rs.
-[profile.release.package.zlib-rs]
 opt-level = "s"
 [profile.release.package.lzokay-native]
 opt-level = "s"

@@ -86,7 +86,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
-- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- Each lookup opens the first dictionary that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
@@ -105,7 +105,9 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
+- **Open the dictionary you opened last:** when you look up another word (typed, picked from the list, or clicked in a definition), the dictionary you last opened is the one shown open, if it has the word. Otherwise the first dictionary opens as usual.
 - **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
+- **About:** the version, who made MDict-RT, and a **GitHub** button that opens the project's page in your browser. In the desktop app, **Check for updates** asks GitHub whether a newer version is out and offers to download it. This is the only time the app itself goes online, and only when you click it.
 
 ## Phones
 
@@ -144,5 +146,5 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- MDict-RT works completely offline and never connects to the internet while you look up words. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
+- MDict-RT works completely offline and never connects to the internet while you look up words; only **Check for updates** in Settings, when you click it, asks GitHub for the latest version. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
 - If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](dev/TOOLS.md#repairing-a-damaged-dictionary).

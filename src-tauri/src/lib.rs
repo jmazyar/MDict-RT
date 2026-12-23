@@ -1,3 +1,4 @@
+mod about;
 #[cfg(desktop)]
 mod archive_tools;
 mod audio;
@@ -17,7 +18,7 @@ mod settings;
 #[cfg(desktop)]
 mod smaller_sounds;
 
-use library::{Definition, Library, LibraryInfo};
+use library::{Library, LibraryInfo, Match};
 use settings::{Appearance, PortableStorage};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -404,7 +405,7 @@ async fn similar_words(word: String, limit: Option<usize>) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn lookup_word(word: String) -> Vec<Definition> {
+async fn lookup_word(word: String) -> Vec<Match> {
     in_background(move |lib| lib.lookup(&word)).await
 }
 
@@ -541,7 +542,7 @@ mod shared {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let builder = tauri::Builder::default();
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     #[cfg(desktop)]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -601,6 +602,10 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler!(
+            about::app_version,
+            about::open_project_page,
+            #[cfg(desktop)]
+            about::check_for_updates,
             #[cfg(desktop)]
             archive_tools::pick_archive_path,
             #[cfg(desktop)]

@@ -11,6 +11,11 @@ const relativePath = file => file.webkitRelativePath.split("/").slice(1).join("/
 let dictionaries = [];
 // Ids of the dictionaries hidden in Settings: left out of lookups and the word index.
 let hidden = new Set();
+
+// The headwords of an archive, as Archive.keys gives them.
+const splitKeys = text => text ? text.split("\0") : [];
+// The definitions found by the last lookup, by dictionary and word.
+let lastLookup = new Map();
 let assetFiles = new Map();
 
 function lowerBound(index, key) {
@@ -43,7 +48,7 @@ function openLibrary(files) {
     let archive;
     try {
       archive = new Archive(file, false);
-      const keys = JSON.parse(archive.keys());
+      const keys = splitKeys(archive.keys());
       const title = archive.attribute("Title")?.trim();
       loaded.push({
         id: loaded.length,
@@ -78,7 +83,7 @@ function openLibrary(files) {
       let resource;
       try {
         resource = new Archive(companion, true);
-        const keys = JSON.parse(resource.keys());
+        const keys = splitKeys(resource.keys());
         dictionary.companions.push(resource);
         keys.forEach((key, index) => {
           const name = key.replace(/^[\\/]+/, "").replaceAll("\\", "/").toLowerCase();
@@ -98,6 +103,7 @@ function openLibrary(files) {
   }
   dictionaries = loaded;
   hidden = new Set();
+  lastLookup = new Map();
   assetFiles = nextAssets;
   return {
     errors,
@@ -318,16 +324,22 @@ const commands = {
   // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
   lookup: word => {
     const key = normalize(word);
-    return searched(null).filter(dictionary => dictionary.index[lowerBound(dictionary.index, key)]?.key === key
-      && definition(dictionary, word).length > 0)
-      .map(({ id }) => ({ dict_id: id }));
+    lastLookup = new Map();
+    return searched(null).filter(dictionary => {
+      if (dictionary.index[lowerBound(dictionary.index, key)]?.key !== key) return false;
+      const texts = definition(dictionary, word);
+      // Kept for the pages that show them next, so each entry is read once.
+      if (texts.length) lastLookup.set(`${dictionary.id}\n${word}`, texts);
+      return texts.length > 0;
+    }).map(({ id }) => ({ dict_id: id }));
   },
   page: (id, word) => {
     const dictionary = dictionaries[id];
     if (!dictionary) return "";
     if (word === null) return dictionary.archive.attribute("Description")?.trim()
       || `<p>${dictionary.entries} entries · ${dictionary.companions.length} resource files</p>`;
-    return definition(dictionary, word).join('<hr class="dt-entry-separator">');
+    const texts = lastLookup.get(`${id}\n${word}`) ?? definition(dictionary, word);
+    return texts.join('<hr class="dt-entry-separator">');
   },
   resource: readResource,
   hide: ids => { hidden = new Set(ids); },

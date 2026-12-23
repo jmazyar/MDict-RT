@@ -153,7 +153,7 @@ fn scripts(source: &Path, names: &[String]) -> Vec<String> {
 /// The scripts a page loads: `<script src="x.js">`.
 fn script_names() -> &'static Regex {
     static NAME: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
-    NAME.get_or_init(|| Regex::new(r#"(?i)<script\b[^>]*?\bsrc\s*=\s*["']?([^"'\s>?#]+)"#).unwrap())
+    NAME.get_or_init(|| Regex::new(r#"(?i)<script(?-u:\b)[^>]*?(?-u:\b)src\s*=\s*["']?([^"'\s>?#]+)"#).unwrap())
 }
 
 /// The start tags in an entry, such as `<img class="x" onclick="…">`.
