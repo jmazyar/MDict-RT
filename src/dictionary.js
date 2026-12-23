@@ -71,6 +71,9 @@
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
   const settingsOpenFirst = document.getElementById("settings-open-first");
+  const settingsOpenLast = document.getElementById("settings-open-last");
+  let openFirstChanged = false;
+  settingsOpenFirst.addEventListener("change", () => { openFirstChanged = true; });
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
   const systemMenu = () => mobile && !web;
   // The newest selected text, here or in an entry. Android's "Look up" uses it, because
@@ -115,7 +118,7 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_last: false };
+  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true };
   const orderFolders = document.getElementById("dictionary-order-folders");
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
@@ -123,7 +126,8 @@
   const comparePaths = (left, right) => compareNames(left.replaceAll("\\", "/"), right.replaceAll("\\", "/"));
 
   function sendAppearance(frame) {
-    const value = { ...appearance, native_menu: systemMenu() };
+    // Only what the frame uses: dictionary scripts in it can read the message.
+    const value = { text_size: appearance.text_size, tap_lookup: appearance.tap_lookup, native_menu: systemMenu() };
     frame.contentWindow?.postMessage({ type: "appearance", value }, "*");
   }
 
@@ -134,7 +138,8 @@
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
       group_folders: value?.group_folders !== false,
-      open_last: value?.open_last === true,
+      open_first: typeof value?.open_first === "string" ? value.open_first : "",
+      open_last: value?.open_last !== false,
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     try { localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light"); } catch {}
@@ -1013,7 +1018,7 @@
   const foldedFolders = new Set();
 
   // The jump list as a tree: a folder for each folder of dictionaries with the word, holding
-  // their filenames, as Settings lists them. One folder, or Show folders off, gives a plain list.
+  // their filenames, as Settings lists them. Show folders off gives a plain list.
   function renderJumpTree(container, pick) {
     const groups = new Map();
     jumps.forEach((jump, index) => {
@@ -1029,7 +1034,7 @@
       button.addEventListener("click", () => pick(index));
       return button;
     };
-    if (groups.size < 2) {
+    if (groups.has("")) {
       container.replaceChildren(...jumps.map((_, index) => item(index)));
       updateFoldButtons();
       return;
@@ -1059,7 +1064,7 @@
   function updateFoldButtons() {
     for (const [button, list] of [[jumpFold, jumpList], [sheetFold, sheetList]]) {
       const folders = [...list.querySelectorAll(".jump-folder")];
-      button.hidden = folders.length < 2;
+      button.hidden = !folders.length;
       const anyOpen = folders.some(folder => folder.open);
       button.textContent = anyOpen ? "−" : "+";
       const label = anyOpen ? "Fold all folders" : "Unfold all folders";
@@ -1148,12 +1153,14 @@
     showDictionaryJumps(true);
     expandButton.disabled = collapseButton.disabled = false;
     const resultsByDictionary = new Map(results.map(result => [result.dict_id, result]));
-    // While the word index shows one dictionary, its entry is the one opened; otherwise, when Settings
-    // says so, the dictionary opened last when it has the word.
-    const lastOpened = appearance.open_last && query !== "about"
-      ? library.dictionaries.find(dictionary => dictionary.file === lastOpenedFile && resultsByDictionary.has(dictionary.id))?.id
+    // The dictionary opened: the one the word index shows, then (as Settings says) the one
+    // opened last, then the chosen one, each only when it has the word; else the first.
+    const withWord = file => file
+      ? library.dictionaries.find(dictionary => dictionary.file === file && resultsByDictionary.has(dictionary.id))?.id
       : undefined;
-    const opensFirst = query !== "about" && resultsByDictionary.has(indexFilter) ? indexFilter : lastOpened ?? null;
+    const opensFirst = query === "about" ? null
+      : resultsByDictionary.has(indexFilter) ? indexFilter
+      : (appearance.open_last ? withWord(lastOpenedFile) : undefined) ?? withWord(appearance.open_first) ?? null;
     // The section opened first, when it is not the first one, is scrolled into view.
     let firstOpened = null;
     for (const dictionary of library.dictionaries) {
@@ -1591,56 +1598,66 @@
     });
     sheet.showModal();
   });
-  // A tap above the sheet closes it.
+  // A tap above the sheet closes it. Only a tap on the backdrop itself: folding folders makes
+  // the sheet shorter, so a tap inside it can end up above its new top.
   sheet.addEventListener("click", event => {
-    if (event.clientY < sheet.getBoundingClientRect().top) sheet.close();
+    if (event.target === sheet && event.clientY < sheet.getBoundingClientRect().top) sheet.close();
   });
   chooseButton.addEventListener("click", () => chooseLibrary("choose_folder"));
   chooseFilesButton.addEventListener("click", () => chooseLibrary("choose_files"));
   aboutButton.addEventListener("click", showAbout);
-  // Settings › About: the project's page, and in the desktop app a check for a newer version,
-  // which is the only time the viewer goes online, and only when asked.
-  const PROJECT_URL = "https://github.com/jmazyar/MDict-RT";
-  const updateRow = document.getElementById("update-row");
-  const updateStatus = document.getElementById("update-status");
-  const checkUpdatesButton = document.getElementById("check-updates");
-  const getUpdateButton = document.getElementById("get-update");
-  document.getElementById("about-platform").textContent = web ? "WebAssembly" : "Tauri v2";
-  if (!web) {
+  // Settings › About: the project's page, its latest release (Check for updates), and the
+  // sponsor pages, opened in the browser. The app itself never goes online. The apps open
+  // only the addresses open_project_page knows; the web version opens these.
+  const ABOUT_LINKS = {
+    project: "https://github.com/jmazyar/MDict-RT",
+    releases: "https://github.com/jmazyar/MDict-RT/releases/latest",
+    sponsor: "https://github.com/sponsors/jmazyar",
+    paypal: "https://paypal.me/JMazyar",
+    rust: "https://www.rust-lang.org/",
+    tauri: "https://v2.tauri.app/",
+    webassembly: "https://webassembly.org/",
+  };
+  if (web) {
+    // The web version is always the latest.
+    document.getElementById("check-updates").remove();
+    const platform = document.getElementById("about-platform");
+    platform.dataset.link = "webassembly";
+    platform.style.setProperty("--badge", "#654ff0");
+    platform.lastElementChild.textContent = "WebAssembly";
+  } else {
     call("app_version").then(version => {
       document.getElementById("app-version").textContent = version;
     }, () => {});
   }
-  function openProject(page) {
-    if (web) window.open(page === "releases" ? `${PROJECT_URL}/releases/latest` : PROJECT_URL, "_blank", "noopener");
-    else call("open_project_page", { page }).catch(error => setStatus(String(error)));
+  function openLink(link) {
+    if (web) window.open(ABOUT_LINKS[link], "_blank", "noopener");
+    else call("open_project_page", { page: link }).catch(error => setStatus(String(error)));
   }
-  document.getElementById("open-project").addEventListener("click", () => openProject());
-  getUpdateButton.addEventListener("click", () => openProject("releases"));
-  checkUpdatesButton.addEventListener("click", async () => {
-    checkUpdatesButton.disabled = true;
-    getUpdateButton.hidden = true;
-    updateStatus.textContent = "Checking…";
-    try {
-      const update = await call("check_for_updates");
-      updateStatus.textContent = update.newer
-        ? `MDict-RT ${update.latest} is available. You have ${update.current}.`
-        : `You have the latest version (${update.current}).`;
-      getUpdateButton.hidden = !update.newer;
-    } catch (error) {
-      updateStatus.textContent = String(error);
-    } finally {
-      checkUpdatesButton.disabled = false;
-    }
+  settingsDialog.addEventListener("click", event => {
+    const link = event.target.closest?.("[data-link]")?.dataset.link;
+    if (link in ABOUT_LINKS) openLink(link);
   });
 
   settingsButton.addEventListener("click", () => {
-    updateRow.hidden = web || mobile;
     settingsTheme.value = appearance.dark ? "dark" : "light";
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
-    settingsOpenFirst.value = appearance.open_last ? "last" : "first";
+    // The first dictionary with the word, or a chosen one of those shown. Names that two
+    // dictionaries share get their folder.
+    const choices = (library?.dictionaries ?? []).filter(shown);
+    const names = choices.map(dictionary => dictionaryFilename(dictionary.file));
+    settingsOpenFirst.replaceChildren(new Option("First dictionary", ""), ...choices.map((dictionary, index) => {
+      const name = names[index];
+      const shared = names.indexOf(name) !== names.lastIndexOf(name);
+      const option = new Option(shared ? `${name} (${listingFolders.get(dictionary.file)?.label ?? dictionary.file})` : name, dictionary.file);
+      option.title = dictionary.file;
+      return option;
+    }));
+    settingsOpenFirst.value = choices.some(dictionary => dictionary.file === appearance.open_first) ? appearance.open_first : "";
+    openFirstChanged = false;
+    settingsOpenLast.checked = appearance.open_last;
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderItems = (library?.dictionaries ?? []).map(dictionary => ({
@@ -1694,7 +1711,9 @@
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
       group_folders: orderFolders.checked,
-      open_last: settingsOpenFirst.value === "last",
+      // A dictionary chosen in another library is kept unless the choice is changed here.
+      open_first: openFirstChanged ? settingsOpenFirst.value : appearance.open_first,
+      open_last: settingsOpenLast.checked,
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });

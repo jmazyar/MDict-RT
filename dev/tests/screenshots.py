@@ -153,8 +153,9 @@ def main():
             if not dark:
                 page.click("#open-settings")
                 page.wait_for_timeout(400)
-                # Looking up, with the dictionary opened first set to the last opened one.
-                page.select_option("#settings-open-first", "last")
+                # Looking up, with a dictionary chosen to open first, and the one opened last.
+                page.select_option("#settings-open-first", index=2)
+                page.check("#settings-open-last")
                 page.locator("#settings-lookup").evaluate("heading => heading.scrollIntoView({ block: 'start' })")
                 page.wait_for_timeout(200)
                 save(page, "settings-lookup.png")

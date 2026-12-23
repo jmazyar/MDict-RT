@@ -125,15 +125,6 @@ impl Dataset {
         }
     }
 
-    /// A character's minimum components; text that is not a character in the table is
-    /// returned as it is.
-    fn minimum_components(&self, word: &str) -> String {
-        match self.by_word.get(word) {
-            Some(&at) => self.records[at].minimum.clone(),
-            None => word.to_string(),
-        }
-    }
-
     fn variant_forms(&self) -> &[VariantForms] {
         self.variant_forms.get_or_init(|| {
             self.records
@@ -312,7 +303,24 @@ pub(crate) fn get_keyboard() -> Vec<KeyboardCategory> {
 #[tauri::command(async)]
 pub(crate) fn decompose(word: String) -> String {
     let dataset = data();
-    dataset.minimum_components(&word)
+    // The parts a character is made of, one level down, so each click goes one step further.
+    // Where the table lists other ways to split it (after a '!'), the first is used. Strokes
+    // and other parts with nothing below them stay as they are.
+    let parts = |text: &str| -> Option<String> {
+        let &at = dataset.by_word.get(text)?;
+        let first = dataset.records[at].components.split('!').next().unwrap_or_default();
+        (!first.is_empty() && first != text).then(|| first.to_string())
+    };
+    if let Some(parts) = parts(&word) {
+        return parts;
+    }
+    // Several characters, or components typed together: each is broken down in turn.
+    word.chars()
+        .map(|ch| {
+            let text = ch.to_string();
+            parts(&text).unwrap_or(text)
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -341,7 +349,16 @@ mod tests {
         for record in dataset.records.iter().step_by(97) {
             assert_eq!(record.minimum, minimum_on_demand(dataset, &record.word), "{}", record.word);
         }
-        assert_eq!(dataset.minimum_components("not a character"), "not a character");
+        assert_eq!(decompose("not a character".into()), "not a character");
+        // A character is split one level into its parts, and each character of a longer
+        // text in turn; a part with nothing below it stays.
+        let split = |text: &str| decompose(text.into());
+        let made_of = |text: &str| dataset.records[dataset.by_word[text]].components.split('!').next().unwrap().to_string();
+        let ming = made_of("明");
+        assert!(!ming.is_empty() && ming != "明");
+        assert_eq!(split("明"), ming);
+        assert_eq!(split("明好"), format!("{ming}{}", made_of("好")));
+        assert_eq!(split("一"), "一");
 
         // A character is found by its components and by itself. The one with the most
         // components has few others like it, so it is within the limit.

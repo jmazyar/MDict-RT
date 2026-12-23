@@ -249,7 +249,8 @@ jobs:
           name: web-build
           path: docs/web
           if-no-files-found: error
-          retention-days: 1
+          # Long enough to re-run the web job alone later.
+          retention-days: 7
           # build.mjs writes a .nojekyll file.
           include-hidden-files: true
 

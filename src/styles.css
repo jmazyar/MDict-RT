@@ -118,7 +118,14 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
    Laid out like the Dictionary tab: the same search bar, a sidebar of component groups like
    the dictionary list, and small grey section headings. */
 
-.components { --cjk-font: "Segoe UI Symbol", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Serif CJK SC", serif; }
+/* Common fonts first; then fonts with the rarer characters (CJK extensions B and later, and
+   the strokes) that Windows, macOS and Linux may have. */
+.components {
+  --cjk-font: "Segoe UI Symbol", "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", "Noto Serif CJK SC",
+    "SimSun", "SimSun-ExtB", "SimSun-ExtG", "MingLiU-ExtB", "Microsoft JhengHei", "Hiragino Sans",
+    "Noto Sans CJK TC", "Noto Sans CJK JP", "Source Han Sans SC", "BabelStone Han", "HanaMinA", "HanaMinB",
+    "Plangothic P1", "Plangothic P2", serif;
+}
 .components .dict-search { flex: 1 1 auto; max-width: 720px; }
 .components .dict-search input { font-family: var(--cjk-font); font-size: 18px; }
 .dict-search .search-tool { display: grid; place-items: center; }
@@ -205,6 +212,8 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   cursor: pointer;
 }
 .match:hover { background: var(--accent-soft); border-color: var(--accent-border); }
+/* A character no installed font has: its code point instead of an empty box. */
+.match.no-glyph, .key.no-glyph { font-family: inherit; font-size: 10px; color: var(--muted); }
 .match[data-block="BMP"] { --block: #94a3b8; }
 .match[data-block="ExA"] { --block: #60a5fa; }
 .match[data-block="ExB"] { --block: #f59e0b; }
@@ -687,8 +696,27 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .about-text small { display: block; margin-top: 2px; }
 #app-version { color: var(--muted); font-weight: 400; }
 .about-row button { flex: none; min-height: 32px; padding: 4px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; cursor: pointer; }
-.about-row button.primary { border-color: transparent; color: white; background: var(--accent); }
-.about-row button:disabled { opacity: .6; cursor: default; }
+/* The buttons beside the credits, one above the other, so the About card stays small. */
+.about-actions { display: grid; gap: 6px; flex: none; }
+/* Small badges under the version: what MDict-RT is built with, and the sponsor pages. */
+.about-heart { color: #e0245e; }
+.about-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.about-row .about-badge {
+  display: inline-flex;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: none;
+  font-size: 11px;
+  line-height: 18px;
+}
+.about-badge span { padding: 0 6px; color: white; }
+.about-badge span:first-child { background: #555; }
+.about-badge span:last-child { background: var(--badge); font-weight: 600; }
+.about-badge:hover { filter: brightness(1.12); }
+.mobile-app .about-row .about-badge { font-size: 12px; line-height: 26px; }
 
 /* The tap-to-look-up checkbox is drawn as an on/off switch. */
 .settings-dialog input[role="switch"] {

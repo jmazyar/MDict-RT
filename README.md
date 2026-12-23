@@ -89,7 +89,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
-- Each lookup opens the first dictionary that has the word, or the last one you opened when **Dictionary opened first** in Settings is set to **Last opened dictionary**. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. The list shows the dictionaries' file names under their folders, in bold; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
+- Each lookup opens the dictionary you opened last, if it has the word and **Open the last active dictionary** is on (the default); otherwise the one chosen under **Dictionary opened first** in Settings, or the first that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. With **Show folders** on (the default), the list shows the dictionaries' file names under their folders (in bold), even when they are all in one folder; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
 - Right-click a selected word for **Look up**, **Copy**, or **Select all**. Hold **Shift** while right-clicking for the usual menu.
 - **About dictionaries** shows the description of each open dictionary.
@@ -108,9 +108,10 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
-- **Dictionary opened first:** **First dictionary** (the default) opens the first dictionary that has the word. **Last opened dictionary** keeps the dictionary you last opened open for the next word you look up (typed, picked from the list, or clicked in a definition), if it has the word; otherwise the first one opens.
+- **Dictionary opened first:** **First dictionary** (the default) opens the first dictionary that has the word; or choose one of your dictionaries to open whenever it has the word.
+- **Open the last active dictionary (until restart)** (on by default): the dictionary you last opened stays open for the next word you look up (typed, picked from the list, or clicked in a definition), if it has the word. It is forgotten when the app closes.
 - **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
-- **About:** the version, who made MDict-RT, and a **GitHub** button that opens the project's page in your browser. In the desktop app, **Check for updates** asks GitHub whether a newer version is out and offers to download it. This is the only time the app itself goes online, and only when you click it.
+- **About:** the version, who made MDict-RT, what it is built with, and **Sponsor** and **PayPal** links. **Check for updates** opens the latest release on GitHub, where you can see whether there is a newer version and download it (the web version, always the latest, has no such button); **GitHub** opens the project's page. Each opens in your browser.
 
 ## Phones
 
@@ -129,7 +130,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 
 **Inside the app:**
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
-- Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. With two or more folders, the **−**/**+** button at the top folds or unfolds them all.
+- Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. Tap a folder to fold it, or the **−**/**+** button at the top to fold or unfold them all; the list stays open.
 - Scrolling down a definition hides the search bar so you can read. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
 **Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
@@ -149,5 +150,5 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- MDict-RT works completely offline and never connects to the internet while you look up words; only **Check for updates** in Settings, when you click it, asks GitHub for the latest version. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
+- MDict-RT works completely offline and never connects to the internet while you look up words. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
 - If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](dev/TOOLS.md#repairing-a-damaged-dictionary).

@@ -325,7 +325,7 @@ async fn open_files(
 
 #[tauri::command]
 fn get_appearance(storage: State<'_, PortableStorage>) -> Appearance {
-    storage.settings.lock().unwrap_or_else(|e| e.into_inner()).appearance
+    storage.settings.lock().unwrap_or_else(|e| e.into_inner()).appearance.clone()
 }
 
 #[tauri::command]
@@ -605,8 +605,6 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler!(
             about::app_version,
             about::open_project_page,
-            #[cfg(desktop)]
-            about::check_for_updates,
             #[cfg(desktop)]
             archive_tools::pick_archive_path,
             #[cfg(desktop)]

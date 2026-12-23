@@ -20,7 +20,8 @@ lzokay-native = { version = "0.2", default-features = false, features = ["decomp
 ripemd = "0.2"
 regex = "1"
 oxideav-speex = "0.0.12"
-# Opens the project's GitHub page from Settings › About in the system's browser.
+# Opens the project's pages (GitHub, latest release, sponsors) from Settings › About in the
+# system's browser.
 tauri-plugin-opener = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

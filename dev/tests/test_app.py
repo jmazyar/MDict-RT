@@ -40,6 +40,7 @@ BACKEND = """(() => {
   const index = Array.from({ length: 1000 }, (_, i) => "w" + String(i).padStart(4, "0"));
   window.opened = [];
   window.reported = [];
+  window.linked = [];
   const commands = {
     is_mobile_app: () => options.mobile,
     get_appearance: () => null,
@@ -76,6 +77,7 @@ BACKEND = """(() => {
     },
     selection_changed: ({ text }) => { reported.push(text); },
     save_preferences: () => null,
+    open_project_page: ({ page }) => { linked.push(page); },
   };
   window.__TAURI__ = { core: {
     convertFileSrc: () => options.entries,
@@ -129,6 +131,9 @@ def main():
         check("the buttons move to Settings", page.evaluate(in_settings))
         page.click("#open-settings")
         check("Settings shows the folder", page.inner_text("#folder-label") == "/home/u/New")
+        page.click("#check-updates")
+        page.click('#settings-about ~ .settings-card [data-link="sponsor"]')
+        check("About opens the latest release and the sponsor page", page.evaluate("linked") == ["releases", "sponsor"])
         page.click("#choose-files")
         page.wait_for_timeout(300)
         check("Choose files opens the chosen files",
@@ -434,19 +439,31 @@ def main():
         page.click(".dict-result >> nth=1 >> .dict-title")
         page.wait_for_timeout(200)
         look_up(page, "three")
-        check("by default the first dictionary opens for the next word", page.evaluate(opened) == [True, False])
+        check("by default the dictionary opened last opens for the next word", page.evaluate(opened) == [False, True])
         page.click("#open-settings")
-        page.select_option("#settings-open-first", "last")
+        check("Settings lists the dictionaries to open first",
+              page.locator("#settings-open-first option").all_inner_texts() == ["First dictionary", "a", "b"])
+        page.select_option("#settings-open-first", "German/b.mdx")
+        page.uncheck("#settings-open-last")
         page.click("text=Save settings")
         page.wait_for_timeout(300)
-        page.click(".dict-result >> nth=1 >> .dict-title")
+        page.click(".dict-result >> nth=0 >> .dict-title")
         page.wait_for_timeout(200)
         look_up(page, "two")
-        check("Last opened dictionary opens it for the next word", page.evaluate(opened) == [False, True])
-        page.click("#dictionary-jump-list button:not(.jump-fold) >> nth=0")
+        check("the chosen dictionary opens first", page.evaluate(opened) == [False, True])
+        page.click("#open-settings")
+        page.select_option("#settings-open-first", "")
+        page.check("#settings-open-last")
+        page.click("text=Save settings")
+        page.wait_for_timeout(300)
+        page.click(".dict-result >> nth=0 >> .dict-title")
         page.wait_for_timeout(200)
         look_up(page, "one")
-        check("a dictionary picked in the list is the last opened one", page.evaluate(opened) == [True, False])
+        check("the dictionary opened last opens again", page.evaluate(opened) == [True, False])
+        page.click("#dictionary-jump-list button >> nth=1")
+        page.wait_for_timeout(200)
+        look_up(page, "two")
+        check("a dictionary picked in the list is the last opened one", page.evaluate(opened) == [False, True])
         page.close()
 
         # On a phone the Dictionaries sheet opens with a folder folded.
@@ -464,6 +481,9 @@ def main():
         check("the phone sheet opens with a folder folded",
               page.evaluate("document.getElementById('dictionary-sheet').open")
               and page.is_visible("#sheet-fold"))
+        page.click("#sheet-fold")
+        page.wait_for_timeout(200)
+        check("folding all keeps the phone sheet open", page.evaluate("document.getElementById('dictionary-sheet').open"))
 
         browser.close()
     results.finish()

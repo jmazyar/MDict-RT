@@ -326,9 +326,12 @@
             <div class="settings-row">
               <label for="settings-open-first">Dictionary opened first</label>
               <select id="settings-open-first">
-                <option value="first">First dictionary</option>
-                <option value="last">Last opened dictionary</option>
+                <option value="">First dictionary</option>
               </select>
+            </div>
+            <div class="settings-row">
+              <label for="settings-open-last">Open the last active dictionary (until restart)</label>
+              <input id="settings-open-last" type="checkbox" role="switch" />
             </div>
           </div>
         </section>
@@ -372,14 +375,18 @@
             <div class="settings-row about-row">
               <div class="about-text">
                 <strong>MDict-RT <span id="app-version"></span></strong>
-                <small>Created by Javad Mazyar. Built with Rust and <span id="about-platform">Tauri v2</span>.</small>
+                <small>Built with <span class="about-heart" role="img" aria-label="love">❤</span> by Javad Mazyar</small>
+                <div class="about-badges">
+                  <button type="button" class="about-badge" data-link="rust" style="--badge: #ce422b"><span>built with</span><span>Rust</span></button>
+                  <button id="about-platform" type="button" class="about-badge" data-link="tauri" style="--badge: #127c8a"><span>built with</span><span>Tauri v2</span></button>
+                  <button type="button" class="about-badge" data-link="sponsor" style="--badge: #c8338a"><span aria-hidden="true">❤</span><span>Sponsor</span></button>
+                  <button type="button" class="about-badge" data-link="paypal" style="--badge: #003087"><span>Donate</span><span>PayPal</span></button>
+                </div>
               </div>
-              <button id="open-project" type="button">GitHub</button>
-            </div>
-            <div id="update-row" class="settings-row about-row" hidden>
-              <span id="update-status" class="about-text" role="status">Asks GitHub for a newer version, only when you click.</span>
-              <button id="get-update" type="button" class="primary" hidden>Download</button>
-              <button id="check-updates" type="button">Check for updates</button>
+              <div class="about-actions">
+                <button id="check-updates" type="button" data-link="releases" title="Opens the latest release on GitHub">Check for updates</button>
+                <button type="button" data-link="project">GitHub</button>
+              </div>
             </div>
           </div>
         </section>

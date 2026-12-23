@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Appearance {
     pub(crate) dark: bool,
@@ -16,13 +16,17 @@ pub(crate) struct Appearance {
     pub(crate) tap_lookup: bool,
     /// Settings lists the dictionaries under folder headings, or as plain filenames.
     pub(crate) group_folders: bool,
-    /// A new word opens the dictionary whose entry was opened last, when it has the word.
+    /// The dictionary opened first, by its file as the library lists it; empty for the first
+    /// dictionary with the word.
+    pub(crate) open_first: String,
+    /// While the app stays open, a new word opens the dictionary opened last, when it has
+    /// the word.
     pub(crate) open_last: bool,
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_last: false }
+        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: String::new(), open_last: true }
     }
 }
 

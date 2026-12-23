@@ -41,22 +41,19 @@ async function search() {
     });
   } catch (error) {
     if (request === searchRequest) summaryElement.textContent = `Search failed: ${error}`;
-    return;
+    return false;
   }
-  if (request !== searchRequest) return;
+  if (request !== searchRequest) return false;
   renderMatches(response.matches, query, response.elapsed_ms);
+  return true;
 }
 
 function renderMatches(matches, query, elapsedMs) {
   matchesElement.replaceChildren();
   const more = matches.length > MAX_MATCHES;
   for (const result of matches.slice(0, MAX_MATCHES)) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "match";
+    const button = characterButton("match", result.word, `Components: ${result.minimum_components || result.components}`);
     button.dataset.block = result.block;
-    button.textContent = result.word;
-    button.title = `Components: ${result.minimum_components || result.components}`;
     matchesElement.appendChild(button);
   }
   summaryElement.textContent =
@@ -73,14 +70,60 @@ function appendComponent(component) {
 async function decompose() {
   const word = queryInput.value.trim();
   if (!word) return;
+  let result;
   try {
-    const result = await invoke("decompose", { word });
+    result = await invoke("decompose", { word });
     if (result) queryInput.value = result;
   } catch (error) {
     summaryElement.textContent = String(error);
     return;
   }
-  search();
+  // Only when this search finished and nothing newer replaced it.
+  if (await search() && (!result || result === word)) summaryElement.textContent += " These are already basic components.";
+}
+
+// Characters that no installed font has are shown by their code point, not as empty boxes:
+// each is drawn on a canvas and compared with a character that no font has. Where the system
+// draws a different missing-character box per block (macOS), they still show as boxes.
+const glyphContext = Object.assign(document.createElement("canvas"), { width: 40, height: 40 })
+  .getContext("2d", { willReadFrequently: true });
+const glyphs = new Map();
+let missingGlyph = null;
+function drawGlyph(text) {
+  glyphContext.clearRect(0, 0, 40, 40);
+  glyphContext.fillText(text, 4, 32);
+  return glyphContext.getImageData(0, 0, 40, 40).data;
+}
+function hasGlyph(text) {
+  if (!glyphContext) return true;
+  if (!missingGlyph) {
+    const font = getComputedStyle(document.querySelector(".components")).getPropertyValue("--cjk-font").trim();
+    glyphContext.font = `28px ${font || "serif"}`;
+    missingGlyph = drawGlyph("\u{10FFFD}");
+  }
+  if (!glyphs.has(text)) {
+    const drawn = drawGlyph(text);
+    let same = true;
+    for (let at = 3; at < drawn.length && same; at += 4) same = drawn[at] === missingGlyph[at];
+    glyphs.set(text, !same);
+  }
+  return glyphs.get(text);
+}
+// A button for a character, or for its code point when it cannot be shown.
+function characterButton(className, text, title = "") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = className;
+  button.dataset.text = text;
+  if (hasGlyph(text)) {
+    button.textContent = text;
+    button.title = title;
+  } else {
+    button.classList.add("no-glyph");
+    button.textContent = [...text].map(ch => `U+${ch.codePointAt(0).toString(16).toUpperCase()}`).join(" ");
+    button.title = `${title ? `${title}. ` : ""}No font on this computer shows this character.`;
+  }
+  return button;
 }
 
 async function loadKeyboard() {
@@ -114,11 +157,7 @@ function renderKeyboard(groups) {
   for (const group of groups) {
     for (const component of group) {
       if (!component.trim()) continue;
-      const key = document.createElement("button");
-      key.type = "button";
-      key.className = "key";
-      key.textContent = component;
-      keys.push(key);
+      keys.push(characterButton("key", component));
     }
   }
   keyboardElement.replaceChildren(...keys);
@@ -181,12 +220,12 @@ document.getElementById("components-form").addEventListener("submit", event => {
 matchesElement.addEventListener("click", event => {
   const match = event.target.closest(".match");
   if (!match) return;
-  queryInput.value = match.textContent;
+  queryInput.value = match.dataset.text;
   search();
 });
 keyboardElement.addEventListener("click", event => {
   const key = event.target.closest(".key");
-  if (key) appendComponent(key.textContent);
+  if (key) appendComponent(key.dataset.text);
 });
 categoryElement.addEventListener("click", event => {
   const button = event.target.closest(".category");
