@@ -178,7 +178,6 @@ dependencies = [
  "lzokay-native",
  "oxideav-speex",
  "ripemd",
- "serde_json",
  "wasm-bindgen",
  "web-sys",
  "xxhash-rust",
