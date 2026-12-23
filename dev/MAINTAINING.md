@@ -34,7 +34,7 @@ Every run starts with the **Tests** job: Rust unit tests, a web build from the c
 
 The screenshots are also kept with every run, as the **screenshots** artifact. Rust and Gradle build caches make repeated runs faster.
 
-macOS (Apple Silicon only) and iOS are built one after the other on a single Mac runner (the **Build macOS and iOS** job), since Mac runners are the scarcest; iOS is still built when the macOS build fails.
+macOS (Apple Silicon only) and iOS are built one after the other on a single Mac runner (the **Build macOS and iOS** job), since Mac runners are the scarcest; iOS is still built when the macOS build fails. When GitHub has no Mac free and that job ends without starting, the same steps are tried on `macos-14` (**Build macOS and iOS (macOS 14)**), and if that gets no Mac either, on `macos-15-intel` (**Build macOS and iOS (Intel Mac)**), which builds the same Apple silicon and iPhone apps. A job that started and failed is not repeated by the next one. Each try that gets no Mac can wait about 15 minutes before GitHub gives up. The release is created only when one of the three built macOS and iOS (if they are ticked), and the upload and Pages jobs check the result of the job before them, so a replaced job cannot leave an empty draft.
 
 Version tags:
 

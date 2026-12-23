@@ -526,10 +526,16 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios')
     name: Build macOS and iOS
     runs-on: macos-15
-    env:
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    env: &apple-env
       MACOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'macos') }}
       IOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'ios') }}
-    steps:
+    # The same steps run in apple-14, then apple-intel, when no Mac takes this job.
+    steps: &apple-steps
+      # Tells the next fallback job that a Mac took this job, so a failed build is not repeated.
+      - id: started
+        run: echo "started=true" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.head }}
@@ -553,6 +559,8 @@ jobs:
       - name: Generate the macOS bundle icon
         if: env.MACOS == 'true'
         run: |
+          # Already there on an Apple silicon Mac; needed on an Intel one.
+          rustup target add aarch64-apple-darwin
           tauri icon src-tauri/icons/icon.png --output "$RUNNER_TEMP/mdict-icons"
           cp "$RUNNER_TEMP/mdict-icons/icon.icns" src-tauri/icons/icon.icns
           echo '{"bundle":{"icon":["icons/icon-256.png","icons/icon.icns"],"macOS":{"signingIdentity":"-"}}}' > tauri.ci.conf.json
@@ -611,6 +619,33 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+
+  # GitHub sometimes has no Apple silicon Mac free, and the apple job then ends without
+  # starting. The same build is then tried on macOS 14, and then on an Intel Mac, which builds
+  # the same Apple silicon and iPhone apps. A build that started and failed is not repeated.
+  apple-14:
+    needs: [plan, checks, apple]
+    if: >-
+      !cancelled() && needs.checks.result == 'success' && needs.apple.outputs.started != 'true'
+      && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
+    name: Build macOS and iOS (macOS 14)
+    runs-on: macos-14
+    outputs:
+      started: ${{ steps.started.outputs.started }}
+    env: *apple-env
+    steps: *apple-steps
+
+  apple-intel:
+    needs: [plan, checks, apple, apple-14]
+    if: >-
+      !cancelled() && needs.checks.result == 'success'
+      && needs.apple.outputs.started != 'true' && needs.apple-14.outputs.started != 'true'
+      && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
+    name: Build macOS and iOS (Intel Mac)
+    runs-on: macos-15-intel
+    env: *apple-env
+    steps: *apple-steps
+
   web:
     needs: [plan, checks]
     if: contains(fromJSON(needs.plan.outputs.selected), 'web')
@@ -648,11 +683,15 @@ jobs:
           compression-level: 0
 
   create-release:
-    needs: [plan, checks, desktop, android, apple, web]
-    # Unselected platform jobs are skipped.
+    needs: [plan, checks, desktop, android, apple, apple-14, apple-intel, web]
+    # Unselected platform jobs are skipped. macOS and iOS come from the apple job, or from
+    # apple-14 or apple-intel when no Mac was free for the one before.
     if: >-
-      !cancelled() && !failure() && needs.plan.result == 'success' && needs.checks.result == 'success'
+      !cancelled() && needs.plan.result == 'success' && needs.checks.result == 'success'
       && needs.plan.outputs.mode == 'Publish release'
+      && needs.desktop.result != 'failure' && needs.android.result != 'failure' && needs.web.result != 'failure'
+      && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
+        || needs.apple.result == 'success' || needs.apple-14.result == 'success' || needs.apple-intel.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -726,6 +765,9 @@ jobs:
   publish:
     name: Upload release assets
     needs: [plan, create-release]
+    # Without this, a job that ended without a result further back (such as an apple job that
+    # got no Mac, replaced by a fallback job) would skip the upload and leave an empty draft.
+    if: ${{ !cancelled() && needs.create-release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -769,7 +811,8 @@ jobs:
     name: Deploy web app to GitHub Pages
     needs: [plan, publish]
     if: >-
-      needs.plan.outputs.mode == 'Publish release' && contains(fromJSON(needs.plan.outputs.selected), 'web')
+      !cancelled() && needs.publish.result == 'success'
+      && needs.plan.outputs.mode == 'Publish release' && contains(fromJSON(needs.plan.outputs.selected), 'web')
       && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     concurrency:
