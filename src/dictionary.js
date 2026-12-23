@@ -70,7 +70,7 @@
   const copySelection = document.getElementById("definition-copy");
   const selectAllText = document.getElementById("definition-select-all");
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
-  const settingsOpenLast = document.getElementById("settings-open-last");
+  const settingsOpenFirst = document.getElementById("settings-open-first");
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
   const systemMenu = () => mobile && !web;
   // The newest selected text, here or in an entry. Android's "Look up" uses it, because
@@ -87,7 +87,7 @@
   let hiddenFiles = new Set();
   const shown = dictionary => !hiddenFiles.has(dictionary.file);
   let expandAll = false;
-  // The dictionary whose entry was opened last (its file), for the Open last setting.
+  // The dictionary whose entry was opened last (its file), when Settings opens the last opened dictionary first.
   let lastOpenedFile = null;
   let showingAbout = false;
   let currentFolder = null;
@@ -1164,8 +1164,8 @@
     showDictionaryJumps(true);
     expandButton.disabled = collapseButton.disabled = false;
     const resultsByDictionary = new Map(results.map(result => [result.dict_id, result]));
-    // While the word index shows one dictionary, its entry is the one opened; otherwise, with
-    // Open last on, the dictionary opened last when it has the word.
+    // While the word index shows one dictionary, its entry is the one opened; otherwise, when Settings
+    // says so, the dictionary opened last when it has the word.
     const lastOpened = appearance.open_last && query !== "about"
       ? library.dictionaries.find(dictionary => dictionary.file === lastOpenedFile && resultsByDictionary.has(dictionary.id))?.id
       : undefined;
@@ -1653,7 +1653,7 @@
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
-    settingsOpenLast.checked = appearance.open_last;
+    settingsOpenFirst.value = appearance.open_last ? "last" : "first";
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderItems = (library?.dictionaries ?? []).map(dictionary => ({
@@ -1707,7 +1707,7 @@
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,
       group_folders: orderFolders.checked,
-      open_last: settingsOpenLast.checked,
+      open_last: settingsOpenFirst.value === "last",
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });
