@@ -1,6 +1,6 @@
 # Dictionary Tools and Character Components
 
-These two tabs are only in the desktop app (Windows, macOS, and Linux). For looking up words, see the [README](README.md).
+These two tabs are only in the desktop app (Windows, macOS, and Linux). For looking up words, see the [README](../README.md).
 
 - [Dictionary Tools](#dictionary-tools)
   - [Editing a dictionary](#editing-a-dictionary)
@@ -15,7 +15,7 @@ These two tabs are only in the desktop app (Windows, macOS, and Linux). For look
 
 **Dictionary Tools** makes MDX and MDD files, takes existing ones apart so you can edit them, repairs damaged ones, saves a dictionary's online pronunciations on your computer, and makes sound files smaller.
 
-<p align="center"><img src="docs/screenshots/tools.png" width="720" alt="The Dictionary Tools tab"></p>
+<p align="center"><img src="../docs/screenshots/tools.png" width="720" alt="The Dictionary Tools tab"></p>
 
 The page has two cards: **Open a dictionary file** on the left, where you choose a dictionary and a work folder, and **Build an archive** on the right, which makes the new file.
 

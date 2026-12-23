@@ -46,7 +46,7 @@ MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windo
 - [Web version](#web-version)
 - [Supported dictionaries](#supported-dictionaries)
 
-The desktop app has two more tabs, for making and repairing dictionaries and for finding Chinese characters by their parts: see [Dictionary Tools and Character Components](TOOLS.md).
+The desktop app has two more tabs, for making and repairing dictionaries and for finding Chinese characters by their parts: see [Dictionary Tools and Character Components](dev/TOOLS.md).
 
 ## Download
 
@@ -144,5 +144,5 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- MDict-RT works completely offline and never connects to the internet while you look up words. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](TOOLS.md#downloading-online-pronunciations) to play them offline.
-- If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](TOOLS.md#repairing-a-damaged-dictionary).
+- MDict-RT works completely offline and never connects to the internet while you look up words. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
+- If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](dev/TOOLS.md#repairing-a-damaged-dictionary).

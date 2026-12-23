@@ -1,6 +1,6 @@
 # Maintaining MDict-RT
 
-Everything for developers and maintainers: how to test, build, and release MDict-RT, how it works inside, and how the repository is laid out. The [README](../README.md) and [TOOLS.md](../TOOLS.md) are only for people who use the app.
+Everything for developers and maintainers: how to test, build, and release MDict-RT, how it works inside, and how the repository is laid out. The [README](../README.md) and [TOOLS.md](TOOLS.md) are only for people who use the app.
 
 - [Tests](#tests)
 - [Build/Release workflow](#buildrelease-workflow)
@@ -186,6 +186,7 @@ Desktop builds use the identifier `com.dictr.mdict-rust`. Android and iOS use `c
 | `src-tauri/mobile-folder/` | Android and iOS code: folder picker and folder access, text selection menu, and Back handling |
 | `src-tauri/ios-share/` | The iOS Share extension and the script that adds it to the Xcode project |
 | `web/` | The web version: WebAssembly reader, browser backend, and site build script |
+| `dev/TOOLS.md` | User guide for the desktop's Dictionary Tools and Character Components tabs, linked from the README |
 | `dev/tests/` | Browser tests and the README screenshot script |
 | `docs/` | GitHub Pages redirect page and the README screenshots |
 | `.github/workflows/release.yml` | Build/Release: tests, README screenshots, platform builds, and releases |
