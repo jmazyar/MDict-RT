@@ -192,24 +192,36 @@
   }
 
   let lastDefinitionScroll = 0;
-  let scrollDistance = 0;
+  const topbar = dictionaryPanel.querySelector(":scope > .topbar");
+  const statusBar = dictionaryPanel.querySelector(":scope > .status-bar");
 
+  // Phones: the search area slides away while a definition is read. Its height is measured
+  // each time, since it changes with the text size and the status line.
   function setReadingMode(enabled) {
-    dictionaryPanel.classList.toggle("reading-mode", enabled);
+    if (enabled && mobile) {
+      dictionaryPanel.style.setProperty("--topbar-height", `${topbar.offsetHeight}px`);
+      dictionaryPanel.style.setProperty("--status-height", `${statusBar.offsetHeight}px`);
+    }
+    dictionaryPanel.classList.toggle("reading-mode", enabled && mobile);
     lastDefinitionScroll = definitions.scrollTop;
-    scrollDistance = 0;
   }
 
-  // Scrolling only hides the search area. Search, the word index, or Back shows it again.
+  // A definition opens with the search area hidden. Scrolling down hides it again, and
+  // scrolling back up to the top shows it; so do Search, the word index, and Back.
   definitions.addEventListener("scroll", () => {
     const position = Math.max(0, definitions.scrollTop);
     const change = position - lastDefinitionScroll;
     lastDefinitionScroll = position;
     if (!mobile || !currentPage || !change) return;
-
-    scrollDistance = change > 0 ? scrollDistance + change : 0;
-    if (!dictionaryPanel.classList.contains("reading-mode") && scrollDistance > 36 && position > 48
-      && !dictionaryPanel.querySelector(".topbar :focus")) setReadingMode(true);
+    const reading = dictionaryPanel.classList.contains("reading-mode");
+    // When the search area goes away, the end of a short definition moves up by itself:
+    // that is not the reader scrolling up, so it does not bring the search area back.
+    const atEnd = position + definitions.clientHeight >= definitions.scrollHeight - 1;
+    if (!reading && change > 0 && position > 24 && !dictionaryPanel.querySelector(".topbar :focus")) {
+      setReadingMode(true);
+    } else if (reading && change < 0 && position <= 4 && !atEnd) {
+      setReadingMode(false);
+    }
   }, { passive: true });
 
   // Like Back from a definition: the keyboard opens with the word selected, ready to type.
@@ -696,10 +708,7 @@
         spelling.then(word => { button.textContent = word; });
         button.addEventListener("click", async () => {
           const word = await spelling;
-          if (mobile) {
-            input.blur();
-            setReadingMode(true);
-          }
+          if (mobile) input.blur();
           showInSearch(word);
           lookup(word, { keepInput: true });
         });
@@ -880,10 +889,7 @@
     const index = item ? Array.prototype.indexOf.call(wordList.children, item) : -1;
     if (index < 0) return;
     select(index);
-    if (mobile) {
-      input.blur();
-      setReadingMode(true);
-    }
+    if (mobile) input.blur();
     showInSearch(suggestions[index]);
     lookup(suggestions[index], { keepInput: true });
   });
@@ -957,6 +963,8 @@
     }
     showingAbout = false;
     showMobileIndex(false);
+    // A definition opens with the search area out of the way, unless it is being typed in.
+    if (mobile && !dictionaryPanel.querySelector(".topbar :focus")) setReadingMode(true);
     if (!keepInput && input.value.trim() !== word) {
       browseGroups = false;
       input.value = word;
@@ -1279,21 +1287,6 @@
 
   // A shield on the title bar of a dictionary whose entry tried to reach websites, which its
   // frame's policy refused: the hosts are in its tooltip.
-  function showBlocked(frame, hosts) {
-    const page = pageSections.find(page => page.frame === frame);
-    if (!page || !hosts.length) return;
-    let badge = page.header.querySelector(".dict-blocked");
-    if (!badge) {
-      badge = document.createElement("span");
-      badge.className = "dict-blocked";
-      badge.textContent = "🛡";
-      page.header.append(badge);
-    }
-    const text = `Blocked: this entry tried to reach ${hosts.join(", ")}. MDict-RT stays offline.`;
-    badge.title = text;
-    badge.setAttribute("aria-label", text);
-  }
-
   function dictionaryBase(dictId) {
     return `${resourceBase}${dictId}/`;
   }
@@ -1323,7 +1316,6 @@
         frame
       );
     } else if (typeof value === "string" && value.length <= 8192) {
-      if (type === "blocked") showBlocked(frame, value.split(" ").filter(Boolean));
       if (type === "lookup") lookup(safeDecode(value));
       if (type === "sound") {
         const path = safeDecode(value).replaceAll("\\", "/").replace(/^\/+/, "");

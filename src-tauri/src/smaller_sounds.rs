@@ -278,8 +278,9 @@ fn decode(bytes: Vec<u8>) -> Option<Pcm> {
             // Odd channels go left and even ones right.
             for frame in buffer.samples().chunks(source) {
                 for side in 0..2 {
-                    let values: Vec<i32> = frame.iter().skip(side).step_by(2).map(|&sample| i32::from(sample)).collect();
-                    pcm.samples.push((values.iter().sum::<i32>() / values.len().max(1) as i32) as i16);
+                    let (sum, count) = frame.iter().skip(side).step_by(2)
+                        .fold((0i32, 0i32), |(sum, count), &sample| (sum + i32::from(sample), count + 1));
+                    pcm.samples.push((sum / count.max(1)) as i16);
                 }
             }
         }

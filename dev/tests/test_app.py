@@ -353,6 +353,7 @@ def main():
         check("typing shows the word index", page.is_visible("#word-index"))
         page.press("#dict-query", "Enter")
         page.wait_for_timeout(400)
+        check("a definition opens with the search area hidden", hidden())
         page.click("#show-word-index")
         page.wait_for_timeout(300)
         check("the phone shows the path too",
@@ -361,16 +362,18 @@ def main():
         page.evaluate("document.activeElement.blur()")
         page.wait_for_timeout(800)
 
+        check("the word index shows it", not hidden())
         scroll(600)
         check("scrolling down hides the search area", hidden())
         scroll(300)
+        check("scrolling up part of the way keeps it hidden", hidden())
         scroll(0)
-        check("scrolling back up keeps it hidden", hidden())
+        check("scrolling back to the top shows it", not hidden())
         # Looking up "tw" above replaced the entry frames.
         frame = page.locator(".dict-frame").first.element_handle().content_frame()
         frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
         page.wait_for_timeout(400)
-        check("a linked word keeps it hidden", headword(page) == "two" and hidden())
+        check("a linked word hides it", headword(page) == "two" and hidden())
         page.click("#show-mobile-search")
         check("Search shows it", not hidden())
         page.wait_for_timeout(200)

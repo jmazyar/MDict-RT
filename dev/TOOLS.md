@@ -99,6 +99,6 @@ Supported: sounds written in the entries as web addresses (for example `sound://
 - Choosing a character also lists the characters built on it, so you can keep going to a more complex one.
 - **Include variants** also matches the different shapes a part can have, such as 氵 for 水.
 - **Unicode blocks** chooses which parts of Unicode are searched; the rarer blocks hold old and uncommon characters. The coloured line under each character shows its block.
-- Characters and parts that no font on your computer has are left out, instead of showing as empty boxes; the count says how many were left out. Installing a font with the rarer blocks, such as BabelStone Han or HanaMin, shows more of them; the FSung (全宋体) fonts also show the table's own components that no other font has.
+- Characters and parts that no font on your computer has are left out, instead of showing as empty boxes; the count says how many were left out when the list is not cut short. On macOS this check does not work, so some boxes can still appear. Installing a font with the rarer blocks, such as BabelStone Han or HanaMin, shows more of them; the FSung (全宋体) fonts also show the table's own components that no other font has.
 
 For example, picking 女 and 子 finds 好 (good). You do not need this tab if your dictionaries are not Chinese.

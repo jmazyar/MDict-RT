@@ -130,7 +130,12 @@ fn redirect_entry_navigation(html: &str) -> Cow<'_, str> {
 fn remove_web_hints(html: &str) -> Cow<'_, str> {
     static HINTS: OnceLock<Regex> = OnceLock::new();
     let hints = HINTS.get_or_init(|| {
-        Regex::new(r#"(?i)<meta(?-u:\b)[^>]*http-equiv\s*=\s*["']?refresh[^>]*>|<link(?-u:\b)[^>]*rel\s*=\s*["']?[^"'>]*(?:dns-prefetch|preconnect|prefetch|prerender)[^>]*>"#).unwrap()
+        // The hint has to be in the rel value itself, so a stylesheet named "prefetch.css"
+        // or a data-rel attribute stays.
+        Regex::new(concat!(
+            r#"(?i)<meta(?-u:\b)[^>]*\shttp-equiv\s*=\s*["']?refresh[^>]*>"#,
+            r#"|<link(?-u:\b)[^>]*\srel\s*=\s*(?:"[^"]*?HINT[^"]*"|'[^']*?HINT[^']*'|[^\s"'>]*?HINT[^\s"'>]*)[^>]*>"#,
+        ).replace("HINT", "(?:dns-prefetch|preconnect|prefetch|prerender)").as_str()).unwrap()
     });
     hints.replace_all(html, "")
 }
@@ -236,8 +241,8 @@ mod tests {
     #[test]
     fn removes_refresh_tags_and_server_hints() {
         assert_eq!(
-            super::remove_web_hints(r#"<META HTTP-EQUIV="refresh" content="0;url=https://example.com"><link rel="dns-prefetch" href="//t.example.com"><link rel=preconnect href="https://t.example.com"><link rel="stylesheet" href="a.css"><p>a</p>"#),
-            r#"<link rel="stylesheet" href="a.css"><p>a</p>"#
+            super::remove_web_hints(r#"<META HTTP-EQUIV="refresh" content="0;url=https://example.com"><link rel="dns-prefetch" href="//t.example.com"><link rel=preconnect href="https://t.example.com"><link rel="stylesheet" href="a.css"><link rel=stylesheet href=prefetch.css><link data-rel="prefetch" href="b.css"><p>a</p>"#),
+            r#"<link rel="stylesheet" href="a.css"><link rel=stylesheet href=prefetch.css><link data-rel="prefetch" href="b.css"><p>a</p>"#
         );
     }
 

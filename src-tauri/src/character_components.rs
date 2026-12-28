@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::{collections::HashMap, io::Read, sync::OnceLock};
 
 // resources/dt.json, compressed with brotli by build.rs.
@@ -8,7 +8,7 @@ const KT_JSON: &str = include_str!("../resources/kt.json");
 
 static DATA: OnceLock<Dataset> = OnceLock::new();
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub struct SearchResult {
     pub word: String,
     pub block: String,
@@ -16,13 +16,13 @@ pub struct SearchResult {
     pub minimum_components: String,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub struct SearchResponse {
     pub matches: Vec<SearchResult>,
     pub elapsed_ms: u128,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub struct KeyboardCategory {
     pub name: String,
     pub groups: Vec<String>,
@@ -243,7 +243,8 @@ pub(crate) fn search_components(
     };
 
     let variant_forms: &[VariantForms] = if variant { dataset.variant_forms() } else { &[] };
-    let mut matches: Vec<(u32, usize, SearchResult)> = Vec::new();
+    // Only what sorting needs is kept per match; results are built for the ones shown.
+    let mut matches: Vec<(u32, usize, &Record, &'static str)> = Vec::new();
     for (at, record) in dataset.records.iter().enumerate() {
         let block = Dataset::block_name(&record.word);
         if !enabled.is_empty() && !enabled.contains(block) {
@@ -267,26 +268,21 @@ pub(crate) fn search_components(
         }
 
         if matched {
-            matches.push((
-                Dataset::block_number(&record.word),
-                record.minimum.chars().count(),
-                SearchResult {
-                    word: record.word.clone(),
-                    block: block.to_string(),
-                    components: record.components.clone(),
-                    minimum_components: record.minimum.clone(),
-                },
-            ));
+            matches.push((Dataset::block_number(&record.word), record.minimum.chars().count(), record, block));
         }
     }
 
     matches.sort_by(|a, b| (a.0, a.1, &a.2.word).cmp(&(b.0, b.1, &b.2.word)));
-    matches.dedup_by(|a, b| a.2.word == b.2.word);
     let limit = limit.unwrap_or(99).min(999);
     let matches = matches
         .into_iter()
         .take(limit)
-        .map(|(_, _, result)| result)
+        .map(|(_, _, record, block)| SearchResult {
+            word: record.word.clone(),
+            block: block.to_string(),
+            components: record.components.clone(),
+            minimum_components: record.minimum.clone(),
+        })
         .collect();
 
     SearchResponse {
@@ -304,12 +300,13 @@ pub(crate) fn get_keyboard() -> Vec<KeyboardCategory> {
 pub(crate) fn decompose(word: String) -> String {
     let dataset = data();
     // The parts a character is made of, one level down, so each click goes one step further.
-    // Where the table lists other ways to split it (after a '!'), the first is used. Strokes
-    // and other parts with nothing below them stay as they are.
+    // Where the table lists other ways to split it (after a '@' or '!'), the first is used.
+    // Strokes, parts with nothing below them and characters the table marks as not made
+    // of parts ('╳') stay as they are.
     let parts = |text: &str| -> Option<String> {
         let &at = dataset.by_word.get(text)?;
-        let first = dataset.records[at].components.split('!').next().unwrap_or_default();
-        (!first.is_empty() && first != text).then(|| first.to_string())
+        let first = dataset.records[at].components.split(['@', '!']).next().unwrap_or_default();
+        (!first.is_empty() && first != text && first != "╳").then(|| first.to_string())
     };
     if let Some(parts) = parts(&word) {
         return parts;
@@ -353,12 +350,13 @@ mod tests {
         // A character is split one level into its parts, and each character of a longer
         // text in turn; a part with nothing below it stays.
         let split = |text: &str| decompose(text.into());
-        let made_of = |text: &str| dataset.records[dataset.by_word[text]].components.split('!').next().unwrap().to_string();
+        let made_of = |text: &str| dataset.records[dataset.by_word[text]].components.split(['@', '!']).next().unwrap().to_string();
         let ming = made_of("明");
         assert!(!ming.is_empty() && ming != "明");
         assert_eq!(split("明"), ming);
         assert_eq!(split("明好"), format!("{ming}{}", made_of("好")));
         assert_eq!(split("一"), "一");
+        assert!(!split("並").contains('@'));
 
         // A character is found by its components and by itself. The one with the most
         // components has few others like it, so it is within the limit.

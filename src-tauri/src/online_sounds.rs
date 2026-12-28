@@ -510,7 +510,9 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
                 let outcome = if fs::metadata(&path).is_ok_and(|data| data.len() > 0) {
                     Outcome::Saved
                 } else {
-                    fetch(&client, sound, &path, &partial).await
+                    // Cancelled or stopped while retrying: this sound is not counted.
+                    let Some(outcome) = fetch(&client, sound, &path, &partial, &stop).await else { break };
+                    outcome
                 };
                 let mut tally = tally.lock().unwrap();
                 tally.done += 1;
@@ -601,12 +603,18 @@ enum Fetch {
 }
 
 /// Downloads one sound, trying its addresses in order. Network trouble is retried a few times.
-async fn fetch(client: &reqwest::Client, sound: &Sound, path: &Path, partial: &Path) -> Outcome {
+/// Gives `None` when the download is cancelled or stopped before the sound is done, so
+/// Cancel does not wait for the retries.
+async fn fetch(client: &reqwest::Client, sound: &Sound, path: &Path, partial: &Path, stop: &AtomicBool) -> Option<Outcome> {
+    let stopped = || stop.load(Ordering::SeqCst) || CANCEL.load(Ordering::SeqCst);
     let mut reason = String::new();
     let mut failed = None;
     for url in &sound.urls {
         let mut attempt = 0;
         let bytes = loop {
+            if stopped() {
+                return None;
+            }
             match get(client, url).await {
                 Ok(bytes) => break Some(bytes),
                 Err(Fetch::Missing(why)) => {
@@ -628,16 +636,16 @@ async fn fetch(client: &reqwest::Client, sound: &Sound, path: &Path, partial: &P
             let saved = path.parent().map_or(Ok(()), fs::create_dir_all)
                 .and_then(|()| fs::write(partial, &bytes))
                 .and_then(|()| fs::rename(partial, path));
-            return match saved {
+            return Some(match saved {
                 Ok(()) => Outcome::Saved,
                 Err(error) => Outcome::Failed(error.to_string()),
-            };
+            });
         }
     }
-    match failed {
+    Some(match failed {
         Some(why) => Outcome::Failed(why),
         None => Outcome::Missing(reason),
-    }
+    })
 }
 
 /// Downloads one sound, read piece by piece so a server that sends more than

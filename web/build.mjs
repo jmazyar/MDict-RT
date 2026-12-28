@@ -31,9 +31,13 @@ try {
   console.warn("build.mjs: wasm-opt not found; the WebAssembly reader is left unoptimised.");
 }
 
+// The site shows the same version as the app it was built with, in Settings › About.
+const { version } = JSON.parse(await readFile(fromRoot("src-tauri/tauri.conf.json"), "utf8"));
+
 // Each replacement must match, so a change to the app's page cannot silently break the site.
 let html = await readFile(fromRoot("src/index.html"), "utf8");
 for (const [pattern, replacement] of [
+  ['<span id="app-version"></span>', `<span id="app-version">${version}</span>`],
   ['href="/styles.css"', 'href="./styles.css"'],
   ['src="/theme.js"', 'src="./theme.js"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.

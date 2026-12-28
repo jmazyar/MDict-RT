@@ -62,7 +62,7 @@ The desktop app has two more tabs, for making and repairing dictionaries and for
 | **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
 | **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Offline copy (ZIP)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
 
-The links always download the newest version. For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first. Older versions are under [all releases](https://github.com/jmazyar/MDict-RT/releases).
+The links download the newest release. If a link does not work, that release does not include the file yet; pick it from [all releases](https://github.com/jmazyar/MDict-RT/releases). For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first.
 
 ### Installing
 
@@ -131,7 +131,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 **Inside the app:**
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
 - Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. Tap a folder to fold it, or the **−**/**+** button at the top to fold or unfold them all; the list stays open.
-- Scrolling down a definition hides the search bar so you can read. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
+- A definition opens with the search bar out of the way so you can read. It slides back when you scroll up to the top of the definition and away again when you scroll down. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
 **Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
 
@@ -150,5 +150,5 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 - MDX dictionaries and MDD resource files in MDict 1.x, 2.x, and 3.0 formats, including encrypted indexes.
 - Dictionaries that need a registration code are not supported.
-- MDict-RT works completely offline and never connects to the internet while you look up words. Dictionary pages cannot load trackers or scripts from websites; when one tries, a 🛡 on the dictionary's title bar shows which servers were blocked. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
+- MDict-RT works completely offline and never connects to the internet while you look up words. Dictionary pages cannot load trackers or scripts from websites. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
 - If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](dev/TOOLS.md#repairing-a-damaged-dictionary).

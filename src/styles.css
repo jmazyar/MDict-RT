@@ -131,7 +131,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .components .dict-search { flex: 1 1 auto; max-width: 720px; }
 .components .dict-search input { font-family: var(--cjk-font); font-size: 18px; }
 .dict-search .search-tool { display: grid; place-items: center; }
-.dict-search .search-tool svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 .options { display: flex; align-items: center; gap: 14px; }
 .option-switch { display: flex; align-items: center; gap: 8px; color: var(--secondary); font-size: 13px; white-space: nowrap; }
@@ -433,7 +432,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 }
 .dict-title::before { content: "▾ "; }
 /* Shown when an entry tried to reach a website, which was refused. */
-.dict-blocked { float: right; margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
 .dict-result.collapsed .dict-title::before { content: "▸ "; }
 .dict-title.with-icon { display: flex; align-items: center; gap: 7px; }
 .dict-title img { width: 20px; height: 20px; flex: none; object-fit: contain; }
@@ -697,26 +695,28 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .about-text strong { display: block; color: var(--text); font-size: 14px; }
 .about-text small { display: block; margin-top: 2px; }
 #app-version { color: var(--muted); font-weight: 400; }
-.about-row button { flex: none; min-height: 32px; padding: 4px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: inherit; cursor: pointer; }
-/* Small badges under the version: what MDict-RT is built with, and the sponsor pages. */
+.about-row > button { flex: none; min-height: 32px; }
+/* Small coloured badges under the version: what MDict-RT is built with, and the sponsor
+   pages. `.about-badges > .about-badge` outranks `.settings-dialog button:not(.primary)`,
+   whose border, padding and background would otherwise frame each badge. */
 .about-heart { color: #e0245e; }
-.about-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
-.about-row .about-badge {
+.about-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.settings-dialog .about-badges > .about-badge {
   display: inline-flex;
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 3px;
   overflow: hidden;
   background: none;
-  font-size: 11px;
-  line-height: 18px;
+  font-size: 10px;
+  line-height: 16px;
 }
-.about-badge span { padding: 0 6px; color: white; }
+.settings-dialog .about-badges > .about-badge:not(.primary):hover:not(:disabled) { background: none; filter: brightness(1.12); }
+.about-badge span { padding: 0 5px; color: white; }
 .about-badge span:first-child { background: #555; }
 .about-badge span:last-child { background: var(--badge); font-weight: 600; }
-.about-badge:hover { filter: brightness(1.12); }
-.mobile-app .about-row .about-badge { font-size: 12px; line-height: 26px; }
+.mobile-app .settings-dialog .about-badges > .about-badge { font-size: 11px; line-height: 24px; }
 
 /* The tap-to-look-up checkbox is drawn as an on/off switch. */
 .settings-dialog input[role="switch"] {
@@ -783,7 +783,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   background: var(--surface);
   border-top: 1px solid var(--separator);
 }
-.settings-footer button { min-height: 36px; padding: 6px 16px; border-radius: 8px; cursor: pointer; }
+.settings-dialog .settings-footer button { min-height: 36px; padding: 6px 16px; border-radius: 8px; cursor: pointer; }
 .copy-dialog p { margin: 10px 20px 0; line-height: 1.5; color: var(--muted); }
 
 .definition-menu {
@@ -1026,10 +1026,23 @@ body.mobile-app {
 .mobile-app .placeholder { margin: 28px auto; }
 
 
-.mobile-search-reveal,
-.mobile-app .dictionary.reading-mode > .topbar,
-.mobile-app .dictionary.reading-mode > .status-bar { display: none; }
+.mobile-search-reveal { display: none; }
 .mobile-app .dictionary.reading-mode .mobile-search-reveal { display: inline-block; }
+/* Reading on a phone: the search area and status line slide up out of the way, and slide
+   back down when shown. Their heights come from setReadingMode in dictionary.js. */
+.mobile-app .dictionary > .topbar { position: relative; z-index: 1; }
+.mobile-app .dictionary > :is(.topbar, .status-bar) { transition: margin-top .25s ease, visibility 0s; }
+.mobile-app .dictionary.reading-mode { overflow: hidden; }
+.mobile-app .dictionary.reading-mode > :is(.topbar, .status-bar) {
+  visibility: hidden;
+  transition: margin-top .25s ease, visibility 0s .25s;
+}
+.mobile-app .dictionary.reading-mode > .topbar { margin-top: calc(-1 * var(--topbar-height, 0px)); }
+.mobile-app .dictionary.reading-mode > .status-bar { margin-top: calc(-1 * var(--status-height, 0px)); }
+@media (prefers-reduced-motion: reduce) {
+  .mobile-app .dictionary > :is(.topbar, .status-bar),
+  .mobile-app .dictionary.reading-mode > :is(.topbar, .status-bar) { transition: none; }
+}
 :is(.dictionary, .components) .search-box input::-webkit-search-cancel-button { display: none; }
 
 :root[data-theme="dark"] {

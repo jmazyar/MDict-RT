@@ -526,6 +526,7 @@ jobs:
     if: contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios')
     name: Build macOS and iOS
     runs-on: macos-15
+    timeout-minutes: 90
     outputs:
       started: ${{ steps.started.outputs.started }}
     env: &apple-env
@@ -554,7 +555,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
-          key: apple
+          shared-key: apple
       - &apple-tauri-cli
         name: Install prebuilt Tauri CLI
         run: npm install --global @tauri-apps/cli@2.13.0
@@ -640,6 +641,7 @@ jobs:
       && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
     name: Build macOS and iOS (Intel Mac)
     runs-on: macos-15-intel
+    timeout-minutes: 90
     env: *apple-env
     steps: *apple-steps
 
@@ -686,7 +688,7 @@ jobs:
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.checks.result == 'success'
       && needs.plan.outputs.mode == 'Publish release'
-      && needs.desktop.result != 'failure' && needs.android.result != 'failure' && needs.web.result != 'failure'
+      && contains(fromJSON('["success","skipped"]'), needs.desktop.result) && contains(fromJSON('["success","skipped"]'), needs.android.result) && contains(fromJSON('["success","skipped"]'), needs.web.result)
       && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
         || needs.apple.result == 'success' || needs.apple-intel.result == 'success')
     runs-on: ubuntu-latest
@@ -816,6 +818,7 @@ jobs:
       !cancelled() && needs.publish.result == 'success' && needs.apple-intel.result == 'success'
       && contains(fromJSON(needs.plan.outputs.selected), 'ios')
     runs-on: macos-15
+    timeout-minutes: 60
     permissions:
       contents: write
     env: *apple-env

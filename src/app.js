@@ -32,6 +32,12 @@ async function search() {
     summaryElement.textContent = READY;
     return;
   }
+  // An empty list means every block to the backend, so it is not sent.
+  if (!enabledBlocks.size) {
+    matchesElement.replaceChildren();
+    summaryElement.textContent = "Choose at least one Unicode block.";
+    return false;
+  }
   let response;
   try {
     response = await invoke("search_components", {
@@ -53,16 +59,18 @@ function renderMatches(matches, query, elapsedMs) {
   // Characters no installed font has would only be empty boxes, so they are left out.
   const visible = matches.filter(result => hasGlyph(result.word));
   const hidden = matches.length - visible.length;
-  const more = visible.length > MAX_MATCHES || matches.length >= ASKED_MATCHES;
+  // More than shown, or the backend stopped at its limit before enough could be shown.
+  const more = visible.length > MAX_MATCHES;
+  const cut = !more && matches.length >= ASKED_MATCHES;
   matchesElement.replaceChildren(...visible.slice(0, MAX_MATCHES).map(result => {
     const button = characterButton("match", result.word, `Components: ${result.minimum_components || result.components}`);
     button.dataset.block = result.block;
     return button;
   }));
-  const count = more ? `more than ${MAX_MATCHES}` : visible.length;
+  const count = more ? `more than ${MAX_MATCHES}` : cut ? `at least ${visible.length}` : visible.length;
   summaryElement.textContent =
     `“${query}”: ${count} character${count === 1 ? "" : "s"}` +
-    (hidden && !more ? `, and ${hidden} that no font on this computer can show` : "") +
+    (hidden && !more && !cut ? `, and ${hidden} that no font on this computer can show` : "") +
     ` (${elapsedMs / 1000} s)`;
 }
 
