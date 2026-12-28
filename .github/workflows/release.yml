@@ -537,8 +537,14 @@ jobs:
     name: Build macOS and iOS
     runs-on: macos-15
     timeout-minutes: 90
+    # When GitHub has no Apple silicon Mac free, this job is cancelled without starting, and
+    # apple-intel does the build. That must not mark the run as failed, so this job's own
+    # result is ignored: `built` tells whether it built everything, and mac-result fails the
+    # run when neither Mac job built.
+    continue-on-error: true
     outputs:
       started: ${{ steps.started.outputs.started }}
+      built: ${{ steps.built.outputs.built }}
     env: &apple-env
       MACOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'macos') }}
       IOS: ${{ contains(fromJSON(needs.plan.outputs.selected), 'ios') }}
@@ -639,7 +645,30 @@ jobs:
           path: MDict-RT-iOS.ipa
           if-no-files-found: error
           compression-level: 0
+      # Runs only when every step above succeeded.
+      - id: built
+        run: echo "built=true" >> "$GITHUB_OUTPUT"
 
+  # Fails the run when the macOS and iOS builds failed on both Macs. A Mac job that never got
+  # a Mac, replaced by apple-intel, does not count as a failure.
+  mac-result:
+    needs: [plan, checks, apple, apple-intel]
+    if: >-
+      !cancelled() && needs.checks.result == 'success'
+      && (contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
+    name: macOS and iOS result
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          APPLE_BUILT: ${{ needs.apple.outputs.built }}
+          INTEL: ${{ needs.apple-intel.result }}
+        run: |
+          if [[ "$APPLE_BUILT" == true || "$INTEL" == success ]]; then
+            echo "macOS and iOS were built."
+          else
+            echo "::error::The macOS and iOS build failed. See the Build macOS and iOS jobs."
+            exit 1
+          fi
 
   # GitHub sometimes has no Apple silicon Mac free, and the apple job then ends without
   # starting. The same build then runs on an Intel Mac, which builds the same Apple silicon
@@ -700,7 +729,7 @@ jobs:
       && needs.plan.outputs.mode == 'Publish release'
       && contains(fromJSON('["success","skipped"]'), needs.desktop.result) && contains(fromJSON('["success","skipped"]'), needs.android.result) && contains(fromJSON('["success","skipped"]'), needs.web.result)
       && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
-        || needs.apple.result == 'success' || needs.apple-intel.result == 'success')
+        || needs.apple.outputs.built == 'true' || needs.apple-intel.result == 'success')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -823,6 +852,9 @@ jobs:
   # no Simulator ZIP.
   ios-simulator:
     name: Add the iOS Simulator app
+    # Optional: a release is complete without it, so no free Mac or a failed build here does
+    # not mark the run as failed.
+    continue-on-error: true
     needs: [plan, create-release, apple-intel, publish]
     if: >-
       !cancelled() && needs.publish.result == 'success' && needs.apple-intel.result == 'success'
