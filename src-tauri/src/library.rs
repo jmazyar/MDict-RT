@@ -798,7 +798,9 @@ impl Library {
     }
 
     /// Definitions of `word` from every dictionary that contains it. They are kept until the
-    /// next lookup, because each entry frame then asks for its own definition again.
+    /// next lookup, because each entry frame then asks for its own definition again. The app
+    /// uses `lookup_with`; this is for the tests.
+    #[cfg(test)]
     pub fn lookup(&self, word: &str) -> Vec<Match> {
         self.lookup_with(word, &[])
     }
