@@ -4,8 +4,8 @@ import init, { Archive, decodeSpeex } from "./wasm/mdict_web_reader.js";
 let ready = init();
 ready.catch(() => { ready = null; });
 
-// Search keys, as the app's search_key.rs makes them: what Settings › Searching ignores
-// (punctuation, accents, Traditional or Simplified Chinese) is taken out.
+// Headwords as Settings › Searching reads them, folded as in the app's search_key.rs: what
+// it ignores (punctuation, accents, Traditional or Simplified Chinese) is taken out.
 let folding = { punctuation: true, accents: true, chinese: false };
 // Traditional characters with their simplified forms, read when first needed.
 let simplified = null;
@@ -44,19 +44,7 @@ function fold(text, prefix) {
 const normalize = value => fold(value, false);
 // A prefix keeps a trailing space: the word group "in " holds "in a way", not "inch".
 const prefixKey = value => fold(value, true);
-// A headword's key: its search key, then a NUL and its own spelling when that differs, so
-// "café" and "cafe" are both found by "cafe" and stay two words. Matches Folding::index_key.
-function indexKey(word) {
-  const key = normalize(word);
-  const plain = word.trim().toLowerCase();
-  return key === plain ? key : `${key}\0${plain}`;
-}
-const folded = key => key.split("\0", 1)[0];
-function isExact(key, word) {
-  const plain = word.trim().toLowerCase();
-  const at = key.indexOf("\0");
-  return at < 0 ? key === plain : key.slice(at + 1) === plain;
-}
+const isActive = () => folding.punctuation || folding.accents || folding.chinese;
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const relativePath = file => file.webkitRelativePath.split("/").slice(1).join("/") || file.name;
 let dictionaries = [];
@@ -78,6 +66,18 @@ function lowerBound(index, key) {
     else right = middle;
   }
   return left;
+}
+// The entries of a sorted list whose key is `key`, or starts with `prefix`. Match equal and
+// starting in library.rs.
+function equal(list, key) {
+  const found = [];
+  for (let i = lowerBound(list, key); i < list.length && list[i].key === key; i++) found.push(list[i]);
+  return found;
+}
+function starting(list, prefix) {
+  const found = [];
+  for (let i = lowerBound(list, prefix); i < list.length && list[i].key.startsWith(prefix); i++) found.push(list[i]);
+  return found;
 }
 
 async function openLibrary(files, options = folding) {
@@ -119,9 +119,15 @@ function readLibrary(files) {
         file: path,
         folder,
         archive,
-        index: keys.map((word, id) => ({ word, id, key: indexKey(word) }))
-          .filter(entry => entry.key)
+        // The headwords as they are written, for the word index; and the ones that read
+        // differently with Settings › Searching, in that form, for searching. As in library.rs.
+        index: keys.map((word, id) => ({ word, id, key: word.trim().toLowerCase() }))
           .sort((a, b) => order(a.key, b.key) || a.id - b.id),
+        folded: isActive()
+          ? keys.map((word, id) => ({ word, id, key: normalize(word) }))
+            .filter(entry => entry.key !== entry.word.trim().toLowerCase())
+            .sort((a, b) => order(a.key, b.key) || a.id - b.id)
+          : [],
         entries: keys.length,
         sidecars: byFolder.get(folder),
         companions: [],
@@ -184,15 +190,69 @@ function readLibrary(files) {
 const searched = dictionary => dictionary == null
   ? dictionaries.filter(({ id }) => !hidden.has(id)) : dictionaries.filter(({ id }) => id === dictionary);
 
-function suggest(prefix, limit, dictionary) {
+// Headwords starting with `prefix`, as written or as Settings › Searching reads them, so
+// "“Kamehameha" is among the words starting with k. With `anywhere`, then headwords that
+// contain it after their start. Matches Library::suggest.
+function suggest(prefix, limit, dictionary, anywhere = false) {
+  const plain = prefix.toLowerCase();
   const key = prefixKey(prefix);
+  if (!plain.trim()) return browseFromStart(limit, dictionary);
+  const merged = new Map();
+  for (const { index, folded } of searched(dictionary)) {
+    const lists = [starting(index, plain)];
+    if (key !== plain) lists.push(starting(index, key));
+    lists.push(starting(folded, key));
+    for (const list of lists) {
+      let taken = 0;
+      for (const entry of list) {
+        if (taken >= limit) break;
+        const text = entry.word.trim();
+        const sort = `${normalize(text)}\0${text.toLowerCase()}`;
+        if (text && !merged.has(sort)) {
+          merged.set(sort, text);
+          taken++;
+        }
+      }
+    }
+  }
+  const words = [...merged].sort(([a], [b]) => order(a, b)).slice(0, limit).map(([, word]) => word);
+  if (anywhere && words.length < limit && Array.from(key.trim()).length >= 2) {
+    const shown = new Set(words.map(word => word.toLowerCase()));
+    for (const word of containing(plain, key, limit - words.length, dictionary)) {
+      if (words.length >= limit) break;
+      if (!shown.has(word.toLowerCase())) words.push(word);
+    }
+  }
+  return words;
+}
+
+// Up to `limit` headwords that contain `plain` (or, read as the settings read it, `key`)
+// after their start, in index order. Matches Library::containing.
+function containing(plain, key, limit, dictionary) {
+  plain = plain.trim();
+  key = key.trim();
+  const found = new Map();
+  for (const { index, folded } of searched(dictionary)) {
+    for (const [list, part] of [[index, plain], [index, key], [folded, key]]) {
+      for (const entry of list) {
+        if (entry.key.startsWith(part) || !entry.key.includes(part)) continue;
+        if (!found.has(entry.key)) found.set(entry.key, entry.word.trim());
+      }
+    }
+  }
+  const seen = new Set();
+  return [...found].sort(([a], [b]) => order(a, b)).map(([, text]) => text)
+    .filter(text => text && !seen.has(text.toLowerCase()) && seen.add(text.toLowerCase()))
+    .slice(0, limit);
+}
+
+function browseFromStart(limit, dictionary) {
   const words = new Map();
   for (const { index } of searched(dictionary)) {
     let taken = 0;
-    for (let i = lowerBound(index, key); i < index.length && taken < limit; i++) {
-      const entry = index[i];
-      if (!entry.key.startsWith(key)) break;
-      if (!words.has(entry.key)) {
+    for (const entry of index) {
+      if (taken >= limit) break;
+      if (entry.key && !words.has(entry.key)) {
         words.set(entry.key, entry.word.trim());
         taken++;
       }
@@ -201,9 +261,10 @@ function suggest(prefix, limit, dictionary) {
   return [...words].sort(([a], [b]) => order(a, b)).slice(0, limit).map(([, word]) => word);
 }
 
-// Words before or after `from` in the merged index, in index order. Matches Library::browse.
+// Words before or after `from` in the merged index, in index order. Matches Library::browse:
+// the word index lists the headwords as they are written, whatever the search settings.
 function browse(from, forward, limit, dictionary) {
-  const key = indexKey(from);
+  const key = from.trim().toLowerCase();
   const words = new Map();
   for (const { index } of searched(dictionary)) {
     let taken = 0;
@@ -227,7 +288,7 @@ function browse(from, forward, limit, dictionary) {
 // Matches Library::groups: the dictionaries' sorted headwords are merged, smallest first,
 // so each headword is counted once without remembering the ones already seen.
 function groups(prefix, dictionary) {
-  const key = prefixKey(prefix);
+  const key = prefix.toLowerCase();
   const inRange = range => range.at < range.index.length && range.index[range.at].key.startsWith(key);
   const word = range => range.index[range.at].key;
   // A min-heap of the dictionaries, by their next headword.
@@ -272,10 +333,8 @@ function groups(prefix, dictionary) {
     if (inRange(range)) push(range);
     if (!headword || headword === previous) continue;
     previous = headword;
-    // Different spellings of one key, such as "café" and "cafe", are in the same group.
-    const searchedKey = folded(headword);
-    const [next] = searchedKey.slice(key.length);
-    const group = next === undefined ? searchedKey : key + next;
+    const [next] = headword.slice(key.length);
+    const group = next === undefined ? headword : key + next;
     const last = counts.at(-1);
     if (last?.[0] === group) last[1]++;
     else counts.push([group, 1]);
@@ -289,25 +348,39 @@ function similar(word, limit) {
   const query = Array.from(normalize(word));
   if (!query.length || query.length > 48) return [];
   const max = query.length <= 4 ? 1 : 2;
+  // By headword: edits, number of dictionaries, headword as written.
   const found = new Map();
-  for (const { index } of searched(null)) {
+  const compare = key => {
+    // Each character takes one or two UTF-16 units.
+    if (key.length + max < query.length || key.length > (query.length + max) * 2) return null;
+    return spellingDistance(query, Array.from(key), max) || null;
+  };
+  for (const { index, folded } of searched(null)) {
+    const here = new Map();
+    // Headwords the settings read differently are compared in that form only.
+    const readDifferently = new Set();
+    for (const entry of folded) {
+      readDifferently.add(entry.id);
+      const edits = compare(entry.key);
+      const text = entry.word.trim();
+      if (edits && !here.has(text.toLowerCase())) here.set(text.toLowerCase(), { edits, word: text });
+    }
     let previous = null;
     for (const entry of index) {
-      if (entry.key === previous) continue;
+      if (entry.key === previous || readDifferently.has(entry.id)) continue;
       previous = entry.key;
-      const key = folded(entry.key);
-      // Each character takes one or two UTF-16 units.
-      if (key.length + max < query.length || key.length > (query.length + max) * 2) continue;
-      const edits = spellingDistance(query, Array.from(key), max);
-      if (!edits) continue;
-      const match = found.get(entry.key);
-      if (match) match.count++;
-      else found.set(entry.key, { edits, count: 1, word: entry.word.trim() });
+      const edits = compare(entry.key);
+      if (edits && !here.has(entry.key)) here.set(entry.key, { edits, word: entry.word.trim() });
+    }
+    for (const [key, match] of here) {
+      const known = found.get(key);
+      if (known) known.count++;
+      else found.set(key, { ...match, count: 1 });
     }
   }
   const otherStart = key => Number(Array.from(key)[0] !== query[0]);
   return [...found].sort(([a, x], [b, y]) =>
-    x.edits - y.edits || y.count - x.count || otherStart(a) - otherStart(b) || (a < b ? -1 : a > b ? 1 : 0))
+    x.edits - y.edits || y.count - x.count || otherStart(a) - otherStart(b) || order(a, b))
     .slice(0, limit).map(([, { word }]) => word);
 }
 
@@ -349,26 +422,37 @@ function entryNumber(rest) {
   return number;
 }
 
-function definition(dictionary, word, seen = new Set(), depth = 0) {
+// The entries for `word`: those spelled like it when there are any, else all that read the
+// same with what Settings › Searching ignores; then its numbered entries, such as "bank (1)"
+// and "bank (2)". Matches Library::matching.
+function matching(dictionary, word) {
+  const { index, folded } = dictionary;
+  const plain = word.trim().toLowerCase();
   const key = normalize(word);
-  const { archive, index } = dictionary;
-  const definitions = [];
-  // Entries spelled like the word when there are any, else all with the same key, as in
-  // the app: in a dictionary with "ma" and "má", each opens only its own entry.
-  const same = [];
-  for (let i = lowerBound(index, key); i < index.length && folded(index[i].key) === key; i++) same.push(index[i]);
-  const exact = same.filter(entry => isExact(entry.key, word));
-  // The word's numbered entries, such as "bank (1)" and "bank (2)", as in the app.
+  let found = equal(index, plain);
+  if (!found.length) found = [...equal(index, key), ...equal(folded, key)];
+  const ids = new Set(found.map(entry => entry.id));
   const numbered = [];
-  for (const [from, to] of [[" ", "`"], ["\u00b2", "\u207a"]]) {
-    const end = lowerBound(index, key + to);
-    for (let i = lowerBound(index, key + from); i < end; i++) {
-      const number = entryNumber(folded(index[i].key).slice(key.length));
-      if (number !== null) numbered.push([number, index[i]]);
+  for (const base of key === plain ? [plain] : [plain, key]) {
+    for (const [from, to] of [[" ", "`"], ["\u00b2", "\u207a"]]) {
+      const end = lowerBound(index, base + to);
+      for (let i = lowerBound(index, base + from); i < end; i++) {
+        const number = entryNumber(index[i].key.slice(base.length));
+        if (number !== null && !ids.has(index[i].id)) {
+          ids.add(index[i].id);
+          numbered.push([number, index[i]]);
+        }
+      }
     }
   }
-  numbered.sort((a, b) => a[0] - b[0]);
-  for (const { id } of [...(exact.length ? exact : same), ...numbered.map(([, entry]) => entry)]) {
+  numbered.sort((a, b) => a[0] - b[0] || a[1].id - b[1].id);
+  return [...found, ...numbered.map(([, entry]) => entry)];
+}
+
+function definition(dictionary, word, seen = new Set(), depth = 0) {
+  const { archive } = dictionary;
+  const definitions = [];
+  for (const { id } of matching(dictionary, word)) {
     if (seen.has(id)) continue;
     seen.add(id);
     const text = archive.text(id);
@@ -415,7 +499,6 @@ const commands = {
   browse,
   groups,
   similar,
-  searchKey: normalize,
   // As in the app, a dictionary counts only when the word has a definition there, not just a
   // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
   // `also`: other words whose entries follow the word's own, such as English base forms.

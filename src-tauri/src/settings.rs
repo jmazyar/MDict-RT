@@ -27,14 +27,17 @@ pub(crate) struct Appearance {
     pub(crate) ignore_punctuation: bool,
     pub(crate) ignore_accents: bool,
     pub(crate) chinese_variants: bool,
-    /// For a word with no entry, the page suggests English base forms (running → run) and
-    /// similar spellings. Base forms and Chinese characters are off by default.
+    /// A word's English base forms (running → run) are shown with its own entries; a word with
+    /// no entry gets similar spellings. Base forms and Chinese characters are off by default.
     pub(crate) base_forms: bool,
     pub(crate) similar_spellings: bool,
+    /// The word index search also lists headwords that contain the typed text after their
+    /// start ("run" finds "outrun"). Off by default.
+    pub(crate) search_anywhere: bool,
 }
 
 impl Appearance {
-    /// What the word index ignores, fixed when a library opens.
+    /// What searches ignore, fixed when a library opens.
     pub(crate) fn folding(&self) -> crate::search_key::Folding {
         crate::search_key::Folding {
             punctuation: self.ignore_punctuation,
@@ -59,6 +62,7 @@ impl Default for Appearance {
             chinese_variants: false,
             base_forms: false,
             similar_spellings: true,
+            search_anywhere: false,
         }
     }
 }

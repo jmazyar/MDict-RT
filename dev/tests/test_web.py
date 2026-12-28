@@ -138,15 +138,19 @@ def main():
                 "([from, forward]) => mdictWeb.invoke('browse_words', { from, forward, limit: 5 })", [word, forward])
             king = "\u201cKamehameha the Great.\u201d"
             check("the word index scrolls both ways",
-                  browse("apple", True) == ["bank (1)", "bank (2)", "cafe", "caf\u00e9", king]
-                  and browse("pear", False) == ["bank (1)", "bank (2)", "cafe", "caf\u00e9", king]
-                  and browse("pear", True) == ["run", "\u6f22\u5b57"])
+                  browse("apple", True) == ["bank (1)", "bank (2)", "cafe", "caf\u00e9", "pear"]
+                  and browse("pear", False) == ["apple", "bank (1)", "bank (2)", "cafe", "caf\u00e9"]
+                  and browse("pear", True) == ["run", king, "\u6f22\u5b57"])
             groups = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('index_groups', { prefix, dictionary: null })", prefix)
+            # The word index lists the headwords as written: the one in quotes is under \u201c.
             check("the word index has groups",
-                  groups("") == [["a", 1], ["b", 2], ["c", 2], ["k", 1], ["p", 1], ["r", 1], ["\u6f22", 1]]
+                  groups("") == [["a", 1], ["b", 2], ["c", 2], ["p", 1], ["r", 1], ["\u201c", 1], ["\u6f22", 1]]
                   and groups("APP") == [["appl", 1]] and groups("apple") == [["apple", 1]])
-            suggest = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('suggest_words', { prefix, limit: 5 })", prefix)
+            suggest = lambda prefix, anywhere=False: page.evaluate(
+                "([prefix, anywhere]) => mdictWeb.invoke('suggest_words', { prefix, limit: 5, anywhere })", [prefix, anywhere])
             check("punctuation is ignored", suggest("Kameha") == [king] and suggest("cafe") == ["cafe", "caf\u00e9"])
+            check("a search can find words inside headwords",
+                  suggest("great") == [] and suggest("great", True) == [king])
             entry = look_up("Kamehameha the Great")
             check("a headword in quotes is looked up without them", entry.is_visible("#king"))
             entry = look_up("cafe")

@@ -387,8 +387,9 @@ fn order_key(folder: &str) -> String {
 
 /// Headwords starting with `prefix`, from every dictionary or only `dictionary`.
 #[tauri::command]
-async fn suggest_words(prefix: String, limit: Option<usize>, dictionary: Option<usize>) -> Vec<String> {
-    in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000), dictionary)).await
+async fn suggest_words(prefix: String, limit: Option<usize>, dictionary: Option<usize>, anywhere: Option<bool>) -> Vec<String> {
+    let anywhere = anywhere.unwrap_or(false);
+    in_background(move |lib| lib.suggest(&prefix, limit.unwrap_or(200).min(1000), dictionary, anywhere)).await
 }
 
 /// Words before or after `from` in the word index, for scrolling it.
@@ -401,12 +402,6 @@ async fn browse_words(from: String, forward: bool, limit: Option<usize>, diction
 #[tauri::command]
 async fn index_groups(prefix: String, dictionary: Option<usize>) -> Vec<(String, usize)> {
     in_background(move |lib| lib.groups(&prefix, dictionary)).await
-}
-
-/// A word as the word index compares it, with what Settings › Searching ignores taken out.
-#[tauri::command]
-async fn search_key(word: String) -> String {
-    in_background(move |lib| lib.search_key(&word)).await
 }
 
 #[tauri::command]
@@ -671,7 +666,6 @@ pub fn run() {
             browse_words,
             index_groups,
             similar_words,
-            search_key,
             lookup_word,
             set_window_on_top,
             hide_to_tray

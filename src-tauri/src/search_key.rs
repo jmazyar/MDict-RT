@@ -1,6 +1,7 @@
-//! Search keys: how headwords and typed words are compared in the word index. Settings ›
-//! Looking up chooses what is ignored: punctuation, accents, and the difference between
-//! Traditional and Simplified Chinese characters. `web/worker.js` makes the same keys.
+//! Search keys: how typed words are compared with headwords. Settings › Searching chooses
+//! what is ignored: punctuation, accents, and the difference between Traditional and
+//! Simplified Chinese characters. The word index itself lists the headwords as they are
+//! written (library.rs). `web/worker.js` makes the same keys.
 
 use regex::Regex;
 use std::collections::HashMap;
@@ -18,12 +19,6 @@ pub struct Folding {
     pub chinese: bool,
 }
 
-/// The part of an index key that searches compare: the key without the headword's own
-/// spelling, which `Folding::index_key` adds after a NUL.
-pub fn folded(key: &str) -> &str {
-    key.split('\0').next().unwrap_or(key)
-}
-
 impl Folding {
     /// The key of a whole word, such as a lookup: lowercase and trimmed, with what the settings
     /// ignore taken out. A word that would be left empty, such as "!!", keeps its characters.
@@ -37,26 +32,9 @@ impl Folding {
         self.fold(text, true)
     }
 
-    /// A headword's key in the index: its `word` key, then a NUL and its own lowercase
-    /// spelling when that differs. So "café" and "cafe" are both found by "cafe", stay two
-    /// words in the index, and sort next to each other.
-    pub fn index_key(&self, text: &str) -> String {
-        let key = self.word(text);
-        let plain = text.trim().to_lowercase();
-        if key == plain {
-            key
-        } else {
-            format!("{key}\0{plain}")
-        }
-    }
-
-    /// Whether an index key is the headword `text` itself, not only one that folds the same.
-    pub fn is_exact(&self, key: &str, text: &str) -> bool {
-        let plain = text.trim().to_lowercase();
-        match key.split_once('\0') {
-            Some((_, spelling)) => spelling == plain,
-            None => key == plain,
-        }
+    /// Whether anything is ignored at all.
+    pub fn is_active(&self) -> bool {
+        self.punctuation || self.accents || self.chinese
     }
 
     fn fold(&self, text: &str, prefix: bool) -> String {
@@ -177,12 +155,7 @@ mod tests {
         assert_eq!(ALL.word("汉字"), "汉字");
         assert_eq!(Folding { chinese: false, ..ALL }.word("漢字"), "漢字");
 
-        assert_eq!(ALL.index_key("apple"), "apple");
-        assert_eq!(ALL.index_key("Café"), "cafe\0café");
-        assert!(ALL.is_exact("cafe\0café", "CAFÉ"));
-        assert!(!ALL.is_exact("cafe\0café", "cafe"));
-        assert!(ALL.is_exact("cafe", "Cafe"));
-        assert_eq!(folded("cafe\0café"), "cafe");
+        assert!(ALL.is_active() && !Folding::default().is_active());
         assert!(simplified().len() > 2000);
     }
 }

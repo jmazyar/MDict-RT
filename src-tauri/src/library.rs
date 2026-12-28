@@ -1,7 +1,7 @@
 //! A collection of MDict dictionaries loaded from a folder.
 
 use crate::mdict::MdictFile;
-use crate::search_key::{folded, Folding};
+use crate::search_key::Folding;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -109,8 +109,13 @@ pub struct Dictionary {
     path: PathBuf,
     dir: PathBuf,
     mdx: MdictFile,
-    /// (headword's key, index into `mdx.keys`), sorted by key; see `Folding::index_key`.
+    /// (headword in lowercase, index into `mdx.keys`), sorted by headword: the word index,
+    /// which lists the headwords as they are written.
     index: Vec<(String, u32)>,
+    /// (headword as Settings › Searching reads it, index into `mdx.keys`), sorted, only for the
+    /// headwords that read differently, such as "kamehameha the great" for “Kamehameha the
+    /// Great.”. Searches look in both.
+    folded: Vec<(String, u32)>,
     mdd_paths: Vec<PathBuf>,
     /// Hidden in Settings: left out of lookups and the word index.
     hidden: AtomicBool,
@@ -153,6 +158,20 @@ pub struct Library {
     errors: Vec<String>,
     /// The newest lookup's word and definitions.
     last_lookup: Mutex<(String, Vec<Definition>)>,
+}
+
+/// The entries of a sorted list whose key is `key`.
+fn equal<'a>(list: &'a [(String, u32)], key: &str) -> &'a [(String, u32)] {
+    let start = list.partition_point(|(entry, _)| entry.as_str() < key);
+    let len = list[start..].partition_point(|(entry, _)| entry == key);
+    &list[start..start + len]
+}
+
+/// The entries of a sorted list whose key starts with `prefix`.
+fn starting<'a>(list: &'a [(String, u32)], prefix: &str) -> &'a [(String, u32)] {
+    let start = list.partition_point(|(entry, _)| entry.as_str() < prefix);
+    let len = list[start..].partition_point(|(entry, _)| entry.starts_with(prefix));
+    &list[start..start + len]
 }
 
 /// The number after a headword, as in "bank (1)", "bank [2]", "bank 3" or "bank¹": up to three
@@ -209,13 +228,20 @@ impl Dictionary {
 
         let mdd_paths = find_resource_files(&dir, &stem);
 
-        let mut index: Vec<(String, u32)> = mdx
-            .keys
-            .iter()
-            .enumerate()
-            .map(|(i, key)| (folding.index_key(&key.text), i as u32))
-            .collect();
+        let mut index: Vec<(String, u32)> = Vec::with_capacity(mdx.keys.len());
+        let mut folded: Vec<(String, u32)> = Vec::new();
+        for (i, key) in mdx.keys.iter().enumerate() {
+            let plain = key.text.trim().to_lowercase();
+            if folding.is_active() {
+                let read = folding.word(&key.text);
+                if read != plain {
+                    folded.push((read, i as u32));
+                }
+            }
+            index.push((plain, i as u32));
+        }
         index.sort_unstable();
+        folded.sort_unstable();
 
         Ok(Self {
             title,
@@ -223,36 +249,41 @@ impl Dictionary {
             dir,
             mdx,
             index,
+            folded,
             mdd_paths,
             hidden: AtomicBool::new(false),
             resources: OnceLock::new(),
         })
     }
 
-    /// The entries for `word`: those spelled like it when there are any, else all whose key is
-    /// the same, such as “Kamehameha the Great.” for "kamehameha the great". So in a
-    /// dictionary with both "ma" and "má", each opens only its own entry.
+    /// The entries for `word`: those spelled like it when there are any, else all that read the
+    /// same with what Settings › Searching ignores, such as “Kamehameha the Great.” for
+    /// "kamehameha the great". So in a dictionary with both "ma" and "má", each opens only its
+    /// own entry. Then the word's numbered entries, such as "bank (1)" and "bank (2)".
     fn matching(&self, word: &str, folding: Folding) -> Vec<u32> {
+        let plain = word.trim().to_lowercase();
         let key = folding.word(word);
-        let start = self.index.partition_point(|(entry, _)| entry.as_str() < key.as_str());
-        let same: Vec<&(String, u32)> = self.index[start..]
-            .iter()
-            .take_while(|(entry, _)| folded(entry) == key)
-            .collect();
-        let exact: Vec<u32> = same.iter().filter(|(entry, _)| folding.is_exact(entry, word)).map(|(_, i)| *i).collect();
-        let mut found: Vec<u32> = if exact.is_empty() { same.iter().map(|(_, i)| *i).collect() } else { exact };
-        // The word's numbered entries, such as "bank (1)" and "bank (2)", "bank 1" or "bank¹",
-        // in the order of their numbers. Their keys follow the word's: a space, a bracket or a
-        // digit sorts before the letters, and superscript digits after them.
+        let mut found: Vec<u32> = equal(&self.index, &plain).iter().map(|(_, i)| *i).collect();
+        if found.is_empty() {
+            found = equal(&self.index, &key).iter().chain(equal(&self.folded, &key)).map(|(_, i)| *i).collect();
+        }
+        let mut seen: HashSet<u32> = found.iter().copied().collect();
+        // "bank (1)", "bank 1" or "bank¹": their keys follow the word's, as a space, a bracket
+        // or a digit sorts before the letters, and superscript digits after them.
         let mut numbered: Vec<(u32, u32)> = Vec::new();
-        for (from, to) in [(' ', '`'), ('\u{b2}', '\u{207a}')] {
-            let low = format!("{key}{from}");
-            let high = format!("{key}{to}");
-            let start = self.index.partition_point(|(entry, _)| entry.as_str() < low.as_str());
-            let end = self.index.partition_point(|(entry, _)| entry.as_str() < high.as_str());
-            for (entry, i) in &self.index[start..end.max(start)] {
-                if let Some(number) = folded(entry).get(key.len()..).and_then(entry_number) {
-                    numbered.push((number, *i));
+        let bases = if key == plain { vec![plain.as_str()] } else { vec![plain.as_str(), key.as_str()] };
+        for base in bases {
+            for (from, to) in [(' ', '`'), ('\u{b2}', '\u{207a}')] {
+                let low = format!("{base}{from}");
+                let high = format!("{base}{to}");
+                let start = self.index.partition_point(|(entry, _)| entry.as_str() < low.as_str());
+                let end = self.index.partition_point(|(entry, _)| entry.as_str() < high.as_str());
+                for (entry, i) in &self.index[start..end.max(start)] {
+                    if let Some(number) = entry.get(base.len()..).and_then(entry_number) {
+                        if seen.insert(*i) {
+                            numbered.push((number, *i));
+                        }
+                    }
                 }
             }
         }
@@ -541,18 +572,95 @@ impl Library {
             .map(|(_, d)| d)
     }
 
-    /// Headwords starting with `prefix`, merged across the searched dictionaries.
-    /// An empty prefix browses from the beginning of the index.
-    pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let prefix = self.folding.prefix(prefix);
+    /// Headwords starting with `prefix`, merged across the searched dictionaries. With
+    /// `anywhere`, headwords that contain it elsewhere follow. An empty prefix browses from
+    /// the beginning of the index.
+    pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>, anywhere: bool) -> Vec<String> {
+        let plain = prefix.to_lowercase();
+        let key = self.folding.prefix(prefix);
+        if plain.trim().is_empty() {
+            return self.browse_from_start(limit, dictionary);
+        }
+        // Sorted as Settings › Searching reads them, so "“Kamehameha" is among the words
+        // starting with k; then by the headword itself.
+        let mut merged: BTreeMap<(String, String), &str> = BTreeMap::new();
+        for dictionary in self.searched(dictionary) {
+            let mut lists = vec![starting(&dictionary.index, &plain)];
+            if key != plain {
+                lists.push(starting(&dictionary.index, &key));
+            }
+            lists.push(starting(&dictionary.folded, &key));
+            for list in lists {
+                let mut taken = 0;
+                for (_, i) in list {
+                    if taken >= limit {
+                        break;
+                    }
+                    let text = dictionary.mdx.keys[*i as usize].text.trim();
+                    let sort = (self.folding.word(text), text.to_lowercase());
+                    if !text.is_empty() && !merged.contains_key(&sort) {
+                        merged.insert(sort, text);
+                        taken += 1;
+                    }
+                }
+            }
+        }
+        let mut words: Vec<String> = merged.into_values().take(limit).map(str::to_string).collect();
+        if anywhere && words.len() < limit && key.trim().chars().count() >= 2 {
+            let shown: HashSet<String> = words.iter().map(|word| word.to_lowercase()).collect();
+            for word in self.containing(&plain, &key, limit - words.len(), dictionary) {
+                if words.len() >= limit {
+                    break;
+                }
+                if !shown.contains(&word.to_lowercase()) {
+                    words.push(word);
+                }
+            }
+        }
+        words
+    }
+
+    /// Up to `limit` headwords that contain `plain` (or, read as the settings read it, `key`)
+    /// after their start, in index order.
+    fn containing(&self, plain: &str, key: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
+        let plain = plain.trim();
+        let key = key.trim();
+        // Only the smallest keys are kept while the lists are read; a headword can be found
+        // through both lists, so a few more are kept.
+        let keep = limit * 2;
+        let mut found: BTreeMap<&str, &str> = BTreeMap::new();
+        for dictionary in self.searched(dictionary) {
+            let lists = [(&dictionary.index, plain), (&dictionary.index, key), (&dictionary.folded, key)];
+            for (list, part) in lists {
+                for (entry, i) in list.iter() {
+                    if entry.starts_with(part) || !entry.contains(part) {
+                        continue;
+                    }
+                    if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry.as_str()) {
+                        continue;
+                    }
+                    found.insert(entry.as_str(), dictionary.mdx.keys[*i as usize].text.trim());
+                    if found.len() > keep {
+                        found.pop_last();
+                    }
+                }
+            }
+        }
+        let mut seen = HashSet::new();
+        found
+            .into_values()
+            .filter(|text| !text.is_empty() && seen.insert(text.to_lowercase()))
+            .take(limit)
+            .map(str::to_string)
+            .collect()
+    }
+
+    fn browse_from_start(&self, limit: usize, dictionary: Option<usize>) -> Vec<String> {
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
-            let start = dictionary
-                .index
-                .partition_point(|(key, _)| key.as_str() < prefix.as_str());
             let mut taken = 0;
-            for (key, i) in &dictionary.index[start..] {
-                if !key.starts_with(&prefix) || taken >= limit {
+            for (key, i) in &dictionary.index {
+                if taken >= limit {
                     break;
                 }
                 if !key.is_empty() && !merged.contains_key(key.as_str()) {
@@ -561,17 +669,14 @@ impl Library {
                 }
             }
         }
-        merged
-            .into_values()
-            .take(limit)
-            .map(|word| word.trim().to_string())
-            .collect()
+        merged.into_values().take(limit).map(|word| word.trim().to_string()).collect()
     }
 
     /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
-    /// after it, or with `forward` false the ones before it. Used to scroll the word index.
+    /// after it, or with `forward` false the ones before it. Used to scroll the word index,
+    /// which lists the headwords as they are written, whatever the search settings.
     pub fn browse(&self, from: &str, forward: bool, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let from = self.folding.index_key(from);
+        let from = from.trim().to_lowercase();
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let index = &dictionary.index;
@@ -603,18 +708,11 @@ impl Library {
 
     /// The groups of the word index under `prefix`: one for each character that follows it,
     /// such as "ab", "ac", … under "a", with the number of different headwords in each.
-    /// A headword equal to `prefix` is its own group, named `prefix`.
+    /// A headword equal to `prefix` is its own group, named `prefix`. Made from the headwords
+    /// as they are written: “Kamehameha the Great.” is under “, which the page shows in #.
     pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
-        let prefix = self.folding.prefix(prefix);
-        let ranges: Vec<&[(String, u32)]> = self
-            .searched(dictionary)
-            .map(|d| {
-                let index = &d.index;
-                let start = index.partition_point(|(key, _)| key.as_str() < prefix.as_str());
-                let len = index[start..].partition_point(|(key, _)| key.starts_with(prefix.as_str()));
-                &index[start..start + len]
-            })
-            .collect();
+        let prefix = prefix.to_lowercase();
+        let ranges: Vec<&[(String, u32)]> = self.searched(dictionary).map(|d| starting(&d.index, &prefix)).collect();
         // Merges the dictionaries' sorted ranges, smallest key first, counting each headword once.
         let mut next = vec![0usize; ranges.len()];
         let mut heap: BinaryHeap<Reverse<(&str, usize)>> = ranges
@@ -633,11 +731,9 @@ impl Library {
                 continue;
             }
             previous = Some(key);
-            // Different spellings of one key, such as "café" and "cafe", are in the same group.
-            let searched = folded(key);
-            let group = match searched[prefix.len()..].chars().next() {
-                Some(ch) => &searched[..prefix.len() + ch.len_utf8()],
-                None => searched,
+            let group = match key[prefix.len()..].chars().next() {
+                Some(ch) => &key[..prefix.len() + ch.len_utf8()],
+                None => key,
             };
             match groups.last_mut() {
                 Some((last, count)) if last.as_str() == group => *count += 1,
@@ -647,14 +743,10 @@ impl Library {
         groups
     }
 
-    /// `word` as the index compares it; the page finds the word's groups with it.
-    pub fn search_key(&self, word: &str) -> String {
-        self.folding.word(word)
-    }
-
     /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
-    /// two missing, extra, or wrong letters or swapped neighbours (one for short words).
-    /// Closer spellings come first, then words found in more dictionaries.
+    /// two missing, extra, or wrong letters or swapped neighbours (one for short words),
+    /// compared as Settings › Searching reads them. Closer spellings come first, then words
+    /// found in more dictionaries.
     pub fn similar(&self, word: &str, limit: usize) -> Vec<String> {
         let query: Vec<char> = self.folding.word(word).chars().collect();
         if query.is_empty() || query.len() > 48 {
@@ -662,20 +754,31 @@ impl Library {
         }
         let max = if query.len() <= 4 { 1 } else { 2 };
         let mut distance = SpellingDistance::default();
-        let mut found: HashMap<&str, (usize, usize, &str)> = HashMap::new();
+        // By headword: (edits, number of dictionaries, headword as written).
+        let mut found: HashMap<String, (usize, usize, &str)> = HashMap::new();
         for dictionary in self.searched(None) {
+            let mut here: HashMap<String, (usize, &str)> = HashMap::new();
+            // Headwords the settings read differently are compared in that form only.
+            let mut read_differently = HashSet::new();
+            for (key, i) in &dictionary.folded {
+                read_differently.insert(*i);
+                if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
+                    let text = dictionary.mdx.keys[*i as usize].text.trim();
+                    here.entry(text.to_lowercase()).or_insert((edits, text));
+                }
+            }
             let mut previous: Option<&str> = None;
             for (key, i) in &dictionary.index {
-                if previous == Some(key.as_str()) {
+                if previous == Some(key.as_str()) || read_differently.contains(i) {
                     continue;
                 }
                 previous = Some(key.as_str());
-                let Some(edits) = distance.within(&query, folded(key), max) else { continue };
-                if edits == 0 {
-                    continue;
+                if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
+                    here.entry(key.clone()).or_insert((edits, dictionary.mdx.keys[*i as usize].text.trim()));
                 }
-                let text = dictionary.mdx.keys[*i as usize].text.trim();
-                found.entry(key.as_str()).or_insert((edits, 0, text)).1 += 1;
+            }
+            for (key, (edits, text)) in here {
+                found.entry(key).or_insert((edits, 0, text)).1 += 1;
             }
         }
         let mut words: Vec<_> = found.into_iter().collect();
@@ -829,11 +932,11 @@ mod tests {
         assert_eq!(library.groups("", None), vec![group("a", 4), group("b", 1), group("c", 1), group("d", 1)]);
         assert_eq!(library.groups("a", None), vec![group("ap", 3), group("av", 1)]);
         assert_eq!(library.groups("a", Some(second)), vec![group("ap", 1), group("av", 1)]);
-        assert_eq!(library.suggest("a", 10, None).len(), 4);
+        assert_eq!(library.suggest("a", 10, None, false).len(), 4);
         // A group can end in a space: "ap " holds "ap pie", not "apple".
         assert_eq!(library.groups("ap", None), vec![group("ap ", 1), group("app", 1), group("apr", 1)]);
         assert_eq!(library.groups("ap ", None), vec![group("ap p", 1)]);
-        assert_eq!(library.suggest("ap ", 10, None), vec!["ap pie"]);
+        assert_eq!(library.suggest("ap ", 10, None, false), vec!["ap pie"]);
         assert_eq!(library.browse("apricot", true, 10, Some(second)), vec!["avocado", "cherry", "date"]);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -861,8 +964,8 @@ mod tests {
             assert_eq!(library.lookup(word).len(), 1, "{word}");
             library.definition(0, word).unwrap().html
         };
-        assert_eq!(library.suggest("Kameha", 10, None), ["“Kamehameha the Great.”"]);
-        assert_eq!(library.suggest("cafe", 10, None), ["cafe", "café"]);
+        assert_eq!(library.suggest("Kameha", 10, None, false), ["“Kamehameha the Great.”"]);
+        assert_eq!(library.suggest("cafe", 10, None, false), ["cafe", "café"]);
         assert!(html("Kamehameha the Great").contains("king"));
         // An exact spelling opens only its own entry.
         assert!(html("cafe").contains("no accent") && !html("cafe").contains("with accent"));
@@ -871,8 +974,14 @@ mod tests {
         assert!(html("mà").contains("ma plain") && html("mà").contains("ma rising"));
         assert!(html("汉字").contains("hanzi"));
         let group = |prefix: &str, count: usize| (prefix.to_string(), count);
-        assert_eq!(library.groups("", None), vec![group("b", 2), group("c", 2), group("k", 1), group("m", 2), group("r", 1), group("汉", 1)]);
-        assert_eq!(library.browse("cafe", true, 10, None), ["café", "“Kamehameha the Great.”", "ma", "má", "run", "漢字"]);
+        // The word index lists the headwords as they are written.
+        assert_eq!(library.groups("", None), vec![group("b", 2), group("c", 2), group("m", 2), group("r", 1), group("“", 1), group("漢", 1)]);
+        assert_eq!(library.browse("cafe", true, 10, None), ["café", "ma", "má", "run", "“Kamehameha the Great.”", "漢字"]);
+        assert_eq!(library.suggest("“Kame", 10, None, false), ["“Kamehameha the Great.”"]);
+        // Anywhere in the headword, after the ones that start with it.
+        assert!(library.suggest("great", 10, None, false).is_empty());
+        assert_eq!(library.suggest("great", 10, None, true), ["“Kamehameha the Great.”"]);
+        assert_eq!(library.suggest("a", 10, None, true), Vec::<String>::new());
         // Numbered entries are all shown, in the order of their numbers.
         let bank = html("bank");
         assert!(bank.find("river").unwrap() < bank.find("money").unwrap());
@@ -883,12 +992,11 @@ mod tests {
         assert!(library.lookup("running").is_empty());
         assert_eq!(library.lookup_with("running", &["runn".into(), "run".into()]).len(), 1);
         assert!(library.definition(0, "running").unwrap().html.contains("to run"));
-        assert_eq!(library.search_key("“Kamehameha"), "kamehameha");
         assert_eq!(library.similar("cafee", 8), ["cafe", "café"]);
 
         // With the options off, words are compared as they are written.
         let library = Library::load(&dir, Folding::default()).unwrap();
-        assert!(library.suggest("Kameha", 10, None).is_empty());
+        assert!(library.suggest("Kameha", 10, None, false).is_empty());
         assert!(library.lookup("汉字").is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -961,11 +1069,11 @@ mod tests {
         assert!(String::from_utf8(about.into_body()).unwrap().contains("4 entries"));
         assert_eq!(crate::protocol::serve_resource(Some(&library), "/1/", Some("about")).status(), 404);
 
-        assert_eq!(library.suggest("ap", 10, None), vec!["Apple", "apples"]);
-        assert_eq!(library.suggest("B", 10, None), vec!["Banana"]);
-        assert_eq!(library.suggest("", 3, None), vec!["Apple", "apples", "Banana"]);
-        assert_eq!(library.suggest("", 3, Some(0)), vec!["Apple", "apples", "Banana"]);
-        assert!(library.suggest("", 3, Some(1)).is_empty());
+        assert_eq!(library.suggest("ap", 10, None, false), vec!["Apple", "apples"]);
+        assert_eq!(library.suggest("B", 10, None, false), vec!["Banana"]);
+        assert_eq!(library.suggest("", 3, None, false), vec!["Apple", "apples", "Banana"]);
+        assert_eq!(library.suggest("", 3, Some(0), false), vec!["Apple", "apples", "Banana"]);
+        assert!(library.suggest("", 3, Some(1), false).is_empty());
         assert_eq!(library.browse("apples", true, 10, None), vec!["Banana", "cherry"]);
         assert_eq!(library.browse("Banana", true, 1, None), vec!["cherry"]);
         assert_eq!(library.browse("cherry", false, 2, None), vec!["apples", "Banana"]);
@@ -979,7 +1087,7 @@ mod tests {
         // A hidden dictionary is left out of lookups and the word index, unless chosen.
         library.hide_files(&[library.info().dictionaries[0].file.clone()]);
         assert!(library.lookup("apple").is_empty());
-        assert!(library.suggest("ap", 10, None).is_empty());
+        assert!(library.suggest("ap", 10, None, false).is_empty());
         assert!(library.groups("", None).is_empty());
         assert!(library.similar("aple", 8).is_empty());
         library.set_hidden(&[]);

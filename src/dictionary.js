@@ -120,12 +120,14 @@
   const audio = new Audio();
   let appearance = {
     dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
-    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, chinese_variants: false,
+    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
+    chinese_variants: false,
   };
-  // The search options of Settings › Searching, with their defaults. Those that change the
-  // word index make the library open again when they change.
+  // The search options of Settings › Searching, with their defaults. Those that change how
+  // the headwords are read for searching make the library open again when they change.
   const SEARCH_DEFAULTS = {
-    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, chinese_variants: false,
+    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
+    chinese_variants: false,
   };
   const SEARCH_OPTIONS = Object.keys(SEARCH_DEFAULTS);
   const INDEX_OPTIONS = ["ignore_punctuation", "ignore_accents", "chinese_variants"];
@@ -635,7 +637,8 @@
     // leaves them.
     if (!showingGroups()) groupPath = [];
     else if (await showIndexGroups(request)) return;
-    const words = await call("suggest_words", { prefix, limit: SUGGESTION_LIMIT, dictionary: indexFilter })
+    const words = await call("suggest_words",
+      { prefix, limit: SUGGESTION_LIMIT, dictionary: indexFilter, anywhere: appearance.search_anywhere })
       .catch(() => []);
     if (request === suggestRequest && prefix === input.value.trim()) renderSuggestions(words, prefix);
   }
@@ -815,9 +818,8 @@
 
   // undefined when groups could not be read, so the answer is not kept.
   async function findWordPath(word, filter) {
-    // The groups are made from search keys: “Kamehameha the Great.” is under K, Ka, ….
-    const searched = await call("search_key", { word }).catch(() => "");
-    const key = typeof searched === "string" && searched ? searched : word.toLowerCase();
+    // The groups are made from the headwords as written: “Kamehameha the Great.” is under #, “.
+    const key = word.trim().toLowerCase();
     let groups = await fetchGroups("", filter);
     if (!groups) return undefined;
     if (!groups.length || groups.filter(([group]) => isLetter(group)).length > MAX_LETTER_GROUPS) return null;
