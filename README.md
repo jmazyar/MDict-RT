@@ -87,6 +87,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - The word list shows the headwords that start with what you type. Press Enter, click the blue search button, or click a word to see its definitions from every dictionary that has it. The Up and Down keys move through the list and look up each word.
 - A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Clicking into the search box lets you edit the word as usual.
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
+- The clock next to them opens **History**: the words you looked up, newest first. Tap one to open it again, × to remove it (Back and Forward then skip it too), or **Clear all**. The history is kept for the next start; to forget it when the app closes, turn off **Settings › Keep the history after closing the app**.
 - Quotes, dots, hyphens and accents don't get in the way: typing `Kamehameha` finds “Kamehameha the Great.”, and `cafe` finds both *cafe* and *café*. A word typed exactly as a headword opens only that entry, so *ma* and *má* each open their own. The word index always lists the headwords as the dictionaries write them, so “Kamehameha the Great.” stays under # with the other headwords that start with a symbol.
 - Numbered entries of a word, such as *bank (1)* and *bank (2)*, *bank 1* or *bank¹*, are all shown when you look up *bank*.
 - If a word has no entry, **Did you mean** suggests words with a similar spelling.
@@ -114,6 +115,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
 - **Dictionary opened first:** **First dictionary** (the default) opens the first dictionary that has the word; or choose one of your dictionaries to open whenever it has the word.
 - **Open the last active dictionary (until restart)** (on by default): the dictionary you last opened stays open for the next word you look up (typed, picked from the list, or clicked in a definition), if it has the word. It is forgotten when the app closes.
+- **Keep the history after closing the app** (on by default): the words in **History** (and Back) are still there the next time you open the app. Turning it off forgets them.
 - **Searching:** **Ignore punctuation**, **Ignore accents** and **Suggest similar spellings for words not found** are on by default; **Include English base forms**, **Search anywhere in the headword** and **Traditional = Simplified Chinese** are off (the Chinese character table is only loaded when it is on). Changing punctuation, accents or Chinese reads the dictionaries again.
 - **About:** the version, who made MDict-RT, what it is built with, and **Sponsor** and **PayPal** links. **Check for updates** opens the latest release on GitHub, where you can see whether there is a newer version and download it. Each opens in your browser.
 

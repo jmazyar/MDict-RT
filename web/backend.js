@@ -126,7 +126,17 @@ const methods = {
   lookup_word: ({ word, also }) => call("lookup", word, also ?? []),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
   set_hidden_dictionaries: ({ ids }) => call("hide", ids),
+  // The history is kept like the appearance, unless Settings turned it off.
+  get_history: () => {
+    if (JSON.parse(localStorage.getItem("mdict-web-appearance"))?.keep_history === false) return [];
+    return JSON.parse(localStorage.getItem("mdict-web-history")) || [];
+  },
+  save_history: ({ words }) => {
+    if (JSON.parse(localStorage.getItem("mdict-web-appearance"))?.keep_history === false) return;
+    localStorage.setItem("mdict-web-history", JSON.stringify(words.slice(-500)));
+  },
   save_preferences: ({ appearance, folder, files, hidden }) => {
+    if (appearance?.keep_history === false) localStorage.removeItem("mdict-web-history");
     if (folder) localStorage.setItem(`mdict-web-order:${folder}`, JSON.stringify(files));
     if (folder) localStorage.setItem(`mdict-web-hidden:${folder}`, JSON.stringify(hidden ?? []));
     localStorage.setItem("mdict-web-appearance", JSON.stringify(appearance));

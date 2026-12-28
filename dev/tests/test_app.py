@@ -77,6 +77,8 @@ BACKEND = """(() => {
     },
     selection_changed: ({ text }) => { reported.push(text); },
     save_preferences: () => null,
+    get_history: () => options.history ?? [],
+    save_history: ({ words }) => { window.savedHistory = words; },
     open_project_page: ({ page }) => { linked.push(page); },
   };
   window.__TAURI__ = { core: {
@@ -95,10 +97,11 @@ def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
 
-        def open_page(mobile=False, saved=False, shared=None, folders=False):
+        def open_page(mobile=False, saved=False, shared=None, folders=False, history=None):
             page = browser.new_page(viewport={"width": 390 if mobile else 1180, "height": 700},
                                     user_agent=ANDROID if mobile else None)
-            options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries, "folders": folders}
+            options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries, "folders": folders,
+                       "history": history}
             page.add_init_script(BACKEND % __import__("json").dumps(options))
             page.goto(app + "index.html")
             page.wait_for_timeout(600)
@@ -314,6 +317,44 @@ def main():
         check("typing leaves the groups", words()[0] == "w0700" and not page.is_visible("#index-path"))
         page.fill("#dict-query", "")
         page.wait_for_timeout(400)
+
+        # History: the words looked up, and removing them from Back and Forward too.
+        recent = lambda: page.locator(".history-word").all_inner_texts()
+        close_history = lambda: (page.click("#history-dialog .primary"), page.wait_for_timeout(200))
+        step = lambda button: (page.click(button), page.wait_for_timeout(400))
+        for word in ["one", "two", "three"]:
+            look_up(page, word)
+        page.click("#dict-recent")
+        check("History lists the words looked up, newest first", recent()[:3] == ["three", "two", "one"])
+        page.wait_for_timeout(300)
+        check("the history is saved for the next start", page.evaluate("window.savedHistory")[-3:] == ["one", "two", "three"])
+        page.locator(".history-remove").nth(1).click()
+        check("a word can be removed from it", recent()[:2] == ["three", "one"] and "two" not in recent())
+        close_history()
+        step("#dict-back")
+        check("Back skips the removed word", headword(page) == "one")
+        step("#dict-forward")
+        check("and so does Forward", headword(page) == "three")
+        page.click("#dict-recent")
+        page.locator(".history-remove").first.click()
+        close_history()
+        check("after removing the word shown, Forward has nowhere to go", page.is_disabled("#dict-forward"))
+        step("#dict-back")
+        check("and Back goes to the word before it", headword(page) == "one")
+        page.click("#dict-recent")
+        page.click("#history-clear")
+        check("Clear all empties it", recent() == [] and page.is_visible("#history-empty"))
+        close_history()
+        check("and Back and Forward with it", page.is_disabled("#dict-back") and page.is_disabled("#dict-forward"))
+        page.wait_for_timeout(600)
+        check("and the saved history too", page.evaluate("window.savedHistory") == [])
+        restarted = open_page(saved=True, history=["one", "two"])
+        check("a saved history comes back at the next start",
+              restarted.is_enabled("#dict-back") and restarted.is_disabled("#dict-forward"))
+        restarted.click("#dict-back")
+        restarted.wait_for_timeout(400)
+        check("and Back opens its newest word", headword(restarted) == "two")
+        restarted.close()
 
         # Mobile: the search area, Back, and words sent from other apps.
         page = open_page(mobile=True, saved=True, shared="zebra")

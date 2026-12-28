@@ -23,6 +23,11 @@
   const forwardButton = document.getElementById("dict-forward");
   const mobileBack = document.getElementById("mobile-back");
   const mobileForward = document.getElementById("mobile-forward");
+  const recentButton = document.getElementById("dict-recent");
+  const historyDialog = document.getElementById("history-dialog");
+  const historyList = document.getElementById("history-list");
+  const historyEmpty = document.getElementById("history-empty");
+  const historyClear = document.getElementById("history-clear");
   const chooseFilesButton = document.getElementById("choose-files");
   const libraryControls = document.getElementById("library-controls");
   const settingsLibrary = document.getElementById("settings-library");
@@ -74,6 +79,7 @@
   const settingsTapLookup = document.getElementById("settings-tap-lookup");
   const settingsOpenFirst = document.getElementById("settings-open-first");
   const settingsOpenLast = document.getElementById("settings-open-last");
+  const settingsKeepHistory = document.getElementById("settings-keep-history");
   let openFirstChanged = false;
   settingsOpenFirst.addEventListener("change", () => { openFirstChanged = true; });
   // The mobile app uses the system text selection menu; MDict-RT adds "Look up" to it.
@@ -117,12 +123,15 @@
   let suggestTimer;
   let suggestRequest = 0;
   let lookupRequest = 0;
+  // The words looked up, for Back and Forward. `historyIndex` is the word shown; after the
+  // word shown is removed from the history it is halfway between the words around it
+  // (such as 1.5), so Back and Forward still go to the words before and after it.
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
   let appearance = {
     dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
-    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
+    keep_history: true, ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
     chinese_variants: false,
   };
   // The search options of Settings › Searching, with their defaults. Those that change how
@@ -156,6 +165,7 @@
       group_folders: value?.group_folders !== false,
       open_first: typeof value?.open_first === "string" ? value.open_first : "",
       open_last: value?.open_last !== false,
+      keep_history: value?.keep_history !== false,
       ...Object.fromEntries(SEARCH_OPTIONS.map(option =>
         [option, typeof value?.[option] === "boolean" ? value[option] : SEARCH_DEFAULTS[option]])),
     };
@@ -287,10 +297,11 @@
   window.mdictBack = () => {
     if (!selectionMenu.hidden) closeSelectionMenu();
     else if (copyDialog.open) copyDialog.close();
+    else if (historyDialog.open) historyDialog.close();
     else if (sheet.open) sheet.close();
     else if (settingsDialog.open) settingsDialog.close();
     else if (showingAbout) {
-      if (historyIndex >= 0) goHistory(0);
+      if (historyIndex > -1) lookup(Number.isInteger(historyIndex) ? history[historyIndex] : openWord, { record: false });
       else {
         showingAbout = false;
         showWelcome();
@@ -298,7 +309,7 @@
     }
     // From a definition, Back returns to the word search, ready to type; from there it
     // leaves the app.
-    else if (historyIndex >= 0 && !dictionaryBody.classList.contains("show-word-index")) {
+    else if ((historyIndex > -1 || currentPage) && !dictionaryBody.classList.contains("show-word-index")) {
       showMobileIndex(true);
       focusSearch();
     }
@@ -1034,9 +1045,11 @@
     openWord = word;
     renderIndexPath();
     if (record) {
-      history.splice(historyIndex + 1);
+      history.splice(Math.floor(historyIndex) + 1);
       if (history[history.length - 1] !== word) history.push(word);
+      history.splice(0, history.length - HISTORY_LIMIT);
       historyIndex = history.length - 1;
+      saveHistory();
     }
     updateHistoryButtons();
 
@@ -1069,16 +1082,94 @@
     }
   }
 
+  // The history position Back (-1) or Forward (1) goes to.
+  const historyStep = delta => delta < 0 ? Math.ceil(historyIndex) - 1 : Math.floor(historyIndex) + 1;
+
   function updateHistoryButtons() {
-    backButton.disabled = mobileBack.disabled = historyIndex <= 0;
-    forwardButton.disabled = mobileForward.disabled = historyIndex >= history.length - 1;
+    backButton.disabled = mobileBack.disabled = historyStep(-1) < 0;
+    forwardButton.disabled = mobileForward.disabled = historyStep(1) >= history.length;
   }
 
   function goHistory(delta) {
-    const index = historyIndex + delta;
+    const index = historyStep(delta);
     if (index < 0 || index >= history.length) return;
     historyIndex = index;
     lookup(history[index], { record: false });
+  }
+
+  // Takes every visit of a word out of the history. Visits of one word that end up next to
+  // each other become one, so Back does not show the same word twice.
+  function removeFromHistory(word) {
+    const kept = [];
+    const position = new Map();
+    let before = -1;
+    history.forEach((visit, index) => {
+      if (visit === word) return;
+      if (kept[kept.length - 1] !== visit) kept.push(visit);
+      position.set(index, kept.length - 1);
+      if (index < historyIndex) before = kept.length - 1;
+    });
+    historyIndex = position.get(historyIndex) ?? before + 0.5;
+    history.splice(0, history.length, ...kept);
+    updateHistoryButtons();
+    saveHistory();
+  }
+
+  // Saved for the next start, when Settings keep it; a moment after the last change, so
+  // quick steps through words write once.
+  const HISTORY_LIMIT = 500;
+  let historyTimer;
+  function saveHistory() {
+    clearTimeout(historyTimer);
+    if (!appearance.keep_history) return;
+    historyTimer = setTimeout(() => {
+      call("save_history", { words: [...history] }).catch(error => setStatus(String(error)));
+    }, 500);
+  }
+
+  // The saved history comes back with no word shown: Back opens the newest word.
+  function restoreHistory(words) {
+    if (!Array.isArray(words) || history.length) return;
+    history.push(...words.filter(word => typeof word === "string" && word.trim()).slice(-HISTORY_LIMIT));
+    historyIndex = history.length - 0.5;
+    updateHistoryButtons();
+  }
+
+  const closeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7.5 7.5 9 9m0-9-9 9" /></svg>';
+
+  function renderHistory() {
+    const words = [...new Set([...history].reverse())];
+    historyList.replaceChildren(...words.map(word => {
+      const item = document.createElement("li");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "history-word";
+      open.textContent = word;
+      if (word === openWord) open.setAttribute("aria-current", "true");
+      open.addEventListener("click", () => {
+        historyDialog.close();
+        lookup(word);
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "history-remove";
+      remove.title = "Remove";
+      remove.setAttribute("aria-label", `Remove “${word}” from the history`);
+      remove.innerHTML = closeIcon;
+      remove.addEventListener("click", () => {
+        const next = item.nextElementSibling ?? item.previousElementSibling;
+        const index = next ? [...historyList.children].indexOf(next) : -1;
+        removeFromHistory(word);
+        renderHistory();
+        // Keeps the keys on the list, on the word that took this one's place.
+        (historyList.children[Math.min(index, historyList.children.length - 1)]
+          ?.querySelector(".history-remove") ?? historyDialog.querySelector(".settings-footer .primary")).focus();
+      });
+      item.append(open, remove);
+      return item;
+    }));
+    historyEmpty.hidden = words.length > 0;
+    historyClear.disabled = !words.length;
   }
 
   // -------------------------------------------------------------- rendering
@@ -1733,6 +1824,23 @@
   backButton.addEventListener("click", () => goHistory(-1));
   forwardButton.addEventListener("click", () => goHistory(1));
   mobileBack.addEventListener("click", () => goHistory(-1));
+  recentButton.addEventListener("click", () => {
+    renderHistory();
+    historyDialog.showModal();
+    historyList.querySelector(".history-word")?.focus();
+  });
+  historyClear.addEventListener("click", () => {
+    history.length = 0;
+    historyIndex = -1;
+    updateHistoryButtons();
+    saveHistory();
+    renderHistory();
+    historyDialog.querySelector(".settings-footer .primary").focus();
+  });
+  // A click on the backdrop closes it.
+  historyDialog.addEventListener("click", event => {
+    if (event.target === historyDialog) historyDialog.close();
+  });
   mobileForward.addEventListener("click", () => goHistory(1));
   // Tapping Word index while it is shown goes back to the first word groups.
   showIndex.addEventListener("click", () => {
@@ -1807,6 +1915,7 @@
     settingsOpenFirst.value = choices.some(dictionary => dictionary.file === appearance.open_first) ? appearance.open_first : "";
     openFirstChanged = false;
     settingsOpenLast.checked = appearance.open_last;
+    settingsKeepHistory.checked = appearance.keep_history;
     for (const option of SEARCH_OPTIONS) searchSwitches[option].checked = appearance[option];
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
@@ -1864,6 +1973,7 @@
       // A dictionary chosen in another library is kept unless the choice is changed here.
       open_first: openFirstChanged ? settingsOpenFirst.value : appearance.open_first,
       open_last: settingsOpenLast.checked,
+      keep_history: settingsKeepHistory.checked,
       ...Object.fromEntries(SEARCH_OPTIONS.map(option => [option, searchSwitches[option].checked])),
     };
     try {
@@ -1874,7 +1984,11 @@
     }
     const indexChanged = INDEX_OPTIONS.some(option => next[option] !== appearance[option]);
     const anywhereChanged = next.search_anywhere !== appearance.search_anywhere;
+    const keepHistory = next.keep_history && !appearance.keep_history;
     applyAppearance(next);
+    // Turned on: the words of this session are kept from now on. Turned off, saving the
+    // settings already forgot them.
+    if (keepHistory) saveHistory();
     // The word index is made again with the new options; that also applies the saved order
     // and hidden dictionaries.
     if (indexChanged && library && currentSource) {
@@ -1926,11 +2040,13 @@
   (async () => {
     // Asked together, so startup does not wait for one answer after another.
     const appearance = call("get_appearance").catch(() => null);
+    const savedHistory = call("get_history").catch(() => []);
     const savedFolder = call("saved_folder").catch(() => null);
     // Phones have no saved files: the command fails there, and the answer is not used.
     const savedFiles = web ? Promise.resolve([]) : call("saved_files").catch(() => []);
     mobile = await Promise.resolve(mobileApp).catch(() => false);
     applyAppearance(await appearance);
+    restoreHistory(await savedHistory);
     if (mobile && !web) chooseFilesButton.hidden = true;
     // Words typed while the dictionaries load are looked up when they are ready.
     if (!mobile) input.focus();

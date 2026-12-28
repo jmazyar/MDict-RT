@@ -31,6 +31,9 @@
               <button id="dict-forward" title="Forward (Alt+Right)" aria-label="Forward" type="button" disabled>
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>
               </button>
+              <button id="dict-recent" title="History" aria-label="History" type="button" aria-haspopup="dialog">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7.5" /><path d="M12 8v4l2.5 2.5" /></svg>
+              </button>
             </div>
             <input id="dict-query" name="word" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Look up a word" aria-label="Look up a word" />
             <button id="dict-clear" class="search-clear" title="Clear" aria-label="Clear" type="button">
@@ -292,6 +295,18 @@
         </div>
       </form>
     </dialog>
+    <!-- The words looked up, newest first. Removing one also takes it out of Back and Forward. -->
+    <dialog id="history-dialog" class="settings-dialog history-dialog" aria-labelledby="history-heading">
+      <form method="dialog">
+        <h2 id="history-heading">History</h2>
+        <ul id="history-list" class="history-list"></ul>
+        <p id="history-empty" class="history-empty" hidden>No words looked up yet.</p>
+        <div class="settings-footer">
+          <button id="history-clear" type="button">Clear all</button>
+          <button value="close" class="primary">Close</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="dictionary-sheet" class="dictionary-sheet" aria-labelledby="dictionary-sheet-heading">
       <div class="jump-heading">
         <h2 id="dictionary-sheet-heading">Dictionaries</h2>
@@ -380,6 +395,10 @@
             <div class="settings-row">
               <label for="settings-open-last">Open the last active dictionary (until restart)</label>
               <input id="settings-open-last" type="checkbox" role="switch" />
+            </div>
+            <div class="settings-row">
+              <label for="settings-keep-history">Keep the history after closing the app</label>
+              <input id="settings-keep-history" type="checkbox" role="switch" />
             </div>
           </div>
         </section>

@@ -332,6 +332,16 @@ fn get_appearance(storage: State<'_, PortableStorage>) -> Appearance {
 }
 
 #[tauri::command]
+fn get_history(storage: State<'_, PortableStorage>) -> Vec<String> {
+    storage.history()
+}
+
+#[tauri::command]
+fn save_history(storage: State<'_, PortableStorage>, words: Vec<String>) -> Result<(), String> {
+    storage.save_history(words)
+}
+
+#[tauri::command]
 fn save_preferences(
     storage: State<'_, PortableStorage>,
     appearance: Appearance,
@@ -346,6 +356,8 @@ fn save_preferences(
     let previous_appearance = std::mem::replace(&mut settings.appearance, appearance);
     let previous_orders = settings.dictionary_orders.clone();
     let previous_hidden = settings.hidden_dictionaries.clone();
+    // Turning the history off forgets the saved words.
+    let previous_history = if settings.appearance.keep_history { Vec::new() } else { std::mem::take(&mut settings.history) };
     if let Some(key) = folder.as_deref().map(order_key) {
         // The mobile app has one library, so orders saved for earlier imports are dropped.
         if cfg!(mobile) {
@@ -366,6 +378,9 @@ fn save_preferences(
         settings.appearance = previous_appearance;
         settings.dictionary_orders = previous_orders;
         settings.hidden_dictionaries = previous_hidden;
+        if !previous_history.is_empty() {
+            settings.history = previous_history;
+        }
         return Err(error);
     }
     Ok(())
@@ -663,6 +678,8 @@ pub fn run() {
             open_files,
             get_appearance,
             save_preferences,
+            get_history,
+            save_history,
             set_hidden_dictionaries,
             suggest_words,
             browse_words,

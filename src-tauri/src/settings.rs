@@ -34,6 +34,9 @@ pub(crate) struct Appearance {
     /// The word index search also lists headwords that contain the typed text after their
     /// start ("run" finds "outrun"). Off by default.
     pub(crate) search_anywhere: bool,
+    /// The words looked up are kept in `Settings::history` for the next start. On by
+    /// default; turning it off forgets them.
+    pub(crate) keep_history: bool,
 }
 
 impl Appearance {
@@ -63,6 +66,7 @@ impl Default for Appearance {
             base_forms: false,
             similar_spellings: true,
             search_anywhere: false,
+            keep_history: true,
         }
     }
 }
@@ -83,7 +87,13 @@ pub(crate) struct Settings {
     /// Phones: the chosen folder, read where it is, when `folder` is its path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) linked: Option<LinkedFolder>,
+    /// The words looked up, oldest first, when `Appearance::keep_history` is on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) history: Vec<String>,
 }
+
+/// The most words the history keeps; older ones are dropped.
+pub(crate) const HISTORY_LIMIT: usize = 500;
 
 /// A folder the phone app reads where it is: through Android's document access, or through
 /// a bookmark on iOS that keeps access to the folder between starts.
@@ -162,6 +172,32 @@ impl PortableStorage {
         Ok(settings.dictionary_orders.get(key).cloned().unwrap_or_default())
     }
 
+    /// The saved history, or nothing when it is not kept.
+    pub(crate) fn history(&self) -> Vec<String> {
+        let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if settings.appearance.keep_history { settings.history.clone() } else { Vec::new() }
+    }
+
+    /// Saves the history, when it is kept: the newest `HISTORY_LIMIT` words, each at most
+    /// 200 characters.
+    pub(crate) fn save_history(&self, mut words: Vec<String>) -> Result<(), String> {
+        let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
+        if !settings.appearance.keep_history {
+            words.clear();
+        }
+        words.retain(|word| !word.trim().is_empty() && word.chars().count() <= 200);
+        words.drain(..words.len().saturating_sub(HISTORY_LIMIT));
+        if settings.history == words {
+            return Ok(());
+        }
+        let previous = std::mem::replace(&mut settings.history, words);
+        if let Err(error) = self.save(&settings) {
+            settings.history = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(crate) fn save(&self, settings: &Settings) -> Result<(), String> {
         let text = serde_json::to_vec_pretty(settings).map_err(|error| error.to_string())?;
         let temp = self.directory.join(format!("settings-{}.tmp", std::process::id()));
@@ -189,6 +225,27 @@ mod tests {
         assert!(storage.remember("x", Some("/dicts".into()), Vec::new()).is_ok());
         let reopened = PortableStorage::open(dir.clone()).unwrap();
         assert_eq!(reopened.settings.lock().unwrap().folder.as_deref(), Some("/dicts"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keeps_the_history_only_when_asked() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-history-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = PortableStorage::open(dir.clone()).unwrap();
+        let mut words: Vec<String> = (0..HISTORY_LIMIT + 2).map(|n| format!("word {n}")).collect();
+        words.push(" ".into());
+        storage.save_history(words).unwrap();
+        let reopened = PortableStorage::open(dir.clone()).unwrap();
+        let kept = reopened.history();
+        assert_eq!(kept.len(), HISTORY_LIMIT);
+        assert_eq!(kept.first().map(String::as_str), Some("word 2"));
+        assert_eq!(kept.last().map(String::as_str), Some(&*format!("word {}", HISTORY_LIMIT + 1)));
+
+        reopened.settings.lock().unwrap().appearance.keep_history = false;
+        assert!(reopened.history().is_empty());
+        reopened.save_history(vec!["one".into()]).unwrap();
+        assert!(reopened.settings.lock().unwrap().history.is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 }
