@@ -373,7 +373,9 @@
   let openRequest = 0;
   // From the start until the saved library has opened, or there is none.
   let loadingLibrary = true;
-  async function openLibrary(source) {
+  // `reopen`: the same dictionaries open again with new search settings, so the word shown
+  // and the history stay.
+  async function openLibrary(source, { reopen = false } = {}) {
     const request = ++openRequest;
     loadingLibrary = true;
     const files = Array.isArray(source) ? source : null;
@@ -428,9 +430,8 @@
         );
       } else if (showingAbout) {
         showAbout();
-      } else if (openWord && history.length) {
-        // The library opened again, as after a change in Settings: the word shown stays,
-        // and so does the history, with any words after it.
+      } else if (reopen && openWord && history.length) {
+        // The word shown stays, and so does the history, with any words after it.
         lookup(openWord, { record: false, keepInput: true });
       } else if (input.value.trim()) {
         lookup(input.value.trim());
@@ -1845,7 +1846,7 @@
     // The word index is made again with the new options; that also applies the saved order
     // and hidden dictionaries.
     if (indexChanged && library && currentSource) {
-      openLibrary(currentSource);
+      openLibrary(currentSource, { reopen: true });
       return;
     }
     if (anywhereChanged) updateSuggestions();
