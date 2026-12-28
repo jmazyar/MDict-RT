@@ -77,8 +77,8 @@ BACKEND = """(() => {
     },
     selection_changed: ({ text }) => { reported.push(text); },
     save_preferences: () => null,
-    get_history: () => options.history ?? [],
-    save_history: ({ words }) => { window.savedHistory = words; },
+    get_history: () => options.history ?? { words: [], pinned: [] },
+    save_history: ({ words, pinned }) => { window.savedHistory = words; window.savedPinned = pinned; },
     open_project_page: ({ page }) => { linked.push(page); },
   };
   window.__TAURI__ = { core: {
@@ -341,16 +341,31 @@ def main():
         check("after removing the word shown, Forward has nowhere to go", page.is_disabled("#dict-forward"))
         step("#dict-back")
         check("and Back goes to the word before it", headword(page) == "one")
+        look_up(page, "two")
         page.click("#dict-recent")
+        page.locator(".history-pin").nth(1).click()
+        check("a pinned word moves to the top", recent()[0] == "one"
+              and page.get_attribute(".history-pin >> nth=0", "aria-pressed") == "true")
         page.click("#history-clear")
-        check("Clear all empties it", recent() == [] and page.is_visible("#history-empty"))
+        check("Clear all leaves the pinned words", recent() == ["one"] and page.is_disabled("#history-clear"))
         close_history()
-        check("and Back and Forward with it", page.is_disabled("#dict-back") and page.is_disabled("#dict-forward"))
+        check("and Back still goes to the pinned word, but nowhere else",
+              page.is_enabled("#dict-back") and page.is_disabled("#dict-forward"))
         page.wait_for_timeout(600)
-        check("and the saved history too", page.evaluate("window.savedHistory") == [])
-        restarted = open_page(saved=True, history=["one", "two"])
+        check("the pinned words are saved", page.evaluate("window.savedPinned") == ["one"])
+        page.click("#dict-recent")
+        page.locator(".history-remove").first.click()
+        check("removing a pinned word by hand empties it", recent() == [] and page.is_visible("#history-empty"))
+        close_history()
+        page.wait_for_timeout(600)
+        check("and the saved history too",
+              page.evaluate("window.savedHistory") == [] and page.evaluate("window.savedPinned") == [])
+        restarted = open_page(saved=True, history={"words": ["one", "two"], "pinned": ["three"]})
         check("a saved history comes back at the next start",
               restarted.is_enabled("#dict-back") and restarted.is_disabled("#dict-forward"))
+        restarted.click("#dict-recent")
+        check("with its pinned words first", restarted.locator(".history-word").all_inner_texts() == ["three", "two", "one"])
+        restarted.click("#history-dialog .primary")
         restarted.click("#dict-back")
         restarted.wait_for_timeout(400)
         check("and Back opens its newest word", headword(restarted) == "two")
@@ -420,9 +435,13 @@ def main():
         scroll(300)
         check("scrolling up part of the way keeps it hidden", hidden())
         scroll(0)
-        check("scrolling back to the top shows it", not hidden())
+        check("scrolling back to the top keeps it hidden", hidden())
         # Looking up "tw" above replaced the entry frames.
         frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        page.wait_for_timeout(100)
+        frame.evaluate("parent.postMessage({ type: 'swipe', value: 1 }, '*')")
+        page.wait_for_timeout(300)
+        check("pulling down once more at the top shows it", not hidden())
         frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
         page.wait_for_timeout(400)
         check("a linked word hides it", headword(page) == "two" and hidden())

@@ -788,13 +788,13 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .copy-dialog p { margin: 10px 20px 0; line-height: 1.5; color: var(--muted); }
 .history-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); }
 .history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 8px 0 0; padding: 0 12px; list-style: none; }
-.history-list li { display: flex; align-items: center; gap: 4px; border-radius: 8px; }
+.history-list li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
 .history-list li:hover { background: var(--hover); }
 .history-word {
   flex: 1;
   min-width: 0;
-  min-height: 38px;
-  padding: 6px 8px;
+  min-height: 30px;
+  padding: 3px 8px;
   overflow: hidden;
   border: 0;
   background: none;
@@ -807,24 +807,30 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   cursor: pointer;
 }
 .history-word[aria-current="true"] { font-weight: 600; }
-.history-remove {
+.history-remove, .history-pin {
   flex: none;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 28px;
+  height: 28px;
   border: 0;
   border-radius: 50%;
   background: none;
   color: var(--muted);
   cursor: pointer;
 }
-.history-remove:hover { background: var(--raised); color: var(--text); }
-.history-remove svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+:is(.history-remove, .history-pin):hover { background: var(--raised); color: var(--text); }
+:is(.history-remove, .history-pin) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
 .history-empty { margin: 12px 20px 0; color: var(--muted); }
 .history-dialog .settings-footer #history-clear { margin-right: auto; }
-.mobile-app .history-word { min-height: 44px; }
-.mobile-app .history-remove { width: 40px; height: 40px; }
+.history-pin svg { stroke-linejoin: round; }
+/* Unpinned rows show the pin faintly, and fully on hover or focus; pinned ones filled. */
+.history-pin { opacity: .45; }
+.history-list li:is(:hover, :focus-within) .history-pin { opacity: 1; }
+.history-pin[aria-pressed="true"] { opacity: 1; color: var(--accent); }
+.history-pin[aria-pressed="true"] svg { fill: currentColor; }
+.mobile-app .history-word { min-height: 38px; }
+.mobile-app :is(.history-remove, .history-pin) { width: 36px; height: 36px; }
 
 .definition-menu {
   position: fixed;

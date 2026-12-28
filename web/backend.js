@@ -127,11 +127,16 @@ const methods = {
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
   set_hidden_dictionaries: ({ ids }) => call("hide", ids),
   // The history is kept like the appearance, unless Settings turned it off.
+  // Pinned words are kept even with the history turned off.
   get_history: () => {
-    if (JSON.parse(localStorage.getItem("mdict-web-appearance"))?.keep_history === false) return [];
-    return JSON.parse(localStorage.getItem("mdict-web-history")) || [];
+    const kept = JSON.parse(localStorage.getItem("mdict-web-appearance"))?.keep_history !== false;
+    return {
+      words: kept ? JSON.parse(localStorage.getItem("mdict-web-history")) || [] : [],
+      pinned: JSON.parse(localStorage.getItem("mdict-web-pinned")) || [],
+    };
   },
-  save_history: ({ words }) => {
+  save_history: ({ words, pinned }) => {
+    localStorage.setItem("mdict-web-pinned", JSON.stringify(pinned.slice(0, 500)));
     if (JSON.parse(localStorage.getItem("mdict-web-appearance"))?.keep_history === false) return;
     localStorage.setItem("mdict-web-history", JSON.stringify(words.slice(-500)));
   },

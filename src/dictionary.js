@@ -234,31 +234,33 @@
     lastDefinitionScroll = definitions.scrollTop;
   }
 
-  // A definition opens with the search area hidden. Scrolling down hides it again, and
-  // scrolling back up to the top shows it; so do Search, the word index, and Back.
+  // When the definitions last moved, for telling a pull at the top from a scroll that reached it.
+  let lastScrollMoved = 0;
+
+  // A definition opens with the search area hidden, and scrolling down hides it again.
+  // Scrolling up to the top keeps it hidden: one more pull down there shows it (`swiped`),
+  // as do Search, the word index, and Back.
   definitions.addEventListener("scroll", () => {
     const position = Math.max(0, definitions.scrollTop);
     const change = position - lastDefinitionScroll;
     lastDefinitionScroll = position;
-    if (!mobile || !currentPage || !change) return;
+    if (!change) return;
+    lastScrollMoved = performance.now();
+    if (!mobile || !currentPage) return;
     const reading = dictionaryPanel.classList.contains("reading-mode");
-    // When the search area goes away, the end of a short definition moves up by itself:
-    // that is not the reader scrolling up, so it does not bring the search area back.
-    const atEnd = position + definitions.clientHeight >= definitions.scrollHeight - 1;
     if (!reading && change > 0 && position > 24 && !dictionaryPanel.querySelector(".topbar :focus")) {
       setReadingMode(true);
-    } else if (reading && change < 0 && position <= 4 && !atEnd) {
-      setReadingMode(false);
     }
   }, { passive: true });
 
-  // A definition too short to scroll, or already at its top, does not scroll, so a swipe
-  // does it instead: down shows the search area, and up hides it when there is nothing to
-  // scroll. Swipes over an entry come from its frame as "swipe" messages.
+  // A swipe where the definitions cannot scroll: down at the top shows the search area, and
+  // up hides it when the definition is too short to scroll. A swipe down that is still
+  // scrolling up to the top does not count; the next one, at the top, does. Swipes over an
+  // entry come from its frame as "swipe" messages.
   function swiped(direction) {
     if (!mobile || !currentPage) return;
     const reading = dictionaryPanel.classList.contains("reading-mode");
-    if (direction > 0 && reading && definitions.scrollTop <= 0) {
+    if (direction > 0 && reading && definitions.scrollTop <= 0 && performance.now() - lastScrollMoved > 250) {
       setReadingMode(false);
     } else if (direction < 0 && !reading && definitions.scrollHeight <= definitions.clientHeight + 1
         && !dictionaryPanel.querySelector(".topbar :focus")) {
@@ -1097,14 +1099,17 @@
     lookup(history[index], { record: false });
   }
 
-  // Takes every visit of a word out of the history. Visits of one word that end up next to
-  // each other become one, so Back does not show the same word twice.
-  function removeFromHistory(word) {
+  // Words pinned in History, newest first: they stay in the list until removed by hand.
+  const pinned = [];
+
+  // Takes every visit of the words `remove` picks out of the history. Visits of one word
+  // that end up next to each other become one, so Back does not show the same word twice.
+  function removeFromHistory(remove) {
     const kept = [];
     const position = new Map();
     let before = -1;
     history.forEach((visit, index) => {
-      if (visit === word) return;
+      if (remove(visit)) return;
       if (kept[kept.length - 1] !== visit) kept.push(visit);
       position.set(index, kept.length - 1);
       if (index < historyIndex) before = kept.length - 1;
@@ -1121,24 +1126,37 @@
   let historyTimer;
   function saveHistory() {
     clearTimeout(historyTimer);
-    if (!appearance.keep_history) return;
+    // Pinned words are saved even when the history is not kept.
     historyTimer = setTimeout(() => {
-      call("save_history", { words: [...history] }).catch(error => setStatus(String(error)));
+      call("save_history", { words: appearance.keep_history ? [...history] : [], pinned: [...pinned] })
+        .catch(error => setStatus(String(error)));
     }, 500);
   }
 
   // The saved history comes back with no word shown: Back opens the newest word.
-  function restoreHistory(words) {
-    if (!Array.isArray(words) || history.length) return;
-    history.push(...words.filter(word => typeof word === "string" && word.trim()).slice(-HISTORY_LIMIT));
+  function restoreHistory(saved) {
+    const words = list => Array.isArray(list) ? list.filter(word => typeof word === "string" && word.trim()) : [];
+    if (history.length || pinned.length) return;
+    history.push(...words(saved?.words).slice(-HISTORY_LIMIT));
+    pinned.push(...new Set(words(saved?.pinned).slice(0, HISTORY_LIMIT)));
     historyIndex = history.length - 0.5;
     updateHistoryButtons();
   }
 
   const closeIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7.5 7.5 9 9m0-9-9 9" /></svg>';
+  const pinIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3H7l3-3z" /><path d="M12 13v7" /></svg>';
 
+  // Moves the keys to the same button of the row now at `index`, or to Close.
+  function focusHistoryRow(index, button) {
+    const rows = historyList.children;
+    (rows[Math.min(index, rows.length - 1)]?.querySelector(button)
+      ?? historyDialog.querySelector(".settings-footer .primary")).focus();
+  }
+
+  // Pinned words first, then the others looked up, newest first.
   function renderHistory() {
-    const words = [...new Set([...history].reverse())];
+    const recent = [...new Set([...history].reverse())].filter(word => !pinned.includes(word));
+    const words = [...pinned, ...recent];
     historyList.replaceChildren(...words.map(word => {
       const item = document.createElement("li");
       const open = document.createElement("button");
@@ -1157,19 +1175,34 @@
       remove.setAttribute("aria-label", `Remove “${word}” from the history`);
       remove.innerHTML = closeIcon;
       remove.addEventListener("click", () => {
-        const next = item.nextElementSibling ?? item.previousElementSibling;
-        const index = next ? [...historyList.children].indexOf(next) : -1;
-        removeFromHistory(word);
+        const index = [...historyList.children].indexOf(item);
+        if (pinned.includes(word)) pinned.splice(pinned.indexOf(word), 1);
+        removeFromHistory(visit => visit === word);
         renderHistory();
         // Keeps the keys on the list, on the word that took this one's place.
-        (historyList.children[Math.min(index, historyList.children.length - 1)]
-          ?.querySelector(".history-remove") ?? historyDialog.querySelector(".settings-footer .primary")).focus();
+        focusHistoryRow(index, ".history-remove");
       });
-      item.append(open, remove);
+      const pin = document.createElement("button");
+      pin.type = "button";
+      pin.className = "history-pin";
+      pin.title = pinned.includes(word) ? "Unpin" : "Pin";
+      pin.setAttribute("aria-label", `Pin “${word}”`);
+      pin.setAttribute("aria-pressed", String(pinned.includes(word)));
+      pin.innerHTML = pinIcon;
+      pin.addEventListener("click", () => {
+        if (pinned.includes(word)) pinned.splice(pinned.indexOf(word), 1);
+        else pinned.unshift(word);
+        saveHistory();
+        renderHistory();
+        // The word moves to or from the pinned ones at the top; the keys follow it.
+        focusHistoryRow([...historyList.querySelectorAll(".history-word")].findIndex(row => row.textContent === word), ".history-pin");
+      });
+      item.append(open, pin, remove);
       return item;
     }));
     historyEmpty.hidden = words.length > 0;
-    historyClear.disabled = !words.length;
+    // Clear all leaves the pinned words.
+    historyClear.disabled = !recent.length;
   }
 
   // -------------------------------------------------------------- rendering
@@ -1829,11 +1862,9 @@
     historyDialog.showModal();
     historyList.querySelector(".history-word")?.focus();
   });
+  // Clears all but the pinned words, which also stay in Back and Forward.
   historyClear.addEventListener("click", () => {
-    history.length = 0;
-    historyIndex = -1;
-    updateHistoryButtons();
-    saveHistory();
+    removeFromHistory(word => !pinned.includes(word));
     renderHistory();
     historyDialog.querySelector(".settings-footer .primary").focus();
   });

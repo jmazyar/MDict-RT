@@ -90,6 +90,17 @@ pub(crate) struct Settings {
     /// The words looked up, oldest first, when `Appearance::keep_history` is on.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) history: Vec<String>,
+    /// Words pinned in History, newest first. They stay until removed by hand: Clear all, a
+    /// full history and turning `keep_history` off leave them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) pinned_history: Vec<String>,
+}
+
+/// The saved history and pinned words, for the app at its start.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct SavedHistory {
+    pub(crate) words: Vec<String>,
+    pub(crate) pinned: Vec<String>,
 }
 
 /// The most words the history keeps; older ones are dropped.
@@ -172,27 +183,35 @@ impl PortableStorage {
         Ok(settings.dictionary_orders.get(key).cloned().unwrap_or_default())
     }
 
-    /// The saved history, or nothing when it is not kept.
-    pub(crate) fn history(&self) -> Vec<String> {
+    /// The saved history (nothing when it is not kept) and the pinned words.
+    pub(crate) fn history(&self) -> SavedHistory {
         let settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
-        if settings.appearance.keep_history { settings.history.clone() } else { Vec::new() }
+        SavedHistory {
+            words: if settings.appearance.keep_history { settings.history.clone() } else { Vec::new() },
+            pinned: settings.pinned_history.clone(),
+        }
     }
 
-    /// Saves the history, when it is kept: the newest `HISTORY_LIMIT` words, each at most
-    /// 200 characters.
-    pub(crate) fn save_history(&self, mut words: Vec<String>) -> Result<(), String> {
+    /// Saves the history, when it is kept, and the pinned words, always: at most
+    /// `HISTORY_LIMIT` of each (the newest), each word at most 200 characters.
+    pub(crate) fn save_history(&self, mut words: Vec<String>, mut pinned: Vec<String>) -> Result<(), String> {
         let mut settings = self.settings.lock().unwrap_or_else(|e| e.into_inner());
         if !settings.appearance.keep_history {
             words.clear();
         }
-        words.retain(|word| !word.trim().is_empty() && word.chars().count() <= 200);
+        let usable = |word: &String| !word.trim().is_empty() && word.chars().count() <= 200;
+        words.retain(usable);
         words.drain(..words.len().saturating_sub(HISTORY_LIMIT));
-        if settings.history == words {
+        pinned.retain(usable);
+        pinned.truncate(HISTORY_LIMIT);
+        if settings.history == words && settings.pinned_history == pinned {
             return Ok(());
         }
         let previous = std::mem::replace(&mut settings.history, words);
+        let previous_pinned = std::mem::replace(&mut settings.pinned_history, pinned);
         if let Err(error) = self.save(&settings) {
             settings.history = previous;
+            settings.pinned_history = previous_pinned;
             return Err(error);
         }
         Ok(())
@@ -235,17 +254,20 @@ mod tests {
         let storage = PortableStorage::open(dir.clone()).unwrap();
         let mut words: Vec<String> = (0..HISTORY_LIMIT + 2).map(|n| format!("word {n}")).collect();
         words.push(" ".into());
-        storage.save_history(words).unwrap();
+        storage.save_history(words, vec!["pinned".into()]).unwrap();
         let reopened = PortableStorage::open(dir.clone()).unwrap();
-        let kept = reopened.history();
+        let kept = reopened.history().words;
         assert_eq!(kept.len(), HISTORY_LIMIT);
         assert_eq!(kept.first().map(String::as_str), Some("word 2"));
         assert_eq!(kept.last().map(String::as_str), Some(&*format!("word {}", HISTORY_LIMIT + 1)));
 
+        // Pinned words stay with the history turned off.
         reopened.settings.lock().unwrap().appearance.keep_history = false;
-        assert!(reopened.history().is_empty());
-        reopened.save_history(vec!["one".into()]).unwrap();
+        assert!(reopened.history().words.is_empty());
+        assert_eq!(reopened.history().pinned, ["pinned"]);
+        reopened.save_history(vec!["one".into()], vec!["pinned".into(), "two".into()]).unwrap();
         assert!(reopened.settings.lock().unwrap().history.is_empty());
+        assert_eq!(reopened.history().pinned, ["pinned", "two"]);
         std::fs::remove_dir_all(&dir).ok();
     }
 }

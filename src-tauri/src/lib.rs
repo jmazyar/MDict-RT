@@ -332,13 +332,13 @@ fn get_appearance(storage: State<'_, PortableStorage>) -> Appearance {
 }
 
 #[tauri::command]
-fn get_history(storage: State<'_, PortableStorage>) -> Vec<String> {
+fn get_history(storage: State<'_, PortableStorage>) -> settings::SavedHistory {
     storage.history()
 }
 
 #[tauri::command]
-fn save_history(storage: State<'_, PortableStorage>, words: Vec<String>) -> Result<(), String> {
-    storage.save_history(words)
+fn save_history(storage: State<'_, PortableStorage>, words: Vec<String>, pinned: Vec<String>) -> Result<(), String> {
+    storage.save_history(words, pinned)
 }
 
 #[tauri::command]

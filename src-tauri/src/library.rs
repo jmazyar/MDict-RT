@@ -234,11 +234,8 @@ impl Dictionary {
         let mut folded: Vec<(String, u32)> = Vec::new();
         for (i, key) in mdx.keys.iter().enumerate() {
             let plain = key.text.trim().to_lowercase();
-            if folding.is_active() {
-                let read = folding.word(&key.text);
-                if read != plain {
-                    folded.push((read, i as u32));
-                }
+            if let Some(read) = folding.changed_word(&plain) {
+                folded.push((read, i as u32));
             }
             index.push((plain, i as u32));
         }
