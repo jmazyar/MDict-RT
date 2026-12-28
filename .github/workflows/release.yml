@@ -766,7 +766,7 @@ jobs:
             id="$(jq -r .databaseId <<< "$release")"
           else
             gh release create "$RELEASE_TAG" "${tag_args[@]}" --draft \
-              --title "MDict-RT $RELEASE_TAG" --generate-notes --notes "$(cat "$description")"
+              --title "MDict-RT $RELEASE_TAG" --notes-file "$description"
             id="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"

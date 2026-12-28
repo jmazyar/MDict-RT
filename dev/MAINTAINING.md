@@ -51,7 +51,7 @@ Each run's packages stay downloadable as **Artifacts** on the run for a while, w
 
 ## Release notes with an annotated tag
 
-The workflow creates the tag on the commit it builds. To put your own notes above the download guide, create and push an annotated tag first, then run the workflow from that tag (or from the commit it points to) and enter the same tag. Both short tags such as `v0.2` and full tags such as `v0.2.0` are supported. GitHub also generates a changelog.
+The workflow creates the tag on the commit it builds. To put your own notes above the download guide, create and push an annotated tag first, then run the workflow from that tag (or from the commit it points to) and enter the same tag. Both short tags such as `v0.2` and full tags such as `v0.2.0` are supported. No changelog is added.
 
 ```bash
 git tag -a v0.2.0 -m "Summarize the changes in this release"
