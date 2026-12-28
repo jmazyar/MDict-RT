@@ -22,11 +22,44 @@ pub(crate) struct Appearance {
     /// While the app stays open, a new word opens the dictionary opened last, when it has
     /// the word.
     pub(crate) open_last: bool,
+    /// What searches ignore (search_key.rs): quotes, dots, hyphens and other punctuation;
+    /// accents; Traditional or Simplified Chinese characters.
+    pub(crate) ignore_punctuation: bool,
+    pub(crate) ignore_accents: bool,
+    pub(crate) chinese_variants: bool,
+    /// For a word with no entry, the page tries English base forms (running → run) and
+    /// offers similar spellings.
+    pub(crate) base_forms: bool,
+    pub(crate) similar_spellings: bool,
+}
+
+impl Appearance {
+    /// What the word index ignores, fixed when a library opens.
+    pub(crate) fn folding(&self) -> crate::search_key::Folding {
+        crate::search_key::Folding {
+            punctuation: self.ignore_punctuation,
+            accents: self.ignore_accents,
+            chinese: self.chinese_variants,
+        }
+    }
 }
 
 impl Default for Appearance {
     fn default() -> Self {
-        Self { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: String::new(), open_last: true }
+        Self {
+            dark: false,
+            text_size: 15,
+            show_filenames: true,
+            tap_lookup: false,
+            group_folders: true,
+            open_first: String::new(),
+            open_last: true,
+            ignore_punctuation: true,
+            ignore_accents: true,
+            chinese_variants: true,
+            base_forms: true,
+            similar_spellings: true,
+        }
     }
 }
 

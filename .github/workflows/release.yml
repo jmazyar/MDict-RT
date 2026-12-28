@@ -6,6 +6,10 @@ name: Build/Release
 on:
   workflow_dispatch:
     inputs:
+      no-release:
+        description: Build and test only, without a release or version tag (the packages are kept as the run's artifacts)
+        type: boolean
+        default: false
       tag:
         description: Version tag, such as v0.0.1 or v0.2.0. Leave empty to publish the next patch version (v0.0.1 for the first release).
         type: string
@@ -50,11 +54,11 @@ on:
 permissions:
   contents: read
 
-# Releases run one at a time; a run that only tests runs on its own, so it cannot push a
-# waiting release out of the queue.
+# Releases run one at a time; a run that only tests, or builds without a release, runs on its
+# own, so it cannot push a waiting release out of the queue.
 concurrency:
   group: >-
-    ${{ (inputs.windows || inputs.windows-arm64 || inputs.linux || inputs.linux-arm64 || inputs.macos
+    ${{ !inputs.no-release && (inputs.windows || inputs.windows-arm64 || inputs.linux || inputs.linux-arm64 || inputs.macos
     || inputs.android || inputs.ios || inputs.web) && 'mdict-release' || format('mdict-tests-{0}', github.run_id) }}
 
 jobs:
@@ -105,6 +109,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           REQUESTED_TAG: ${{ inputs.tag }}
+          NO_RELEASE: ${{ inputs.no-release }}
           SCREENSHOTS: ${{ inputs.screenshots }}
           WINDOWS: ${{ inputs.windows }}
           WINDOWS_ARM64: ${{ inputs.windows-arm64 }}
@@ -124,12 +129,15 @@ jobs:
               platforms+=("$target")
             fi
           done
-          # Platforms are built to be published; without any, only the tests and screenshots run.
-          if (( ${#platforms[@]} )); then mode='Publish release'; else mode='Tests only'; fi
+          # Platforms are built to be published, unless "no release" is ticked; without any, only
+          # the tests and screenshots run.
+          if (( ! ${#platforms[@]} )); then mode='Tests only'
+          elif [[ "$NO_RELEASE" == 'true' ]]; then mode='Build only'
+          else mode='Publish release'; fi
 
           tag="${REQUESTED_TAG// /}"
           version=''
-          if [[ "$mode" != 'Publish release' ]]; then
+          if [[ "$mode" == 'Tests only' ]]; then
             tag=''
           elif [[ -z "$tag" ]]; then
             # Next patch version after the newest published release, or v0.0.1 for the first one.
@@ -141,7 +149,7 @@ jobs:
               IFS=. read -r major minor patch <<< "${latest#v}"
               tag="v$major.$minor.$(( ${patch:-0} + 1 ))"
             fi
-            echo "No tag entered: publishing $tag."
+            echo "No tag entered: version $tag."
           fi
           if [[ -n "$tag" ]]; then
             tag="v${tag#v}"
@@ -173,6 +181,8 @@ jobs:
               exit 1
             fi
           fi
+          # A build without a release has the version of the next release, but no tag.
+          if [[ "$mode" == 'Build only' ]]; then tag=''; fi
           {
             echo "tag=$tag"
             echo "version=$version"
@@ -183,7 +193,7 @@ jobs:
             echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### $mode${tag:+: $tag}"
+            echo "### $mode${tag:+: $tag}${version:+ (version $version)}"
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
             echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
             echo "README screenshots: $SCREENSHOTS."

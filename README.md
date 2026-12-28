@@ -87,7 +87,10 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - The word list shows the headwords that start with what you type. Press Enter, click the blue search button, or click a word to see its definitions from every dictionary that has it. The Up and Down keys move through the list and look up each word.
 - A word chosen from the list goes into the search box, selected, so you can type the next word straight away. Clicking into the search box lets you edit the word as usual.
 - **‹** and **›** at the left of the search box (or Alt+Left and Alt+Right) go back and forward through the words you looked up, including words you reached through links in entries.
-- If a word has no entry, **Did you mean** suggests words with a similar spelling.
+- Quotes, dots, hyphens and accents don't get in the way: typing `Kamehameha` finds “Kamehameha the Great.”, and `cafe` finds both *cafe* and *café*. A word typed exactly as a headword opens only that entry, so *ma* and *má* each open their own. `汉字` and `漢字` find each other.
+- If an English word has no entry, its base form is looked up instead: *running* opens *run*, *mice* opens *mouse*, *went* opens *go*.
+- If a word still has no entry, **Did you mean** suggests words with a similar spelling.
+- These can each be turned off under **Searching** in Settings.
 - A word you type while the dictionaries are still loading is looked up as soon as they are ready.
 - Each lookup opens the dictionary you opened last, if it has the word and **Open the last active dictionary** is on (the default); otherwise the one chosen under **Dictionary opened first** in Settings, or the first that has the word. Click a dictionary's title bar to open or close its section, or select it in the **Dictionaries** list on the right to jump to it. With **Show folders** on (the default), the list shows the dictionaries' file names under their folders (in bold), even when they are all in one folder; click a folder to fold it, or the **−**/**+** button at the right of its heading to fold or unfold them all. **Expand all** keeps several sections open at once, and **Collapse all** closes them again.
 - Links, pronunciation buttons, pictures, and expandable sections in entries work as in other MDict apps, including links that a dictionary's own script opens, such as a link from a word form to its main entry. Older Speex (`.spx`) pronunciations play too.
@@ -110,6 +113,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Tapping/Clicking a word in an entry looks it up:** look up any word in a definition with one tap or click. Links and buttons in entries still work as before.
 - **Dictionary opened first:** **First dictionary** (the default) opens the first dictionary that has the word; or choose one of your dictionaries to open whenever it has the word.
 - **Open the last active dictionary (until restart)** (on by default): the dictionary you last opened stays open for the next word you look up (typed, picked from the list, or clicked in a definition), if it has the word. It is forgotten when the app closes.
+- **Searching** (all on by default): **Ignore punctuation**, **Ignore accents**, **Traditional = Simplified Chinese**, **English base forms**, and **Similar spellings** for words not found. Changing one of the first three indexes the dictionaries again.
 - **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.
 - **About:** the version, who made MDict-RT, what it is built with, and **Sponsor** and **PayPal** links. **Check for updates** opens the latest release on GitHub, where you can see whether there is a newer version and download it. Each opens in your browser.
 
@@ -131,6 +135,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 **Inside the app:**
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
 - Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. Tap a folder to fold it, or the **−**/**+** button at the top to fold or unfold them all; the list stays open.
+- When the app starts, the keyboard opens straight away: type a word while the dictionaries load, and it is looked up when they are ready.
 - A definition opens with the search bar out of the way so you can read. It slides back when you scroll up to the top of the definition and away again when you scroll down. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
 **Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
@@ -152,3 +157,7 @@ Character Components and Dictionary Tools are only in the desktop app.
 - Dictionaries that need a registration code are not supported.
 - MDict-RT works completely offline and never connects to the internet while you look up words. Dictionary pages cannot load trackers or scripts from websites. Pronunciations that a dictionary plays from a website stay silent; [download them once with Dictionary Tools](dev/TOOLS.md#downloading-online-pronunciations) to play them offline.
 - If a file's index is damaged, the file is reported instead of opened, so it cannot slow down or crash the app. If only some of its entries are damaged, the dictionary opens and only those entries show an error; you can [repair it with Dictionary Tools](dev/TOOLS.md#repairing-a-damaged-dictionary).
+
+## Credits
+
+The Traditional and Simplified Chinese character table comes from [OpenCC](https://github.com/BYVoid/OpenCC) (Apache License 2.0; see `src-tauri/resources/OpenCC-LICENSE.txt`).

@@ -132,7 +132,7 @@ mod tests {
         }).unwrap().unwrap();
         assert!(is_library(&root, &imported));
         assert_eq!(restore(&root, imported.to_str()), Some(imported.clone()));
-        let library = crate::library::Library::load(&imported).unwrap();
+        let library = crate::library::Library::load(&imported, Default::default()).unwrap();
         assert_eq!(library.info().dictionaries[0].resource_files, 2);
         for (path, mime) in [
             ("/0/pic.png", "image/png"),

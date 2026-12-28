@@ -39,7 +39,12 @@ def main():
     check = results.check
     folder = Path(tempfile.mkdtemp())
     (folder / "Fruit.mdx").write_bytes(mdict([("apple", ENTRY), ("pear", b"<p id=pear>apple green</p>")], title="Fruit"))
-    (folder / "Second.mdx").write_bytes(mdict([("apple", b"<p id=second>second</p>")], title="Second"))
+    # Headwords for the search options: punctuation, accents, Chinese characters, base forms.
+    (folder / "Second.mdx").write_bytes(mdict([
+        ("apple", b"<p id=second>second</p>"), ("\u201cKamehameha the Great.\u201d", b"<p id=king>king</p>"),
+        ("caf\u00e9", b"<p id=with-accent>with accent</p>"), ("cafe", b"<p id=no-accent>no accent</p>"),
+        ("\u6f22\u5b57", b"<p id=hanzi>hanzi</p>"), ("run", b"<p id=run>run</p>"),
+    ], title="Second"))
     # Fonts embedded in a stylesheet often use an application/x-font-* type.
     font = base64.b64encode(next(Path("/usr/share/fonts").rglob("*.ttf")).read_bytes())
     style = (b"#more{color:rgb(1,2,3)} @font-face{font-family:Embedded;"
@@ -130,11 +135,27 @@ def main():
             check("choosing a similar word looks it up", page.inner_text(".headword") == "apple")
             browse = lambda word, forward: page.evaluate(
                 "([from, forward]) => mdictWeb.invoke('browse_words', { from, forward, limit: 5 })", [word, forward])
+            king = "\u201cKamehameha the Great.\u201d"
             check("the word index scrolls both ways",
-                  browse("apple", True) == ["pear"] and browse("pear", False) == ["apple"] and browse("pear", True) == [])
+                  browse("apple", True) == ["cafe", "caf\u00e9", king, "pear", "run"]
+                  and browse("pear", False) == ["apple", "cafe", "caf\u00e9", king]
+                  and browse("pear", True) == ["run", "\u6f22\u5b57"])
             groups = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('index_groups', { prefix, dictionary: null })", prefix)
-            check("the word index has groups", groups("") == [["a", 1], ["p", 1]] and groups("APP") == [["appl", 1]]
-                  and groups("apple") == [["apple", 1]])
+            check("the word index has groups",
+                  groups("") == [["a", 1], ["c", 2], ["k", 1], ["p", 1], ["r", 1], ["\u6c49", 1]]
+                  and groups("APP") == [["appl", 1]] and groups("apple") == [["apple", 1]])
+            suggest = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('suggest_words', { prefix, limit: 5 })", prefix)
+            check("punctuation is ignored", suggest("Kameha") == [king] and suggest("cafe") == ["cafe", "caf\u00e9"])
+            entry = look_up("Kamehameha the Great")
+            check("a headword in quotes is looked up without them", entry.is_visible("#king"))
+            entry = look_up("cafe")
+            check("an exact spelling opens only its own entry", entry.is_visible("#no-accent") and not entry.is_visible("#with-accent"))
+            entry = look_up("CAF\u00c9")
+            check("and the accented one its own", entry.is_visible("#with-accent") and not entry.is_visible("#no-accent"))
+            entry = look_up("\u6c49\u5b57")
+            check("Simplified Chinese finds Traditional", entry.is_visible("#hanzi"))
+            look_up("running")
+            check("an English word with no entry opens its base form", page.inner_text(".headword") == "run")
             look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")

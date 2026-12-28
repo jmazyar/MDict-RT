@@ -19,6 +19,8 @@ flate2 = "1"
 lzokay-native = { version = "0.2", default-features = false, features = ["decompress"] }
 ripemd = "0.2"
 regex = "1"
+# Ignore accents (Settings › Searching): splits letters from their accents.
+unicode-normalization = "0.1"
 oxideav-speex = "0.0.12"
 # Opens the project's pages (GitHub, latest release, sponsors) from Settings › About in the
 # system's browser.

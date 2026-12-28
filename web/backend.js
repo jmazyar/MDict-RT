@@ -96,7 +96,14 @@ async function open(folder) {
   const selection = candidate || current;
   candidate = null;
   if (!selection || selection.folder !== folder) throw new Error("Select the dictionary folder again.");
-  const library = await call("open", selection.files);
+  // What searches ignore, from Settings › Searching; the app reads them from its settings.
+  let appearance = {};
+  try { appearance = methods.get_appearance() ?? {}; } catch {}
+  const library = await call("open", selection.files, {
+    punctuation: appearance.ignore_punctuation !== false,
+    accents: appearance.ignore_accents !== false,
+    chinese: appearance.chinese_variants !== false,
+  });
   current = selection;
   assetCache.clear();
   assetCacheSize = 0;
@@ -116,6 +123,7 @@ const methods = {
   browse_words: ({ from, forward, limit, dictionary }) => call("browse", from, forward, limit ?? 100, dictionary),
   index_groups: ({ prefix, dictionary }) => call("groups", prefix, dictionary),
   similar_words: ({ word, limit }) => call("similar", word, limit ?? 8),
+  search_key: ({ word }) => call("searchKey", word),
   lookup_word: ({ word }) => call("lookup", word),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
   set_hidden_dictionaries: ({ ids }) => call("hide", ids),

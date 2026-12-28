@@ -1028,15 +1028,12 @@ body.mobile-app {
 
 .mobile-search-reveal { display: none; }
 .mobile-app .dictionary.reading-mode .mobile-search-reveal { display: inline-block; }
-/* Reading on a phone: the search area and status line slide up out of the way, and slide
-   back down when shown. Their heights come from setReadingMode in dictionary.js. */
+/* Reading on a phone: the search area and status line go away at once, and slide back
+   down quickly when shown. Their heights come from setReadingMode in dictionary.js. */
 .mobile-app .dictionary > .topbar { position: relative; z-index: 1; }
-.mobile-app .dictionary > :is(.topbar, .status-bar) { transition: margin-top .25s ease, visibility 0s; }
+.mobile-app .dictionary > :is(.topbar, .status-bar) { transition: margin-top .15s ease-out; }
 .mobile-app .dictionary.reading-mode { overflow: hidden; }
-.mobile-app .dictionary.reading-mode > :is(.topbar, .status-bar) {
-  visibility: hidden;
-  transition: margin-top .25s ease, visibility 0s .25s;
-}
+.mobile-app .dictionary.reading-mode > :is(.topbar, .status-bar) { visibility: hidden; transition: none; }
 .mobile-app .dictionary.reading-mode > .topbar { margin-top: calc(-1 * var(--topbar-height, 0px)); }
 .mobile-app .dictionary.reading-mode > .status-bar { margin-top: calc(-1 * var(--status-height, 0px)); }
 @media (prefers-reduced-motion: reduce) {

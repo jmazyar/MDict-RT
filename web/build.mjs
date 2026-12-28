@@ -72,6 +72,9 @@ for (const [from, to] of [
   ["web/web.css", "web.css"],
   ["web/backend.js", "backend.js"],
   ["web/worker.js", "worker.js"],
+  // Ignore Traditional or Simplified Chinese (Settings › Searching), with OpenCC's license.
+  ["src-tauri/resources/traditional-simplified.txt", "traditional-simplified.txt"],
+  ["src-tauri/resources/OpenCC-LICENSE.txt", "OpenCC-LICENSE.txt"],
 ]) {
   await copyFile(fromRoot(from), dist(to));
 }

@@ -1,6 +1,7 @@
 //! A collection of MDict dictionaries loaded from a folder.
 
 use crate::mdict::MdictFile;
+use crate::search_key::{folded, Folding};
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -108,7 +109,7 @@ pub struct Dictionary {
     path: PathBuf,
     dir: PathBuf,
     mdx: MdictFile,
-    /// (normalized headword, index into `mdx.keys`), sorted by headword.
+    /// (headword's key, index into `mdx.keys`), sorted by key; see `Folding::index_key`.
     index: Vec<(String, u32)>,
     mdd_paths: Vec<PathBuf>,
     /// Hidden in Settings: left out of lookups and the word index.
@@ -146,19 +147,12 @@ impl Resources {
 
 pub struct Library {
     folder: PathBuf,
+    /// What searches ignore, from Settings › Searching, fixed when the library opens.
+    folding: Folding,
     dictionaries: Vec<Dictionary>,
     errors: Vec<String>,
     /// The newest lookup's word and definitions.
     last_lookup: Mutex<(String, Vec<Definition>)>,
-}
-
-pub fn normalize_word(word: &str) -> String {
-    word.trim().to_lowercase()
-}
-
-/// A prefix keeps its spaces: the word group "in " holds "in a way", not "inch".
-fn prefix_key(prefix: &str) -> String {
-    prefix.to_lowercase()
 }
 
 fn normalize_resource(path: &str) -> String {
@@ -175,7 +169,7 @@ fn normalize_resource(path: &str) -> String {
 }
 
 impl Dictionary {
-    fn load(path: &Path) -> Result<Self, String> {
+    fn load(path: &Path, folding: Folding) -> Result<Self, String> {
         let mdx = MdictFile::open(path, false)?;
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let stem = path
@@ -196,7 +190,7 @@ impl Dictionary {
             .keys
             .iter()
             .enumerate()
-            .map(|(i, key)| (normalize_word(&key.text), i as u32))
+            .map(|(i, key)| (folding.index_key(&key.text), i as u32))
             .collect();
         index.sort_unstable();
 
@@ -212,19 +206,27 @@ impl Dictionary {
         })
     }
 
-    fn matching<'a>(&'a self, normalized: &'a str) -> impl Iterator<Item = u32> + 'a {
-        let start = self
-            .index
-            .partition_point(|(key, _)| key.as_str() < normalized);
-        self.index[start..]
+    /// The entries for `word`: those spelled like it when there are any, else all whose key is
+    /// the same, such as “Kamehameha the Great.” for "kamehameha the great". So in a
+    /// dictionary with both "ma" and "má", each opens only its own entry.
+    fn matching(&self, word: &str, folding: Folding) -> Vec<u32> {
+        let key = folding.word(word);
+        let start = self.index.partition_point(|(entry, _)| entry.as_str() < key.as_str());
+        let same: Vec<&(String, u32)> = self.index[start..]
             .iter()
-            .take_while(move |(key, _)| key == normalized)
-            .map(|(_, i)| *i)
+            .take_while(|(entry, _)| folded(entry) == key)
+            .collect();
+        let exact: Vec<u32> = same.iter().filter(|(entry, _)| folding.is_exact(entry, word)).map(|(_, i)| *i).collect();
+        if exact.is_empty() {
+            same.iter().map(|(_, i)| *i).collect()
+        } else {
+            exact
+        }
     }
 
-    fn definitions(&self, word: &str, depth: usize, seen: &mut HashSet<u32>) -> Vec<String> {
+    fn definitions(&self, word: &str, folding: Folding, depth: usize, seen: &mut HashSet<u32>) -> Vec<String> {
         let mut out = Vec::new();
-        let indices: Vec<u32> = self.matching(&normalize_word(word)).collect();
+        let indices = self.matching(word, folding);
         for index in indices {
             if !seen.insert(index) {
                 continue;
@@ -239,7 +241,7 @@ impl Dictionary {
             match text.trim_start().strip_prefix("@@@LINK=") {
                 Some(target) if depth < MAX_REDIRECTS => {
                     let target = target.lines().next().unwrap_or("").trim();
-                    out.extend(self.definitions(target, depth + 1, seen));
+                    out.extend(self.definitions(target, folding, depth + 1, seen));
                 }
                 Some(_) => {}
                 None => out.push(text),
@@ -363,29 +365,29 @@ fn escape(text: &str) -> String {
 }
 
 impl Library {
-    pub fn load(folder: &Path) -> Result<Self, String> {
+    pub fn load(folder: &Path, folding: Folding) -> Result<Self, String> {
         if !crate::files::is_dir(folder) {
             return Err(format!("Folder not found: {}", folder.display()));
         }
         let mut files = Vec::new();
         find_dictionary_files(folder, 0, &mut files);
         files.sort();
-        Ok(Self::load_dictionaries(folder, &files))
+        Ok(Self::load_dictionaries(folder, &files, folding))
     }
 
     /// Loads individual `.mdx` files. Their `.mdd` and sidecar files are found beside them.
     #[cfg(desktop)]
-    pub fn load_files(mut files: Vec<PathBuf>) -> Result<Self, String> {
+    pub fn load_files(mut files: Vec<PathBuf>, folding: Folding) -> Result<Self, String> {
         files.sort();
         files.dedup();
-        let library = Self::load_dictionaries(Path::new(""), &files);
+        let library = Self::load_dictionaries(Path::new(""), &files, folding);
         if library.dictionaries.is_empty() {
             return Err(format!("No readable dictionaries in the selected files. {}", library.errors.join("\n")));
         }
         Ok(library)
     }
 
-    fn load_dictionaries(folder: &Path, files: &[PathBuf]) -> Self {
+    fn load_dictionaries(folder: &Path, files: &[PathBuf], folding: Folding) -> Self {
         // Each thread takes the next file as soon as it is done, so one large dictionary does
         // not hold up the others.
         // A few at a time: each one holds its compressed headwords while it reads them, so
@@ -401,7 +403,7 @@ impl Library {
                 scope.spawn(|| loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(path) = files.get(at) else { break };
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Dictionary::load(path)))
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Dictionary::load(path, folding)))
                         .unwrap_or_else(|_| Err("unexpected error while reading".into()));
                     *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 });
@@ -425,6 +427,7 @@ impl Library {
 
         Self {
             folder: folder.to_path_buf(),
+            folding,
             dictionaries,
             errors,
             last_lookup: Mutex::default(),
@@ -504,7 +507,7 @@ impl Library {
     /// Headwords starting with `prefix`, merged across the searched dictionaries.
     /// An empty prefix browses from the beginning of the index.
     pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let prefix = prefix_key(prefix);
+        let prefix = self.folding.prefix(prefix);
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let start = dictionary
@@ -531,7 +534,7 @@ impl Library {
     /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
     /// after it, or with `forward` false the ones before it. Used to scroll the word index.
     pub fn browse(&self, from: &str, forward: bool, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let from = normalize_word(from);
+        let from = self.folding.index_key(from);
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let index = &dictionary.index;
@@ -565,7 +568,7 @@ impl Library {
     /// such as "ab", "ac", … under "a", with the number of different headwords in each.
     /// A headword equal to `prefix` is its own group, named `prefix`.
     pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
-        let prefix = prefix_key(prefix);
+        let prefix = self.folding.prefix(prefix);
         let ranges: Vec<&[(String, u32)]> = self
             .searched(dictionary)
             .map(|d| {
@@ -593,9 +596,11 @@ impl Library {
                 continue;
             }
             previous = Some(key);
-            let group = match key[prefix.len()..].chars().next() {
-                Some(ch) => &key[..prefix.len() + ch.len_utf8()],
-                None => key,
+            // Different spellings of one key, such as "café" and "cafe", are in the same group.
+            let searched = folded(key);
+            let group = match searched[prefix.len()..].chars().next() {
+                Some(ch) => &searched[..prefix.len() + ch.len_utf8()],
+                None => searched,
             };
             match groups.last_mut() {
                 Some((last, count)) if last.as_str() == group => *count += 1,
@@ -605,11 +610,16 @@ impl Library {
         groups
     }
 
+    /// `word` as the index compares it; the page finds the word's groups with it.
+    pub fn search_key(&self, word: &str) -> String {
+        self.folding.word(word)
+    }
+
     /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
     /// two missing, extra, or wrong letters or swapped neighbours (one for short words).
     /// Closer spellings come first, then words found in more dictionaries.
     pub fn similar(&self, word: &str, limit: usize) -> Vec<String> {
-        let query: Vec<char> = normalize_word(word).chars().collect();
+        let query: Vec<char> = self.folding.word(word).chars().collect();
         if query.is_empty() || query.len() > 48 {
             return Vec::new();
         }
@@ -623,7 +633,7 @@ impl Library {
                     continue;
                 }
                 previous = Some(key.as_str());
-                let Some(edits) = distance.within(&query, key, max) else { continue };
+                let Some(edits) = distance.within(&query, folded(key), max) else { continue };
                 if edits == 0 {
                     continue;
                 }
@@ -669,7 +679,7 @@ impl Library {
 
     fn read_definition(&self, id: usize, word: &str) -> Option<Definition> {
         let dictionary = self.dictionaries.get(id)?;
-        let entries = dictionary.definitions(word, 0, &mut HashSet::new());
+        let entries = dictionary.definitions(word, self.folding, 0, &mut HashSet::new());
         (!entries.is_empty()).then(|| Definition {
             dict_id: id,
             html: entries.join("<hr class=\"dt-entry-separator\">"),
@@ -763,7 +773,7 @@ mod tests {
             let entries: Vec<(&str, &[u8])> = words.iter().map(|word| (*word, &b"<p>x</p>"[..])).collect();
             std::fs::write(dir.join(format!("{title}.mdx")), build(&entries, &options)).unwrap();
         }
-        let library = Library::load(&dir).unwrap();
+        let library = Library::load(&dir, Folding::default()).unwrap();
         let second = library.info().dictionaries.iter().find(|d| d.title == "Second").unwrap().id;
         let group = |prefix: &str, count: usize| (prefix.to_string(), count);
         // "apple" is in both dictionaries and is counted once.
@@ -776,6 +786,48 @@ mod tests {
         assert_eq!(library.groups("ap ", None), vec![group("ap p", 1)]);
         assert_eq!(library.suggest("ap ", 10, None), vec!["ap pie"]);
         assert_eq!(library.browse("apricot", true, 10, Some(second)), vec!["avocado", "cherry", "date"]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn ignores_punctuation_accents_and_chinese_script() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-folding-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Words" };
+        let entries: [(&str, &[u8]); 6] = [
+            ("“Kamehameha the Great.”", b"<p>king</p>"),
+            ("café", b"<p>with accent</p>"),
+            ("cafe", b"<p>no accent</p>"),
+            ("ma", b"<p>ma plain</p>"),
+            ("má", b"<p>ma rising</p>"),
+            ("漢字", b"<p>hanzi</p>"),
+        ];
+        std::fs::write(dir.join("Words.mdx"), build(&entries, &options)).unwrap();
+        let all = Folding { punctuation: true, accents: true, chinese: true };
+        let library = Library::load(&dir, all).unwrap();
+        let html = |word: &str| {
+            assert_eq!(library.lookup(word).len(), 1, "{word}");
+            library.definition(0, word).unwrap().html
+        };
+        assert_eq!(library.suggest("Kameha", 10, None), ["“Kamehameha the Great.”"]);
+        assert_eq!(library.suggest("cafe", 10, None), ["cafe", "café"]);
+        assert!(html("Kamehameha the Great").contains("king"));
+        // An exact spelling opens only its own entry.
+        assert!(html("cafe").contains("no accent") && !html("cafe").contains("with accent"));
+        assert!(html("CAFÉ").contains("with accent") && !html("CAFÉ").contains("no accent"));
+        assert!(html("ma").contains("ma plain") && !html("ma").contains("rising"));
+        assert!(html("mà").contains("ma plain") && html("mà").contains("ma rising"));
+        assert!(html("汉字").contains("hanzi"));
+        let group = |prefix: &str, count: usize| (prefix.to_string(), count);
+        assert_eq!(library.groups("", None), vec![group("c", 2), group("k", 1), group("m", 2), group("汉", 1)]);
+        assert_eq!(library.browse("cafe", true, 10, None), ["café", "“Kamehameha the Great.”", "ma", "má", "漢字"]);
+        assert_eq!(library.search_key("“Kamehameha"), "kamehameha");
+        assert_eq!(library.similar("cafee", 8), ["cafe", "café"]);
+
+        // With the options off, words are compared as they are written.
+        let library = Library::load(&dir, Folding::default()).unwrap();
+        assert!(library.suggest("Kameha", 10, None).is_empty());
+        assert!(library.lookup("汉字").is_empty());
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -802,7 +854,7 @@ mod tests {
         std::fs::write(sub.join("Fruits.2020.mdd"), build(&resources, &mdd)).unwrap();
         std::fs::write(sub.join("x.css"), b"FILE-CSS").unwrap();
 
-        let library = Library::load(&dir).unwrap();
+        let library = Library::load(&dir, Folding::default()).unwrap();
         let info = library.info();
         assert!(info.errors.is_empty(), "{:?}", info.errors);
         assert_eq!(info.dictionaries.len(), 1);
@@ -887,7 +939,7 @@ mod tests {
         let picked = sub.join("Fruits.2020.mdx");
         std::fs::write(sub.join("Other.mdx"), build(&entries, &mdx)).unwrap();
         let missing = sub.join("missing.mdx");
-        let library = Library::load_files(vec![picked.clone(), missing.clone(), picked.clone()]).unwrap();
+        let library = Library::load_files(vec![picked.clone(), missing.clone(), picked.clone()], Folding::default()).unwrap();
         let info = library.info();
         assert_eq!(info.dictionaries.len(), 1);
         assert_eq!(info.dictionaries[0].file, picked.to_string_lossy());
@@ -895,7 +947,7 @@ mod tests {
         assert_eq!(info.errors.len(), 1);
         assert_eq!(library.resource(0, "img/a.png").as_deref(), Some(&b"PNG"[..]));
         assert_eq!(library.resource(0, "x.css").as_deref(), Some(&b"FILE-CSS"[..]));
-        assert!(Library::load_files(vec![missing]).is_err());
+        assert!(Library::load_files(vec![missing], Folding::default()).is_err());
 
         std::fs::remove_dir_all(dir).unwrap();
     }

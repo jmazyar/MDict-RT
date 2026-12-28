@@ -118,7 +118,16 @@
   const history = [];
   let historyIndex = -1;
   const audio = new Audio();
-  let appearance = { dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true };
+  let appearance = {
+    dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
+    ignore_punctuation: true, ignore_accents: true, chinese_variants: true, base_forms: true, similar_spellings: true,
+  };
+  // The search options of Settings › Searching, which are on unless turned off. The first
+  // three change the word index, so the library opens again when they change.
+  const SEARCH_OPTIONS = ["ignore_punctuation", "ignore_accents", "chinese_variants", "base_forms", "similar_spellings"];
+  const INDEX_OPTIONS = SEARCH_OPTIONS.slice(0, 3);
+  const searchSwitches = Object.fromEntries(SEARCH_OPTIONS.map(option =>
+    [option, document.getElementById(`settings-${option.replaceAll("_", "-")}`)]));
   const orderFolders = document.getElementById("dictionary-order-folders");
   const compareNames = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
   const filename = file => file.split(/[\\/]/).pop();
@@ -140,6 +149,7 @@
       group_folders: value?.group_folders !== false,
       open_first: typeof value?.open_first === "string" ? value.open_first : "",
       open_last: value?.open_last !== false,
+      ...Object.fromEntries(SEARCH_OPTIONS.map(option => [option, value?.[option] !== false])),
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     try { localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light"); } catch {}
@@ -288,6 +298,8 @@
     if (!library?.dictionaries.length || typeof word !== "string" || !word.trim()) return false;
     if (settingsDialog.open) settingsDialog.close();
     closeSelectionMenu();
+    // The keyboard, opened at startup, closes for the word's definition.
+    if (mobile) input.blur();
     lookup(word);
     return true;
   };
@@ -324,23 +336,37 @@
     if (chooseButton.disabled) return;
     if (settingsDialog.open) settingsDialog.close();
     setChoosing(true);
+    // The search box is not focused while the folder picker is open (focus_startup_lookup).
+    document.documentElement.dataset.choosing = "true";
     const previousStatus = statusElement.textContent;
     const previousDetails = statusElement.title;
+    // Before the first library, the welcome screen gives way to the loading message: a phone
+    // lists the chosen folder before the dictionaries open, which can take a moment.
+    const first = !library?.dictionaries.length;
+    const loading = (title, text) => {
+      setStatus(title, text);
+      if (first) showMessage(title, text || "Large dictionaries can take a few seconds to index.");
+    };
+    const restore = () => {
+      setStatus(previousStatus, previousDetails);
+      if (first) showWelcome();
+    };
     try {
-      if (mobile || web) setStatus("Loading dictionaries…");
+      if (mobile || web) loading("Loading dictionaries…");
       let source = await call(command);
       if (source?.copy) {
-        setStatus(previousStatus, previousDetails);
+        restore();
         if (!await askToCopy(source)) return;
-        setStatus("Copying dictionaries…", "Copying a large folder may take a while.");
+        loading("Copying dictionaries…", "Copying a large folder may take a while.");
         source = await call("copy_chosen_folder");
       }
       if (source?.length) await openLibrary(source);
-      else setStatus(previousStatus, previousDetails);
+      else restore();
     } catch (error) {
       setStatus(previousStatus, previousDetails);
       showMessage("Could not open the dictionaries", String(error), true);
     } finally {
+      delete document.documentElement.dataset.choosing;
       setChoosing(false);
     }
   }
@@ -774,7 +800,7 @@
     const cached = `${filter}\n${key}`;
     if (!wordPaths.has(cached)) {
       if (wordPaths.size > 200) wordPaths.clear();
-      const path = findWordPath(key, filter).then(steps => {
+      const path = findWordPath(word, filter).then(steps => {
         if (steps === undefined && wordPaths.get(cached) === path) wordPaths.delete(cached);
         return steps ?? null;
       });
@@ -784,7 +810,10 @@
   }
 
   // undefined when groups could not be read, so the answer is not kept.
-  async function findWordPath(key, filter) {
+  async function findWordPath(word, filter) {
+    // The groups are made from search keys: “Kamehameha the Great.” is under K, Ka, ….
+    const searched = await call("search_key", { word }).catch(() => "");
+    const key = typeof searched === "string" && searched ? searched : word.toLowerCase();
     let groups = await fetchGroups("", filter);
     if (!groups) return undefined;
     if (!groups.length || groups.filter(([group]) => isLetter(group)).length > MAX_LETTER_GROUPS) return null;
@@ -963,8 +992,9 @@
     }
     showingAbout = false;
     showMobileIndex(false);
-    // A definition opens with the search area out of the way, unless it is being typed in.
-    if (mobile && !dictionaryPanel.querySelector(".topbar :focus")) setReadingMode(true);
+    // A definition opens with the search area out of the way, unless a word is being typed:
+    // typed and searched, tapped in an entry, or chosen from the word index or history.
+    if (mobile && document.activeElement !== input) setReadingMode(true);
     if (!keepInput && input.value.trim() !== word) {
       browseGroups = false;
       input.value = word;
@@ -983,6 +1013,18 @@
     try {
       let results = await call("lookup_word", { word });
       if (request !== lookupRequest) return;
+
+      // An English word with no entry: its base form, such as "run" for "running".
+      if (!results.length && appearance.base_forms) {
+        for (const base of baseForms(word)) {
+          results = await call("lookup_word", { word: base });
+          if (request !== lookupRequest) return;
+          if (results.length) {
+            renderDefinitions(base, results);
+            return;
+          }
+        }
+      }
 
       // Resolve the fallback against the requested word, even if the index
       // still shows results for an empty or earlier search.
@@ -1098,6 +1140,9 @@
     closeSelectionMenu();
     definitions.replaceChildren();
     definitions.scrollTop = 0;
+    // The new page starting at the top is not the reader scrolling up: the search area
+    // stays hidden.
+    lastDefinitionScroll = 0;
     entryFrames.clear();
     pageSections.length = 0;
     currentPage = null;
@@ -1111,10 +1156,78 @@
     showDictionaryJumps(false);
   }
 
+  // English base forms, tried for a word with no entry: irregular forms first, then the
+  // endings -s, -es, -ies, -ves, -ed, -ing, -er, -est and -ly. Candidates that are not
+  // headwords simply find nothing.
+  const IRREGULAR = new Map(`
+    am:be is:be are:be was:be were:be been:be being:be has:have had:have does:do did:do done:do
+    went:go gone:go goes:go arose:arise arisen:arise awoke:awake awoken:awake bore:bear borne:bear
+    beaten:beat became:become began:begin begun:begin bent:bend bit:bite bitten:bite bled:bleed
+    blew:blow blown:blow broke:break broken:break bred:breed brought:bring built:build burnt:burn
+    bought:buy caught:catch chose:choose chosen:choose came:come crept:creep dealt:deal dug:dig
+    drew:draw drawn:draw dreamt:dream drank:drink drunk:drink drove:drive driven:drive ate:eat
+    eaten:eat fell:fall fallen:fall fed:feed felt:feel fought:fight found:find fled:flee flew:fly
+    flown:fly forbade:forbid forbidden:forbid forgot:forget forgotten:forget forgave:forgive
+    forgiven:forgive froze:freeze frozen:freeze got:get gotten:get gave:give given:give
+    ground:grind grew:grow grown:grow hung:hang heard:hear hid:hide hidden:hide held:hold kept:keep
+    knelt:kneel knew:know known:know laid:lay led:lead leapt:leap learnt:learn left:leave lent:lend
+    lain:lie lit:light lost:lose made:make meant:mean met:meet paid:pay ran:run rang:ring rung:ring
+    rose:rise risen:rise rode:ride ridden:ride said:say saw:see seen:see sought:seek sold:sell
+    sent:send shook:shake shaken:shake shone:shine shot:shoot shown:show shrank:shrink
+    shrunk:shrink sang:sing sung:sing sank:sink sunk:sink sat:sit slept:sleep slid:slide
+    spoke:speak spoken:speak sped:speed spent:spend spun:spin spat:spit sprang:spring
+    sprung:spring stood:stand stole:steal stolen:steal stuck:stick stung:sting stank:stink
+    stunk:stink strode:stride struck:strike strove:strive striven:strive swore:swear sworn:swear
+    swept:sweep swam:swim swum:swim swung:swing took:take taken:take taught:teach tore:tear
+    torn:tear told:tell thought:think threw:throw thrown:throw understood:understand woke:wake
+    woken:wake wore:wear worn:wear wove:weave woven:weave wept:weep won:win wound:wind wrote:write
+    written:write withdrew:withdraw withdrawn:withdraw mistook:mistake mistaken:mistake
+    overcame:overcome undertook:undertake undertaken:undertake
+    men:man women:woman children:child feet:foot teeth:tooth geese:goose mice:mouse lice:louse
+    oxen:ox people:person criteria:criterion phenomena:phenomenon analyses:analysis crises:crisis
+    theses:thesis cacti:cactus fungi:fungus nuclei:nucleus radii:radius stimuli:stimulus
+    indices:index matrices:matrix appendices:appendix vertices:vertex dice:die
+    better:good best:good worse:bad worst:bad more:many most:many less:little least:little
+    further:far furthest:far farther:far farthest:far elder:old eldest:old
+  `.trim().split(/\s+/).map(pair => pair.split(":")));
+  const ENDINGS = [
+    ["ies", ["y"]], ["ves", ["f", "fe"]], ["es", [""]], ["s", [""]],
+    ["ied", ["y"]], ["ed", ["", "e", "double"]],
+    ["ying", ["ie"]], ["ing", ["", "e", "double"]],
+    ["iest", ["y"]], ["ier", ["y"]], ["est", ["", "e", "double"]], ["er", ["", "e", "double"]],
+    ["ily", ["y"]], ["ly", [""]],
+  ];
+  function baseForms(word) {
+    const typed = word.trim().toLowerCase();
+    // A possessive, such as "dog's", is tried without its 's first.
+    const lower = typed.replace(/['’]s$/, "");
+    if (!/^[a-z]+$/.test(lower)) return [];
+    const forms = new Set([lower]);
+    if (IRREGULAR.has(lower)) forms.add(IRREGULAR.get(lower));
+    // Endings only from three letters on: "is" or "as" are not plurals.
+    for (const [ending, replacements] of lower.length < 3 ? [] : ENDINGS) {
+      if (!lower.endsWith(ending)) continue;
+      const stem = lower.slice(0, -ending.length);
+      // lying → lie keeps a stem of one letter.
+      if (stem.length < (ending === "ying" ? 1 : 2) || (ending === "s" && /(?:ss|us|is)$/.test(lower))) continue;
+      for (const replacement of replacements) {
+        // running → run, bigger → big.
+        if (replacement === "double") {
+          if (/([bdgklmnprtz])\1$/.test(stem)) forms.add(stem.slice(0, -1));
+        } else {
+          forms.add(stem + replacement);
+        }
+      }
+    }
+    forms.delete(typed);
+    return [...forms];
+  }
+
   function renderDefinitions(word, results) {
     if (!results.length) {
       const box = showMessage(`No entry for “${word}”`, "Check the spelling or pick a word from the list.");
       missingWord = word;
+      if (!appearance.similar_spellings) return;
       call("similar_words", { word, limit: 8 }).then(words => {
         if (!box.isConnected || !Array.isArray(words) || !words.length) return;
         box.querySelector("p").textContent = "Did you mean:";
@@ -1231,11 +1344,15 @@
           openSection(page);
           header.focus({ preventScroll: true });
           section.scrollIntoView({ block: "start" });
+          lastDefinitionScroll = definitions.scrollTop;
         },
       });
     }
     renderJumpTree(jumpList, index => jumps[index].go());
-    if (firstOpened && !expandAll) firstOpened.scrollIntoView({ block: "start" });
+    if (firstOpened && !expandAll) {
+      firstOpened.scrollIntoView({ block: "start" });
+      lastDefinitionScroll = definitions.scrollTop;
+    }
     if (mobile) {
       sheetButton.textContent = `Dictionaries (${jumps.length})`;
       sheetButton.hidden = false;
@@ -1665,6 +1782,7 @@
     settingsOpenFirst.value = choices.some(dictionary => dictionary.file === appearance.open_first) ? appearance.open_first : "";
     openFirstChanged = false;
     settingsOpenLast.checked = appearance.open_last;
+    for (const option of SEARCH_OPTIONS) searchSwitches[option].checked = appearance[option];
     orderFolders.checked = appearance.group_folders;
     settingsOrder.disabled = (library?.dictionaries.length ?? 0) < 2;
     orderItems = (library?.dictionaries ?? []).map(dictionary => ({
@@ -1721,6 +1839,7 @@
       // A dictionary chosen in another library is kept unless the choice is changed here.
       open_first: openFirstChanged ? settingsOpenFirst.value : appearance.open_first,
       open_last: settingsOpenLast.checked,
+      ...Object.fromEntries(SEARCH_OPTIONS.map(option => [option, searchSwitches[option].checked])),
     };
     try {
       await call("save_preferences", { appearance: next, folder, files, hidden });
@@ -1728,7 +1847,14 @@
       setStatus(String(error));
       return;
     }
+    const indexChanged = INDEX_OPTIONS.some(option => next[option] !== appearance[option]);
     applyAppearance(next);
+    // The word index is made again with the new options; that also applies the saved order
+    // and hidden dictionaries.
+    if (indexChanged && library && currentSource) {
+      openLibrary(currentSource);
+      return;
+    }
     const opened = library;
     if (!folder || !opened || currentFolder !== folder) return;
     const hiddenChanged = hidden.length !== hiddenFiles.size || hidden.some(file => !hiddenFiles.has(file));
@@ -1784,7 +1910,11 @@
     const files = mobile ? [] : await savedFiles;
     const saved = files.length ? files : await savedFolder;
     if (saved) {
-      await openLibrary(saved);
+      const opening = openLibrary(saved);
+      // Phones open the keyboard right away: a word can be typed while the dictionaries load,
+      // and it is looked up when they are ready.
+      if (mobile && !web) call("focus_startup_lookup").catch(() => {});
+      await opening;
       // Android starts from the folder's saved listing, then lists it again: dictionaries
       // added or removed since then are picked up by opening the library once more. This
       // also runs when the saved listing could not be opened, such as after a rename.
@@ -1803,7 +1933,9 @@
     const shared = mobile && !web ? await call("external_word").catch(() => null) : null;
     if (shared && window.mdictExternalLookup(shared)) return;
     if (!mobile) input.focus();
-    else if (!web && saved && library?.dictionaries.length) {
+    // Again once loaded, in case the page could not take the focus that early; not when a
+    // word was already typed and looked up meanwhile.
+    else if (!web && saved && library?.dictionaries.length && !input.value.trim()) {
       await call("focus_startup_lookup").catch(() => {
         if (document.activeElement === document.body) input.focus();
       });

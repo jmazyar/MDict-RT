@@ -3,9 +3,60 @@ import init, { Archive, decodeSpeex } from "./wasm/mdict_web_reader.js";
 // The reader compiles while the user picks files, not after.
 let ready = init();
 ready.catch(() => { ready = null; });
-const normalize = value => value.trim().toLowerCase();
-// A prefix keeps its spaces: the word group "in " holds "in a way", not "inch".
-const prefixKey = value => value.toLowerCase();
+
+// Search keys, as the app's search_key.rs makes them: what Settings › Searching ignores
+// (punctuation, accents, Traditional or Simplified Chinese) is taken out.
+let folding = { punctuation: true, accents: true, chinese: true };
+// Traditional characters with their simplified forms, read when first needed.
+let simplified = null;
+async function loadSimplified() {
+  if (simplified) return;
+  const response = await fetch(new URL("./traditional-simplified.txt", import.meta.url));
+  if (!response.ok) throw new Error("The Chinese character table could not be read.");
+  simplified = new Map((await response.text()).split("\n").map(line => Array.from(line)).filter(pair => pair.length === 2));
+}
+const ACCENTS = /[\u0300-\u036f\u1ab0-\u1aff\u1dc0-\u1dff\u20d0-\u20ff\ufe20-\ufe2f\u0591-\u05bd\u05bf\u05c1\u05c2\u05c4\u05c5\u05c7\u0610-\u061a\u0640\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e4\u06e7\u06e8\u06ea-\u06ed]/;
+const LETTERS = { "ø": "o", "ł": "l", "ŀ": "l", "đ": "d", "ħ": "h", "ı": "i" };
+function withoutAccents(text) {
+  let out = "";
+  let base = " ";
+  for (const ch of text.normalize("NFD")) {
+    // The Cyrillic short i (й) keeps its mark.
+    if (ACCENTS.test(ch) && !(ch === "\u0306" && (base === "и" || base === "И"))) continue;
+    base = ch;
+    out += LETTERS[ch] ?? ch;
+  }
+  return out.normalize("NFC");
+}
+function fold(text, prefix) {
+  const lower = text.toLowerCase();
+  const plain = prefix ? lower.trimStart() : lower.trim();
+  if (!folding.punctuation && !folding.accents && !folding.chinese) return plain;
+  let out = folding.accents && /[^\0-\x7f]/.test(plain) ? withoutAccents(plain) : plain;
+  if (folding.chinese && simplified) out = Array.from(out, ch => simplified.get(ch) ?? ch).join("");
+  if (folding.punctuation) {
+    out = out.replace(/[\p{P}\p{S}]/gu, "").replace(/\s+/gu, " ").trimStart();
+    if (!prefix) out = out.trimEnd();
+  }
+  // A word left empty, such as "!!", keeps its characters.
+  return out.trim() ? out : plain;
+}
+const normalize = value => fold(value, false);
+// A prefix keeps a trailing space: the word group "in " holds "in a way", not "inch".
+const prefixKey = value => fold(value, true);
+// A headword's key: its search key, then a NUL and its own spelling when that differs, so
+// "café" and "cafe" are both found by "cafe" and stay two words. Matches Folding::index_key.
+function indexKey(word) {
+  const key = normalize(word);
+  const plain = word.trim().toLowerCase();
+  return key === plain ? key : `${key}\0${plain}`;
+}
+const folded = key => key.split("\0", 1)[0];
+function isExact(key, word) {
+  const plain = word.trim().toLowerCase();
+  const at = key.indexOf("\0");
+  return at < 0 ? key === plain : key.slice(at + 1) === plain;
+}
 const order = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 const relativePath = file => file.webkitRelativePath.split("/").slice(1).join("/") || file.name;
 let dictionaries = [];
@@ -29,7 +80,19 @@ function lowerBound(index, key) {
   return left;
 }
 
-function openLibrary(files) {
+async function openLibrary(files, options = folding) {
+  const previousFolding = folding;
+  folding = { punctuation: options.punctuation !== false, accents: options.accents !== false, chinese: options.chinese !== false };
+  try {
+    if (folding.chinese) await loadSimplified();
+    return readLibrary(files);
+  } catch (error) {
+    folding = previousFolding;
+    throw error;
+  }
+}
+
+function readLibrary(files) {
   const byFolder = new Map();
   const nextAssets = new Map();
   const mdx = [];
@@ -56,7 +119,7 @@ function openLibrary(files) {
         file: path,
         folder,
         archive,
-        index: keys.map((word, id) => ({ word, id, key: normalize(word) }))
+        index: keys.map((word, id) => ({ word, id, key: indexKey(word) }))
           .filter(entry => entry.key)
           .sort((a, b) => order(a.key, b.key) || a.id - b.id),
         entries: keys.length,
@@ -140,7 +203,7 @@ function suggest(prefix, limit, dictionary) {
 
 // Words before or after `from` in the merged index, in index order. Matches Library::browse.
 function browse(from, forward, limit, dictionary) {
-  const key = normalize(from);
+  const key = indexKey(from);
   const words = new Map();
   for (const { index } of searched(dictionary)) {
     let taken = 0;
@@ -209,8 +272,10 @@ function groups(prefix, dictionary) {
     if (inRange(range)) push(range);
     if (!headword || headword === previous) continue;
     previous = headword;
-    const [next] = headword.slice(key.length);
-    const group = next === undefined ? headword : key + next;
+    // Different spellings of one key, such as "café" and "cafe", are in the same group.
+    const searchedKey = folded(headword);
+    const [next] = searchedKey.slice(key.length);
+    const group = next === undefined ? searchedKey : key + next;
     const last = counts.at(-1);
     if (last?.[0] === group) last[1]++;
     else counts.push([group, 1]);
@@ -230,9 +295,10 @@ function similar(word, limit) {
     for (const entry of index) {
       if (entry.key === previous) continue;
       previous = entry.key;
+      const key = folded(entry.key);
       // Each character takes one or two UTF-16 units.
-      if (entry.key.length + max < query.length || entry.key.length > (query.length + max) * 2) continue;
-      const edits = spellingDistance(query, Array.from(entry.key), max);
+      if (key.length + max < query.length || key.length > (query.length + max) * 2) continue;
+      const edits = spellingDistance(query, Array.from(key), max);
       if (!edits) continue;
       const match = found.get(entry.key);
       if (match) match.count++;
@@ -272,8 +338,12 @@ function definition(dictionary, word, seen = new Set(), depth = 0) {
   const key = normalize(word);
   const { archive, index } = dictionary;
   const definitions = [];
-  for (let i = lowerBound(index, key); i < index.length && index[i].key === key; i++) {
-    const { id } = index[i];
+  // Entries spelled like the word when there are any, else all with the same key, as in
+  // the app: in a dictionary with "ma" and "má", each opens only its own entry.
+  const same = [];
+  for (let i = lowerBound(index, key); i < index.length && folded(index[i].key) === key; i++) same.push(index[i]);
+  const exact = same.filter(entry => isExact(entry.key, word));
+  for (const { id } of exact.length ? exact : same) {
     if (seen.has(id)) continue;
     seen.add(id);
     const text = archive.text(id);
@@ -320,13 +390,15 @@ const commands = {
   browse,
   groups,
   similar,
+  searchKey: normalize,
   // As in the app, a dictionary counts only when the word has a definition there, not just a
   // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
   lookup: word => {
     const key = normalize(word);
     lastLookup = new Map();
     return searched(null).filter(dictionary => {
-      if (dictionary.index[lowerBound(dictionary.index, key)]?.key !== key) return false;
+      const first = dictionary.index[lowerBound(dictionary.index, key)];
+      if (!first || folded(first.key) !== key) return false;
       const texts = definition(dictionary, word);
       // Kept for the pages that show them next, so each entry is read once.
       if (texts.length) lastLookup.set(`${dictionary.id}\n${word}`, texts);

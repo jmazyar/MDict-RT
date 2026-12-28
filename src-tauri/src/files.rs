@@ -256,7 +256,7 @@ mod tests {
         assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), opens, "kept after the first read");
         assert!(open(&root.join("English/Missing.css")).is_err());
 
-        let library = crate::library::Library::load(&root).unwrap();
+        let library = crate::library::Library::load(&root, Default::default()).unwrap();
         let info = library.info();
         assert_eq!(info.dictionaries.len(), 1);
         assert_eq!(info.dictionaries[0].resource_files, 1);

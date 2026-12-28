@@ -14,6 +14,7 @@ mod mobile_import;
 #[cfg(desktop)]
 mod online_sounds;
 mod protocol;
+mod search_key;
 mod settings;
 #[cfg(desktop)]
 mod smaller_sounds;
@@ -90,7 +91,7 @@ async fn focus_startup_lookup(window: tauri::WebviewWindow, always: Option<bool>
     let script = format!(
         r#"(() => {{
         const field = document.getElementById("dict-query");
-        if (!field || document.getElementById("choose-folder").disabled ||
+        if (!field || document.documentElement.dataset.choosing === "true" ||
             (!{always} && document.activeElement !== document.body && document.activeElement !== field)) {{
             return false;
         }}
@@ -253,10 +254,11 @@ async fn open_folder(
     path: String,
 ) -> Result<OpenFolderResponse, String> {
     let generation = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
+    let folding = storage.settings.lock().unwrap_or_else(|e| e.into_inner()).appearance.folding();
     #[cfg(desktop)]
     let (loaded, path, folder_name) = {
         let folder = PathBuf::from(&path);
-        let loaded = tauri::async_runtime::spawn_blocking(move || Library::load(&folder))
+        let loaded = tauri::async_runtime::spawn_blocking(move || Library::load(&folder, folding))
             .await
             .map_err(|e| e.to_string())??;
         (loaded, path, None)
@@ -268,7 +270,7 @@ async fn open_folder(
         tauri::async_runtime::spawn_blocking(move || {
             let storage = app.state::<PortableStorage>();
             let opening = linked_folder::prepare(&app, &storage, &path)?;
-            Library::load(&opening.folder).map(|loaded| (loaded, opening))
+            Library::load(&opening.folder, folding).map(|loaded| (loaded, opening))
         })
         .await
         .map_err(|e| e.to_string())??
@@ -308,7 +310,8 @@ async fn open_files(
 ) -> Result<OpenFolderResponse, String> {
     let files = paths.iter().map(PathBuf::from).collect();
     let generation = OPENED.fetch_add(1, Ordering::SeqCst) + 1;
-    let loaded = tauri::async_runtime::spawn_blocking(move || Library::load_files(files))
+    let folding = storage.settings.lock().unwrap_or_else(|e| e.into_inner()).appearance.folding();
+    let loaded = tauri::async_runtime::spawn_blocking(move || Library::load_files(files, folding))
         .await
         .map_err(|e| e.to_string())??;
     if OPENED.load(Ordering::SeqCst) != generation {
@@ -398,6 +401,12 @@ async fn browse_words(from: String, forward: bool, limit: Option<usize>, diction
 #[tauri::command]
 async fn index_groups(prefix: String, dictionary: Option<usize>) -> Vec<(String, usize)> {
     in_background(move |lib| lib.groups(&prefix, dictionary)).await
+}
+
+/// A word as the word index compares it, with what Settings › Searching ignores taken out.
+#[tauri::command]
+async fn search_key(word: String) -> String {
+    in_background(move |lib| lib.search_key(&word)).await
 }
 
 #[tauri::command]
@@ -660,6 +669,7 @@ pub fn run() {
             browse_words,
             index_groups,
             similar_words,
+            search_key,
             lookup_word,
             set_window_on_top,
             hide_to_tray
