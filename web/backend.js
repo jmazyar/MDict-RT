@@ -102,7 +102,7 @@ async function open(folder) {
   const library = await call("open", selection.files, {
     punctuation: appearance.ignore_punctuation !== false,
     accents: appearance.ignore_accents !== false,
-    chinese: appearance.chinese_variants !== false,
+    chinese: appearance.chinese_variants === true,
   });
   current = selection;
   assetCache.clear();
@@ -124,7 +124,7 @@ const methods = {
   index_groups: ({ prefix, dictionary }) => call("groups", prefix, dictionary),
   similar_words: ({ word, limit }) => call("similar", word, limit ?? 8),
   search_key: ({ word }) => call("searchKey", word),
-  lookup_word: ({ word }) => call("lookup", word),
+  lookup_word: ({ word, also }) => call("lookup", word, also ?? []),
   get_appearance: () => JSON.parse(localStorage.getItem("mdict-web-appearance")),
   set_hidden_dictionaries: ({ ids }) => call("hide", ids),
   save_preferences: ({ appearance, folder, files, hidden }) => {

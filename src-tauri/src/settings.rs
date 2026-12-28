@@ -27,8 +27,8 @@ pub(crate) struct Appearance {
     pub(crate) ignore_punctuation: bool,
     pub(crate) ignore_accents: bool,
     pub(crate) chinese_variants: bool,
-    /// For a word with no entry, the page tries English base forms (running → run) and
-    /// offers similar spellings.
+    /// For a word with no entry, the page suggests English base forms (running → run) and
+    /// similar spellings. Base forms and Chinese characters are off by default.
     pub(crate) base_forms: bool,
     pub(crate) similar_spellings: bool,
 }
@@ -56,8 +56,8 @@ impl Default for Appearance {
             open_last: true,
             ignore_punctuation: true,
             ignore_accents: true,
-            chinese_variants: true,
-            base_forms: true,
+            chinese_variants: false,
+            base_forms: false,
             similar_spellings: true,
         }
     }

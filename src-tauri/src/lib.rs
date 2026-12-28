@@ -415,8 +415,10 @@ async fn similar_words(word: String, limit: Option<usize>) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn lookup_word(word: String) -> Vec<Match> {
-    in_background(move |lib| lib.lookup(&word)).await
+async fn lookup_word(word: String, also: Option<Vec<String>>) -> Vec<Match> {
+    // At most a few other words, such as English base forms, are looked up with it.
+    let also: Vec<String> = also.unwrap_or_default().into_iter().take(12).collect();
+    in_background(move |lib| lib.lookup_with(&word, &also)).await
 }
 
 /// Runs work that reads dictionary files on a blocking thread, keeping the async

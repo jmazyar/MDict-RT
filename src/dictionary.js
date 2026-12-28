@@ -120,12 +120,15 @@
   const audio = new Audio();
   let appearance = {
     dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
-    ignore_punctuation: true, ignore_accents: true, chinese_variants: true, base_forms: true, similar_spellings: true,
+    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, chinese_variants: false,
   };
-  // The search options of Settings › Searching, which are on unless turned off. The first
-  // three change the word index, so the library opens again when they change.
-  const SEARCH_OPTIONS = ["ignore_punctuation", "ignore_accents", "chinese_variants", "base_forms", "similar_spellings"];
-  const INDEX_OPTIONS = SEARCH_OPTIONS.slice(0, 3);
+  // The search options of Settings › Searching, with their defaults. Those that change the
+  // word index make the library open again when they change.
+  const SEARCH_DEFAULTS = {
+    ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, chinese_variants: false,
+  };
+  const SEARCH_OPTIONS = Object.keys(SEARCH_DEFAULTS);
+  const INDEX_OPTIONS = ["ignore_punctuation", "ignore_accents", "chinese_variants"];
   const searchSwitches = Object.fromEntries(SEARCH_OPTIONS.map(option =>
     [option, document.getElementById(`settings-${option.replaceAll("_", "-")}`)]));
   const orderFolders = document.getElementById("dictionary-order-folders");
@@ -149,7 +152,8 @@
       group_folders: value?.group_folders !== false,
       open_first: typeof value?.open_first === "string" ? value.open_first : "",
       open_last: value?.open_last !== false,
-      ...Object.fromEntries(SEARCH_OPTIONS.map(option => [option, value?.[option] !== false])),
+      ...Object.fromEntries(SEARCH_OPTIONS.map(option =>
+        [option, typeof value?.[option] === "boolean" ? value[option] : SEARCH_DEFAULTS[option]])),
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
     try { localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light"); } catch {}
@@ -1011,20 +1015,10 @@
 
     const request = ++lookupRequest;
     try {
-      let results = await call("lookup_word", { word });
+      // The entries of the word's English base forms follow its own, in each dictionary.
+      const also = appearance.base_forms ? baseForms(word) : [];
+      let results = await call("lookup_word", { word, also });
       if (request !== lookupRequest) return;
-
-      // An English word with no entry: its base form, such as "run" for "running".
-      if (!results.length && appearance.base_forms) {
-        for (const base of baseForms(word)) {
-          results = await call("lookup_word", { word: base });
-          if (request !== lookupRequest) return;
-          if (results.length) {
-            renderDefinitions(base, results);
-            return;
-          }
-        }
-      }
 
       // Resolve the fallback against the requested word, even if the index
       // still shows results for an empty or earlier search.
@@ -1156,9 +1150,9 @@
     showDictionaryJumps(false);
   }
 
-  // English base forms, tried for a word with no entry: irregular forms first, then the
-  // endings -s, -es, -ies, -ves, -ed, -ing, -er, -est and -ly. Candidates that are not
-  // headwords simply find nothing.
+  // English base forms, looked up with the word when Settings › Searching has them on:
+  // irregular forms first, then the endings -s, -es, -ies, -ves, -ed, -ing, -er, -est and
+  // -ly. Candidates that are not headwords simply find nothing.
   const IRREGULAR = new Map(`
     am:be is:be are:be was:be were:be been:be being:be has:have had:have does:do did:do done:do
     went:go gone:go goes:go arose:arise arisen:arise awoke:awake awoken:awake bore:bear borne:bear

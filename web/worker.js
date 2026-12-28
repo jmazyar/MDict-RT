@@ -6,7 +6,7 @@ ready.catch(() => { ready = null; });
 
 // Search keys, as the app's search_key.rs makes them: what Settings › Searching ignores
 // (punctuation, accents, Traditional or Simplified Chinese) is taken out.
-let folding = { punctuation: true, accents: true, chinese: true };
+let folding = { punctuation: true, accents: true, chinese: false };
 // Traditional characters with their simplified forms, read when first needed.
 let simplified = null;
 async function loadSimplified() {
@@ -82,7 +82,7 @@ function lowerBound(index, key) {
 
 async function openLibrary(files, options = folding) {
   const previousFolding = folding;
-  folding = { punctuation: options.punctuation !== false, accents: options.accents !== false, chinese: options.chinese !== false };
+  folding = { punctuation: options.punctuation !== false, accents: options.accents !== false, chinese: options.chinese === true };
   try {
     if (folding.chinese) await loadSimplified();
     return readLibrary(files);
@@ -334,6 +334,21 @@ function spellingDistance(a, b, max) {
 // How many @@@LINK= redirects are followed for one entry, as in the app.
 const MAX_REDIRECTS = 5;
 
+// The number after a headword, as in "bank (1)", "bank [2]", "bank 3" or "bank¹", or null.
+// Matches entry_number in library.rs.
+const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+function entryNumber(rest) {
+  const digits = rest.trim().replace(/^[([]/, "").replace(/[)\]]$/, "").trim();
+  if (!digits || Array.from(digits).length > 3) return null;
+  let number = 0;
+  for (const ch of digits) {
+    const digit = /[0-9]/.test(ch) ? Number(ch) : SUPERSCRIPTS.indexOf(ch);
+    if (digit < 0) return null;
+    number = number * 10 + digit;
+  }
+  return number;
+}
+
 function definition(dictionary, word, seen = new Set(), depth = 0) {
   const key = normalize(word);
   const { archive, index } = dictionary;
@@ -343,7 +358,17 @@ function definition(dictionary, word, seen = new Set(), depth = 0) {
   const same = [];
   for (let i = lowerBound(index, key); i < index.length && folded(index[i].key) === key; i++) same.push(index[i]);
   const exact = same.filter(entry => isExact(entry.key, word));
-  for (const { id } of exact.length ? exact : same) {
+  // The word's numbered entries, such as "bank (1)" and "bank (2)", as in the app.
+  const numbered = [];
+  for (const [from, to] of [[" ", "`"], ["\u00b2", "\u207a"]]) {
+    const end = lowerBound(index, key + to);
+    for (let i = lowerBound(index, key + from); i < end; i++) {
+      const number = entryNumber(folded(index[i].key).slice(key.length));
+      if (number !== null) numbered.push([number, index[i]]);
+    }
+  }
+  numbered.sort((a, b) => a[0] - b[0]);
+  for (const { id } of [...(exact.length ? exact : same), ...numbered.map(([, entry]) => entry)]) {
     if (seen.has(id)) continue;
     seen.add(id);
     const text = archive.text(id);
@@ -393,13 +418,12 @@ const commands = {
   searchKey: normalize,
   // As in the app, a dictionary counts only when the word has a definition there, not just a
   // headword: a redirect to a missing word, or a loop, gives "No entry" and spelling ideas.
-  lookup: word => {
-    const key = normalize(word);
+  // `also`: other words whose entries follow the word's own, such as English base forms.
+  lookup: (word, also = []) => {
     lastLookup = new Map();
     return searched(null).filter(dictionary => {
-      const first = dictionary.index[lowerBound(dictionary.index, key)];
-      if (!first || folded(first.key) !== key) return false;
-      const texts = definition(dictionary, word);
+      const seen = new Set();
+      const texts = [word, ...also.slice(0, 12)].flatMap(each => definition(dictionary, each, seen));
       // Kept for the pages that show them next, so each entry is read once.
       if (texts.length) lastLookup.set(`${dictionary.id}\n${word}`, texts);
       return texts.length > 0;

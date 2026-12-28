@@ -44,6 +44,7 @@ def main():
         ("apple", b"<p id=second>second</p>"), ("\u201cKamehameha the Great.\u201d", b"<p id=king>king</p>"),
         ("caf\u00e9", b"<p id=with-accent>with accent</p>"), ("cafe", b"<p id=no-accent>no accent</p>"),
         ("\u6f22\u5b57", b"<p id=hanzi>hanzi</p>"), ("run", b"<p id=run>run</p>"),
+        ("bank (1)", b"<p id=bank1>river</p>"), ("bank (2)", b"<p id=bank2>money</p>"),
     ], title="Second"))
     # Fonts embedded in a stylesheet often use an application/x-font-* type.
     font = base64.b64encode(next(Path("/usr/share/fonts").rglob("*.ttf")).read_bytes())
@@ -137,12 +138,12 @@ def main():
                 "([from, forward]) => mdictWeb.invoke('browse_words', { from, forward, limit: 5 })", [word, forward])
             king = "\u201cKamehameha the Great.\u201d"
             check("the word index scrolls both ways",
-                  browse("apple", True) == ["cafe", "caf\u00e9", king, "pear", "run"]
-                  and browse("pear", False) == ["apple", "cafe", "caf\u00e9", king]
+                  browse("apple", True) == ["bank (1)", "bank (2)", "cafe", "caf\u00e9", king]
+                  and browse("pear", False) == ["bank (1)", "bank (2)", "cafe", "caf\u00e9", king]
                   and browse("pear", True) == ["run", "\u6f22\u5b57"])
             groups = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('index_groups', { prefix, dictionary: null })", prefix)
             check("the word index has groups",
-                  groups("") == [["a", 1], ["c", 2], ["k", 1], ["p", 1], ["r", 1], ["\u6c49", 1]]
+                  groups("") == [["a", 1], ["b", 2], ["c", 2], ["k", 1], ["p", 1], ["r", 1], ["\u6f22", 1]]
                   and groups("APP") == [["appl", 1]] and groups("apple") == [["apple", 1]])
             suggest = lambda prefix: page.evaluate("prefix => mdictWeb.invoke('suggest_words', { prefix, limit: 5 })", prefix)
             check("punctuation is ignored", suggest("Kameha") == [king] and suggest("cafe") == ["cafe", "caf\u00e9"])
@@ -152,10 +153,19 @@ def main():
             check("an exact spelling opens only its own entry", entry.is_visible("#no-accent") and not entry.is_visible("#with-accent"))
             entry = look_up("CAF\u00c9")
             check("and the accented one its own", entry.is_visible("#with-accent") and not entry.is_visible("#no-accent"))
+            entry = look_up("bank")
+            check("numbered entries are all shown", entry.is_visible("#bank1") and entry.is_visible("#bank2"))
+            # Off by default: Chinese characters and English base forms.
+            page.click("#open-settings")
+            page.check("#settings-chinese-variants")
+            page.check("#settings-base-forms")
+            page.click("text=Save settings")
+            page.wait_for_timeout(2000)
             entry = look_up("\u6c49\u5b57")
             check("Simplified Chinese finds Traditional", entry.is_visible("#hanzi"))
-            look_up("running")
-            check("an English word with no entry opens its base form", page.inner_text(".headword") == "run")
+            entry = look_up("running")
+            check("an English word shows the entries of its base form",
+                  page.inner_text(".headword") == "running" and entry.is_visible("#run"))
             look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")

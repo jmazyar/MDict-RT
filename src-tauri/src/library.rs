@@ -155,6 +155,29 @@ pub struct Library {
     last_lookup: Mutex<(String, Vec<Definition>)>,
 }
 
+/// The number after a headword, as in "bank (1)", "bank [2]", "bank 3" or "bank¹": up to three
+/// digits, in brackets or not.
+fn entry_number(rest: &str) -> Option<u32> {
+    let rest = rest.trim();
+    let rest = rest.strip_prefix(['(', '[']).unwrap_or(rest);
+    let rest = rest.strip_suffix([')', ']']).unwrap_or(rest).trim();
+    if rest.is_empty() || rest.chars().count() > 3 {
+        return None;
+    }
+    rest.chars().try_fold(0, |number, ch| {
+        let digit = match ch {
+            '0'..='9' => ch as u32 - '0' as u32,
+            '⁰' => 0,
+            '¹' => 1,
+            '²' => 2,
+            '³' => 3,
+            '\u{2074}'..='\u{2079}' => ch as u32 - 0x2070,
+            _ => return None,
+        };
+        Some(number * 10 + digit)
+    })
+}
+
 fn normalize_resource(path: &str) -> String {
     let path = path.trim_start_matches(['/', '\\']);
     let mut out = String::with_capacity(path.len());
@@ -217,11 +240,25 @@ impl Dictionary {
             .take_while(|(entry, _)| folded(entry) == key)
             .collect();
         let exact: Vec<u32> = same.iter().filter(|(entry, _)| folding.is_exact(entry, word)).map(|(_, i)| *i).collect();
-        if exact.is_empty() {
-            same.iter().map(|(_, i)| *i).collect()
-        } else {
-            exact
+        let mut found: Vec<u32> = if exact.is_empty() { same.iter().map(|(_, i)| *i).collect() } else { exact };
+        // The word's numbered entries, such as "bank (1)" and "bank (2)", "bank 1" or "bank¹",
+        // in the order of their numbers. Their keys follow the word's: a space, a bracket or a
+        // digit sorts before the letters, and superscript digits after them.
+        let mut numbered: Vec<(u32, u32)> = Vec::new();
+        for (from, to) in [(' ', '`'), ('\u{b2}', '\u{207a}')] {
+            let low = format!("{key}{from}");
+            let high = format!("{key}{to}");
+            let start = self.index.partition_point(|(entry, _)| entry.as_str() < low.as_str());
+            let end = self.index.partition_point(|(entry, _)| entry.as_str() < high.as_str());
+            for (entry, i) in &self.index[start..end.max(start)] {
+                if let Some(number) = folded(entry).get(key.len()..).and_then(entry_number) {
+                    numbered.push((number, *i));
+                }
+            }
         }
+        numbered.sort_unstable();
+        found.extend(numbered.into_iter().map(|(_, i)| i));
+        found
     }
 
     fn definitions(&self, word: &str, folding: Folding, depth: usize, seen: &mut HashSet<u32>) -> Vec<String> {
@@ -656,9 +693,16 @@ impl Library {
     /// Definitions of `word` from every dictionary that contains it. They are kept until the
     /// next lookup, because each entry frame then asks for its own definition again.
     pub fn lookup(&self, word: &str) -> Vec<Match> {
+        self.lookup_with(word, &[])
+    }
+
+    /// Like `lookup`, with the entries of `also` after the word's own in each dictionary, such
+    /// as the English base forms the page found ("run" for "running"). A dictionary that has
+    /// only those counts too.
+    pub fn lookup_with(&self, word: &str, also: &[String]) -> Vec<Match> {
         let found: Vec<Definition> = (0..self.dictionaries.len())
             .filter(|&id| !self.dictionaries[id].hidden.load(Ordering::Relaxed))
-            .filter_map(|id| self.read_definition(id, word))
+            .filter_map(|id| self.read_definition(id, word, also))
             .collect();
         let matches = found.iter().map(|definition| Match { dict_id: definition.dict_id }).collect();
         *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found);
@@ -674,12 +718,17 @@ impl Library {
                 }
             }
         }
-        self.read_definition(id, word)
+        self.read_definition(id, word, &[])
     }
 
-    fn read_definition(&self, id: usize, word: &str) -> Option<Definition> {
+    fn read_definition(&self, id: usize, word: &str, also: &[String]) -> Option<Definition> {
         let dictionary = self.dictionaries.get(id)?;
-        let entries = dictionary.definitions(word, self.folding, 0, &mut HashSet::new());
+        // One set for all the words, so an entry reached from two of them is shown once.
+        let mut seen = HashSet::new();
+        let mut entries = dictionary.definitions(word, self.folding, 0, &mut seen);
+        for other in also {
+            entries.extend(dictionary.definitions(other, self.folding, 0, &mut seen));
+        }
         (!entries.is_empty()).then(|| Definition {
             dict_id: id,
             html: entries.join("<hr class=\"dt-entry-separator\">"),
@@ -794,8 +843,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mdict-rt-folding-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Words" };
-        let entries: [(&str, &[u8]); 6] = [
+        let entries: [(&str, &[u8]); 9] = [
             ("“Kamehameha the Great.”", b"<p>king</p>"),
+            ("bank (2)", b"<p>money</p>"),
+            ("bank (1)", b"<p>river</p>"),
+            ("run", b"<p>to run</p>"),
             ("café", b"<p>with accent</p>"),
             ("cafe", b"<p>no accent</p>"),
             ("ma", b"<p>ma plain</p>"),
@@ -819,8 +871,18 @@ mod tests {
         assert!(html("mà").contains("ma plain") && html("mà").contains("ma rising"));
         assert!(html("汉字").contains("hanzi"));
         let group = |prefix: &str, count: usize| (prefix.to_string(), count);
-        assert_eq!(library.groups("", None), vec![group("c", 2), group("k", 1), group("m", 2), group("汉", 1)]);
-        assert_eq!(library.browse("cafe", true, 10, None), ["café", "“Kamehameha the Great.”", "ma", "má", "漢字"]);
+        assert_eq!(library.groups("", None), vec![group("b", 2), group("c", 2), group("k", 1), group("m", 2), group("r", 1), group("汉", 1)]);
+        assert_eq!(library.browse("cafe", true, 10, None), ["café", "“Kamehameha the Great.”", "ma", "má", "run", "漢字"]);
+        // Numbered entries are all shown, in the order of their numbers.
+        let bank = html("bank");
+        assert!(bank.find("river").unwrap() < bank.find("money").unwrap());
+        assert_eq!(super::entry_number(" (12)"), Some(12));
+        assert_eq!(super::entry_number("²"), Some(2));
+        assert_eq!(super::entry_number(" account"), None);
+        // Other words, such as English base forms, follow the word's own entries.
+        assert!(library.lookup("running").is_empty());
+        assert_eq!(library.lookup_with("running", &["runn".into(), "run".into()]).len(), 1);
+        assert!(library.definition(0, "running").unwrap().html.contains("to run"));
         assert_eq!(library.search_key("“Kamehameha"), "kamehameha");
         assert_eq!(library.similar("cafee", 8), ["cafe", "café"]);
 
