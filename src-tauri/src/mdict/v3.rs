@@ -281,7 +281,7 @@ mod tests {
         let mdd = archive(&mdd_header, "\\声音.wav", &[(3, resource_block)]);
         fs::write(dir.join("example.mdd"), mdd).unwrap();
 
-        let library = Library::load(&dir).unwrap();
+        let library = Library::load(&dir, Default::default()).unwrap();
         let definitions = library.lookup("你好");
         let html = library.definition(definitions[0].dict_id, "你好").map(|definition| definition.html);
         let resource = library.resource(0, "声音.wav");
