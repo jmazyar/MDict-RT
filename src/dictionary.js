@@ -21,6 +21,8 @@
   const statusElement = document.getElementById("dict-status");
   const backButton = document.getElementById("dict-back");
   const forwardButton = document.getElementById("dict-forward");
+  const mobileBack = document.getElementById("mobile-back");
+  const mobileForward = document.getElementById("mobile-forward");
   const chooseFilesButton = document.getElementById("choose-files");
   const libraryControls = document.getElementById("library-controls");
   const settingsLibrary = document.getElementById("settings-library");
@@ -238,6 +240,32 @@
     } else if (reading && change < 0 && position <= 4 && !atEnd) {
       setReadingMode(false);
     }
+  }, { passive: true });
+
+  // A definition too short to scroll, or already at its top, does not scroll, so a swipe
+  // does it instead: down shows the search area, and up hides it when there is nothing to
+  // scroll. Swipes over an entry come from its frame as "swipe" messages.
+  function swiped(direction) {
+    if (!mobile || !currentPage) return;
+    const reading = dictionaryPanel.classList.contains("reading-mode");
+    if (direction > 0 && reading && definitions.scrollTop <= 0) {
+      setReadingMode(false);
+    } else if (direction < 0 && !reading && definitions.scrollHeight <= definitions.clientHeight + 1
+        && !dictionaryPanel.querySelector(".topbar :focus")) {
+      setReadingMode(true);
+    }
+  }
+  let touchStart = null;
+  definitions.addEventListener("touchstart", event => {
+    touchStart = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+  }, { passive: true });
+  definitions.addEventListener("touchmove", event => {
+    if (!touchStart || event.touches.length !== 1) return;
+    const dx = event.touches[0].clientX - touchStart.x;
+    const dy = event.touches[0].clientY - touchStart.y;
+    if (Math.abs(dy) < 40 || Math.abs(dy) < Math.abs(dx) * 1.5) return;
+    touchStart = null;
+    swiped(Math.sign(dy));
   }, { passive: true });
 
   // Like Back from a definition: the keyboard opens with the word selected, ready to type.
@@ -1042,8 +1070,8 @@
   }
 
   function updateHistoryButtons() {
-    backButton.disabled = historyIndex <= 0;
-    forwardButton.disabled = historyIndex >= history.length - 1;
+    backButton.disabled = mobileBack.disabled = historyIndex <= 0;
+    forwardButton.disabled = mobileForward.disabled = historyIndex >= history.length - 1;
   }
 
   function goHistory(delta) {
@@ -1413,6 +1441,8 @@
       definitions.scrollBy({ top: offset + value, behavior: "smooth" });
     } else if (type === "selection" && typeof value === "string") {
       if (value.trim()) selectionChanged(frame, value);
+    } else if (type === "swipe" && (value === 1 || value === -1)) {
+      swiped(value);
     } else if (type === "dismiss-menu") {
       closeSelectionMenu();
     } else if (type === "selection-menu" && typeof value?.text === "string" &&
@@ -1702,6 +1732,8 @@
   });
   backButton.addEventListener("click", () => goHistory(-1));
   forwardButton.addEventListener("click", () => goHistory(1));
+  mobileBack.addEventListener("click", () => goHistory(-1));
+  mobileForward.addEventListener("click", () => goHistory(1));
   // Tapping Word index while it is shown goes back to the first word groups.
   showIndex.addEventListener("click", () => {
     if (dictionaryBody.classList.contains("show-word-index") && groupPath.length && !input.value.trim()) {

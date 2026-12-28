@@ -586,7 +586,8 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   max-width: none;
   max-height: 70dvh;
   margin: 0;
-  padding: 8px 0 calc(12px + env(safe-area-inset-bottom));
+  /* In landscape, the sides keep clear of a camera hole or rounded corners. */
+  padding: 8px env(safe-area-inset-right) calc(12px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
   overflow-y: auto;
   border: 0;
   border-radius: 16px 16px 0 0;
@@ -1026,8 +1027,12 @@ body.mobile-app {
 .mobile-app .placeholder { margin: 28px auto; }
 
 
-.mobile-search-reveal { display: none; }
+.mobile-search-reveal, .mobile-history { display: none; }
 .mobile-app .dictionary.reading-mode .mobile-search-reveal { display: inline-block; }
+.mobile-app .dictionary.reading-mode .mobile-history { display: grid; place-items: center; }
+.mobile-dictionary-nav .mobile-history { width: 36px; padding: 0; color: var(--muted); }
+.mobile-history svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.mobile-history:disabled { opacity: .35; }
 /* Reading on a phone: the search area and status line go away at once, and slide back
    down quickly when shown. Their heights come from setReadingMode in dictionary.js. */
 .mobile-app .dictionary > .topbar { position: relative; z-index: 1; }

@@ -56,6 +56,13 @@
         </div>
         <div class="dict-body">
           <div class="mobile-dictionary-nav">
+            <!-- Back and Forward, while the search area with its own is hidden. -->
+            <button id="mobile-back" class="mobile-history" type="button" aria-label="Back" title="Back" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.5 6 8.5 12l6 6" /></svg>
+            </button>
+            <button id="mobile-forward" class="mobile-history" type="button" aria-label="Forward" title="Forward" disabled>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9.5 6 6 6-6 6" /></svg>
+            </button>
             <button id="show-mobile-search" class="mobile-search-reveal" type="button">Search</button>
             <button id="show-word-index" type="button" aria-pressed="false">Word index</button>
             <button id="show-mobile-definitions" type="button" aria-pressed="true">Definitions</button>

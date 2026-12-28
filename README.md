@@ -136,7 +136,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - Long-press a word for **Look up**, **Copy**, and **Select all**.
 - Tap **Word index** or **Definitions** to switch views, and tap **Dictionaries** to open a list from the bottom of the screen, with the dictionaries that have the word inside their folders. Tap one to go to its definition. Tap a folder to fold it, or the **−**/**+** button at the top to fold or unfold them all; the list stays open.
 - When the app starts, the keyboard opens straight away: type a word while the dictionaries load, and it is looked up when they are ready.
-- A definition opens with the search bar out of the way so you can read. It slides back when you scroll up to the top of the definition and away again when you scroll down. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
+- A definition opens with the search bar out of the way so you can read. It slides back when you scroll up to the top of the definition and away again when you scroll down; on a short definition that does not scroll, swipe down or up instead. While it is hidden, Back and Forward sit next to **Search** and **Word index**. Tap **Search** to bring it back with the keyboard open and the word selected, ready to type a new one, or **Word index** to see the index.
 
 **Back:** the Android back gesture closes the **Dictionaries** list, Settings or About, then goes from a definition to the search bar with the keyboard open, and then leaves the app. On iPhone, swipe from the left edge of the screen for the same steps.
 
