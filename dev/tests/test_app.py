@@ -107,7 +107,15 @@ def main():
         def headword(page):
             return page.inner_text(".headword")
 
+        # On a phone a definition opens with the search area hidden: tap Search first, as
+        # a reader would.
+        def reveal_search(page):
+            if page.is_visible("#show-mobile-search"):
+                page.click("#show-mobile-search")
+                page.wait_for_timeout(300)
+
         def look_up(page, word):
+            reveal_search(page)
             page.fill("#dict-query", word)
             page.press("#dict-query", "Enter")
             page.wait_for_timeout(500)
@@ -345,6 +353,9 @@ def main():
         check("selections are reported for the system menu", page.evaluate("reported").count("word") >= 1
               and "one" in page.evaluate("reported"))
         frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        reveal_search(page)
+        page.click("#show-mobile-definitions")
+        page.evaluate("document.activeElement.blur()")
         page.click("#dict-query")
         check("tapping the search box shows the word index", page.is_visible("#word-index"))
         check("the search box clears the reported selection", page.evaluate("reported.at(-1)") == "")
