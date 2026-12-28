@@ -344,8 +344,8 @@ def main():
         look_up(page, "two")
         page.click("#dict-recent")
         page.locator(".history-pin").nth(1).click()
-        check("a pinned word moves to the top", recent()[0] == "one"
-              and page.get_attribute(".history-pin >> nth=0", "aria-pressed") == "true")
+        check("a pinned word stays in its place, marked", recent()[:2] == ["two", "one"]
+              and page.get_attribute(".history-pin >> nth=1", "aria-pressed") == "true")
         page.click("#history-clear")
         check("Clear all leaves the pinned words", recent() == ["one"] and page.is_disabled("#history-clear"))
         close_history()
@@ -364,7 +364,7 @@ def main():
         check("a saved history comes back at the next start",
               restarted.is_enabled("#dict-back") and restarted.is_disabled("#dict-forward"))
         restarted.click("#dict-recent")
-        check("with its pinned words first", restarted.locator(".history-word").all_inner_texts() == ["three", "two", "one"])
+        check("with its pinned words, after the history", restarted.locator(".history-word").all_inner_texts() == ["two", "one", "three"])
         restarted.click("#history-dialog .primary")
         restarted.click("#dict-back")
         restarted.wait_for_timeout(400)

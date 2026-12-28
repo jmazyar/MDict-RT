@@ -1153,10 +1153,12 @@
       ?? historyDialog.querySelector(".settings-footer .primary")).focus();
   }
 
-  // Pinned words first, then the others looked up, newest first.
+  // The words looked up, newest first, as Back and Forward go through them; pinned words stay
+  // in their place. Pinned words no longer in the history (after a restart without it, or
+  // after many words) come last.
   function renderHistory() {
-    const recent = [...new Set([...history].reverse())].filter(word => !pinned.includes(word));
-    const words = [...pinned, ...recent];
+    const recent = [...new Set([...history].reverse())];
+    const words = [...recent, ...pinned.filter(word => !recent.includes(word))];
     historyList.replaceChildren(...words.map(word => {
       const item = document.createElement("li");
       const open = document.createElement("button");
@@ -1194,7 +1196,7 @@
         else pinned.unshift(word);
         saveHistory();
         renderHistory();
-        // The word moves to or from the pinned ones at the top; the keys follow it.
+        // A word unpinned that is no longer in the history leaves the list.
         focusHistoryRow([...historyList.querySelectorAll(".history-word")].findIndex(row => row.textContent === word), ".history-pin");
       });
       item.append(open, pin, remove);
@@ -1202,7 +1204,7 @@
     }));
     historyEmpty.hidden = words.length > 0;
     // Clear all leaves the pinned words.
-    historyClear.disabled = !recent.length;
+    historyClear.disabled = words.every(word => pinned.includes(word));
   }
 
   // -------------------------------------------------------------- rendering
