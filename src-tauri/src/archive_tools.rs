@@ -241,10 +241,11 @@ pub(crate) fn new_resource_project(
     Ok(())
 }
 
-/// Builds a resource project into `destination`, replacing an earlier build there.
-pub(crate) fn build_resource_project(directory: &Path, destination: &Path) -> Result<PathBuf> {
+/// Builds a project made by the tools into `destination`, in place of the archive an earlier
+/// build left there.
+pub(crate) fn build_project(directory: &Path, destination: &Path) -> Result<PathBuf> {
     let project = open_project(directory.to_path_buf())?;
-    let _ = fs::remove_file(destination.join(format!("{}.mdd", project.settings.name)));
+    let _ = fs::remove_file(destination.join(format!("{}.{}", project.settings.name, project.settings.format)));
     create(CreateRequest {
         source: project.source,
         destination: destination.to_path_buf(),

@@ -156,8 +156,10 @@ pub struct Library {
     folding: Folding,
     dictionaries: Vec<Dictionary>,
     errors: Vec<String>,
-    /// The newest lookup's word and definitions.
-    last_lookup: Mutex<(String, Vec<Definition>)>,
+    /// The newest lookup's word and definitions, with the number it was started as: lookups
+    /// run on several threads, so an older one can finish after a newer one.
+    last_lookup: Mutex<(usize, String, Vec<Definition>)>,
+    lookups: AtomicUsize,
 }
 
 /// The entries of a sorted list whose key is `key`.
@@ -499,6 +501,7 @@ impl Library {
             dictionaries,
             errors,
             last_lookup: Mutex::default(),
+            lookups: AtomicUsize::new(0),
         }
     }
 
@@ -639,7 +642,8 @@ impl Library {
                     if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry.as_str()) {
                         continue;
                     }
-                    found.insert(entry.as_str(), dictionary.mdx.keys[*i as usize].text.trim());
+                    // The first spelling found is kept, as in `suggest`.
+                    found.entry(entry.as_str()).or_insert(dictionary.mdx.keys[*i as usize].text.trim());
                     if found.len() > keep {
                         found.pop_last();
                     }
@@ -803,20 +807,24 @@ impl Library {
     /// as the English base forms the page found ("run" for "running"). A dictionary that has
     /// only those counts too.
     pub fn lookup_with(&self, word: &str, also: &[String]) -> Vec<Match> {
+        let started = self.lookups.fetch_add(1, Ordering::Relaxed) + 1;
         let found: Vec<Definition> = (0..self.dictionaries.len())
             .filter(|&id| !self.dictionaries[id].hidden.load(Ordering::Relaxed))
             .filter_map(|id| self.read_definition(id, word, also))
             .collect();
         let matches = found.iter().map(|definition| Match { dict_id: definition.dict_id }).collect();
-        *self.last_lookup.lock().unwrap_or_else(|e| e.into_inner()) = (word.to_string(), found);
+        let mut last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
+        if started > last.0 {
+            *last = (started, word.to_string(), found);
+        }
         matches
     }
 
     pub fn definition(&self, id: usize, word: &str) -> Option<Definition> {
         {
             let last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-            if last.0 == word {
-                if let Some(found) = last.1.iter().find(|definition| definition.dict_id == id) {
+            if last.1 == word {
+                if let Some(found) = last.2.iter().find(|definition| definition.dict_id == id) {
                     return Some(found.clone());
                 }
             }

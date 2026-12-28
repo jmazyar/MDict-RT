@@ -21,7 +21,13 @@
   const soundsStatus = document.getElementById("online-sounds-status");
   const soundsDownload = document.getElementById("online-sounds-download");
   const soundsCancel = document.getElementById("online-sounds-cancel");
+  // A copy of the dictionary whose sound links point to the downloaded sounds, for any MDict app.
+  const soundsCopy = document.getElementById("online-sounds-copy");
+  const soundsWriteCopy = document.getElementById("online-sounds-write-copy");
+  const soundsCopyStatus = document.getElementById("online-sounds-copy-status");
   let soundsSource = "";
+  // Sound buttons whose script builds the address: a changed copy cannot change those.
+  let scriptButtons = 0;
   let downloading = false;
   // Set by Cancel while the sound finder runs, before the download itself starts.
   let findingCancelled = false;
@@ -31,6 +37,16 @@
   function setSoundsStatus(message, error = false) {
     soundsStatus.textContent = message;
     soundsStatus.classList.toggle("error", error);
+  }
+
+  function setCopyStatus(message, error = false) {
+    soundsCopyStatus.textContent = message;
+    soundsCopyStatus.classList.toggle("error", error);
+  }
+
+  function resetCopy(downloaded) {
+    soundsCopy.hidden = !downloaded;
+    setCopyStatus("");
   }
 
   const ADD_FILES = "save the files in the dictionary's .mdd: extract the dictionary and its .mdd, put the files in the " +
@@ -65,12 +81,13 @@
     soundsSource = source;
     online.hidden = sounds.hidden = links.hidden = true;
     setSoundsStatus("");
+    resetCopy(false);
     if (!/\.mdx$/i.test(source)) return;
     const checking = "Checking the dictionary for online content…";
     showStatus(extract, checking);
     let scan;
     try {
-      scan = await invoke("scan_online_sounds", { source });
+      scan = await invoke("scan_online_sounds", { source, destination: extract.elements.destination.value || null });
     } catch {
       return;
     } finally {
@@ -89,11 +106,13 @@
     ].filter(Boolean).join(" and ");
     soundsSummary.textContent =
       `This dictionary has ${what} that play${scan.sounds + scan.buttons === 1 ? "s" : ""} from ${servers}. ` +
-      "Download them once to hear them offline: they are saved as an extra .mdd file beside the dictionary. " +
+      "Download them once to hear them offline: they are saved as an extra .mdd file in the work folder, to put next to the dictionary. " +
       "Downloading connects to that website. For personal use only.";
+    scriptButtons = scan.buttons;
     if (scan.downloaded) {
       setSoundsStatus(`Already downloaded to ${scan.downloaded}. Download again to add any that are missing.`);
     }
+    resetCopy(Boolean(scan.downloaded));
     sounds.hidden = false;
   }
 
@@ -112,7 +131,8 @@
         : `${done.toLocaleString()} of ${total.toLocaleString()} sounds` + (failed ? ` (${failed.toLocaleString()} failed)` : ""));
     };
     downloading = true;
-    soundsDownload.disabled = true;
+    soundsDownload.disabled = soundsWriteCopy.disabled = true;
+    resetCopy(false);
     soundsCancel.hidden = false;
     soundsProgress.hidden = false;
     soundsProgress.removeAttribute("value");
@@ -134,21 +154,49 @@
       const notes = [];
       if (unchecked) notes.push(`the sound buttons were left out: ${unchecked.replace(/\.$/, "")}`);
       if (result.missing) notes.push(`${result.missing.toLocaleString()} are no longer on the server (listed in missing.txt in the work folder)`);
+      if (result.renamed) notes.push(`${result.renamed.toLocaleString()} play only from a changed copy of the dictionary, as their web address cannot be a file name`);
       if (result.failed) notes.push(`${result.failed.toLocaleString()} could not be downloaded now; download again to retry them`);
       setSoundsStatus(`${result.saved.toLocaleString()} sounds saved to ${result.path}.` +
         (notes.length ? ` ${notes.join("; ")}.` : "") +
-        (result.beside_dictionary ? "" : " The dictionary's folder could not be written: move this file next to the dictionary."));
-      if (result.beside_dictionary) window.mdictReloadLibrary?.(soundsSource);
+        " To hear them in MDict-RT, put this file next to the dictionary.");
+      resetCopy(true);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       setSoundsStatus(unchecked ? `${message} The sound buttons were left out: ${unchecked}` : message, true);
     } finally {
       downloading = false;
-      soundsDownload.disabled = false;
+      soundsDownload.disabled = soundsWriteCopy.disabled = false;
       // A file chosen meanwhile is checked now.
       if (extract.elements.source.value !== soundsSource) checkOnlineSounds(extract.elements.source.value);
       soundsCancel.hidden = true;
       soundsProgress.hidden = true;
+    }
+  });
+
+  soundsWriteCopy.addEventListener("click", async () => {
+    const destination = extract.elements.destination.value;
+    if (!destination) {
+      setCopyStatus("Choose a work folder first: the copy is written there.", true);
+      return;
+    }
+    const source = soundsSource;
+    soundsWriteCopy.disabled = soundsDownload.disabled = true;
+    setCopyStatus("Writing the changed copy…");
+    try {
+      const copy = await invoke("write_changed_copy", { source, destination });
+      if (source !== soundsSource) return;
+      const count = (number, one, many) => `${number.toLocaleString()} ${number === 1 ? one : many}`;
+      const notes = [];
+      if (copy.left) notes.push(`${count(copy.left, "sound address is", "sound addresses are")} not in the sounds file and stayed as ${copy.left === 1 ? "it was" : "they were"}`);
+      if (scriptButtons) notes.push("sound buttons whose script builds the address still play only in MDict-RT");
+      setCopyStatus(`Saved to ${copy.path}: ${count(copy.links, "sound link", "sound links")} in ` +
+        `${count(copy.entries, "entry", "entries")} now point to the sounds file.` +
+        (notes.length ? ` ${notes.join("; ")}.` : "") +
+        " To use it in any MDict app, put it in place of the dictionary's .mdx (keep the original somewhere safe), with the sounds file next to it.");
+    } catch (error) {
+      setCopyStatus(error instanceof Error ? error.message : String(error), true);
+    } finally {
+      soundsWriteCopy.disabled = soundsDownload.disabled = false;
     }
   });
 
@@ -395,6 +443,10 @@
           const field = type === "folder" ? "destination" : type === "icon" ? "icon" : "source";
           form.elements[field].value = path;
           if (form === extract && field === "source" && !downloading) checkOnlineSounds(path);
+          // The sounds downloaded into the work folder are looked for again.
+          if (form === extract && field === "destination" && !downloading && extract.elements.source.value) {
+            checkOnlineSounds(extract.elements.source.value);
+          }
           if (form === extract && field === "source" && !shrinking) checkSounds(path);
         } catch (error) {
           showStatus(form, String(error), true);

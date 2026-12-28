@@ -2,7 +2,7 @@
 //! again as MP3 at a lower bitrate, keeping stereo sounds stereo and mono ones mono, and a
 //! new `.mdd` is built in the work folder. The dictionary's own file is never changed.
 
-use crate::archive_tools::{build_resource_project, extract, valid_component};
+use crate::archive_tools::{build_project, extract, valid_component};
 use crate::mdict::MdictFile;
 use mp3lame_encoder::{Bitrate, Builder, FlushNoGap, InterleavedPcm, Mode, MonoPcm, Quality};
 use serde::Serialize;
@@ -176,7 +176,7 @@ fn shrink_archive(source: &Path, work: &Path, rate: Bitrate, progress: &Channel<
     }
 
     let _ = progress.send(Progress { stage: "building", done: total, total });
-    let built = build_resource_project(&project, work).map_err(|error| error.to_string())?;
+    let built = build_project(&project, work).map_err(|error| error.to_string())?;
     // The extracted files are only needed to build it.
     let _ = fs::remove_dir_all(&project);
     let size = |path: &Path| fs::metadata(path).map(|data| data.len()).unwrap_or(0);

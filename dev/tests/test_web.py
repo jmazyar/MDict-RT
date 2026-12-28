@@ -19,7 +19,8 @@ ENTRY = b"""<link rel=stylesheet href=s.css><script src="lib.js"></script>
 <span id=enlarge onclick="big()">Enlarge</span><div id=box></div>
 <img id=missing src="img/a.png" onerror="this.title='failed'">
 <form><b id=inform>form text</b></form><details id=details><summary>S</summary>x</details>
-<a id=link href="entry://pear">pear</a><script>window.inline = 1</script>"""
+<a id=link href="entry://pear">pear</a><script>window.inline = 1</script>
+<div onclick="event.stopPropagation()"><a id=stopped href="entry://pear">stopped</a></div>"""
 SCRIPT = (b"function toggle(){var m=document.getElementById('part');m.style.display=m.style.display=='none'?'block':'none'}"
           b"function big(){document.getElementById('box').innerHTML='<img id=large src=\"img/a.png\">'}")
 
@@ -126,6 +127,11 @@ def main():
             entry.click("#link")
             page.wait_for_timeout(1000)
             check("entry links look up the word", page.inner_text(".headword") == "pear")
+            entry = look_up()
+            entry.click("#stopped")
+            page.wait_for_timeout(1000)
+            # Some dictionaries stop clicks inside a part they open, as for an example's sound.
+            check("a link whose click the entry stops still opens", page.inner_text(".headword") == "pear")
             page.fill("#dict-query", "aple")
             page.press("#dict-query", "Enter")
             page.wait_for_timeout(1200)

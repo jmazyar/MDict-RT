@@ -254,14 +254,6 @@
     showDefinitions.setAttribute("aria-pressed", String(!visible));
   }
 
-  // Dictionary Tools added a file beside a dictionary, such as downloaded sounds: reload
-  // only when that dictionary is open.
-  window.mdictReloadLibrary = dictionaryPath => {
-    const path = String(dictionaryPath).replaceAll("\\", "/").toLowerCase();
-    const open = library?.dictionaries.some(d => path.endsWith(d.file.replaceAll("\\", "/").toLowerCase()));
-    if (open && currentSource) openLibrary(currentSource);
-  };
-
   // Called by the Android back gesture and the iOS left-edge swipe.
   // Returning false leaves the app on Android and does nothing on iOS.
   window.mdictBack = () => {
@@ -436,6 +428,10 @@
         );
       } else if (showingAbout) {
         showAbout();
+      } else if (openWord && history.length) {
+        // The library opened again, as after a change in Settings: the word shown stays,
+        // and so does the history, with any words after it.
+        lookup(openWord, { record: false, keepInput: true });
       } else if (input.value.trim()) {
         lookup(input.value.trim());
       } else {
@@ -1844,6 +1840,7 @@
       return;
     }
     const indexChanged = INDEX_OPTIONS.some(option => next[option] !== appearance[option]);
+    const anywhereChanged = next.search_anywhere !== appearance.search_anywhere;
     applyAppearance(next);
     // The word index is made again with the new options; that also applies the saved order
     // and hidden dictionaries.
@@ -1851,6 +1848,7 @@
       openLibrary(currentSource);
       return;
     }
+    if (anywhereChanged) updateSuggestions();
     const opened = library;
     if (!folder || !opened || currentFolder !== folder) return;
     const hiddenChanged = hidden.length !== hiddenFiles.size || hidden.some(file => !hiddenFiles.has(file));

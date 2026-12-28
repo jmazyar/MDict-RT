@@ -12,13 +12,14 @@
 //! The same scan reports the entries' other web addresses (pages, pictures, styles, scripts),
 //! which do nothing offline, so Dictionary Tools can suggest how to fix them.
 
-use crate::archive_tools::{build_resource_project, new_resource_project, valid_component};
+use crate::archive_tools::{build_project, extract, new_resource_project, valid_component};
 use crate::library::find_resource_files;
 use crate::mdict::MdictFile;
 use crate::protocol::percent_decode;
 use regex::Regex;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -64,6 +65,22 @@ struct Sound {
     key: String,
     /// Addresses to try in order, when one does not have the sound.
     urls: Vec<String>,
+}
+
+impl Sound {
+    /// Where the sound is kept under `online/` in the sounds `.mdd`: at its key, where
+    /// MDict-RT's entry page looks for an online sound; or, when the server's name cannot be
+    /// a folder on every system (such as "aux.example.org" or "example.com."), under
+    /// `_<server>`, which a server name never starts with. The changed copy of the dictionary
+    /// links to that file (`changed_copy`).
+    fn file(&self) -> String {
+        let (server, path) = self.key.split_once('/').unwrap_or((&self.key, ""));
+        if valid_component(server) {
+            self.key.clone()
+        } else {
+            format!("_{}/{path}", server.trim_end_matches('.'))
+        }
+    }
 }
 
 fn literal_urls() -> &'static Regex {
@@ -342,7 +359,8 @@ pub async fn prepare_sound_finder(source: PathBuf) -> Result<Vec<String>, String
     .map_err(|error| error.to_string())?
 }
 
-/// Where the sounds go: the numbered `.mdd` made by an earlier download, or the next free number.
+/// The name for the sounds `.mdd`, as it goes beside the dictionary: that of the sounds file
+/// already there, or the next free number, such as `Sample.1.mdd`.
 fn sounds_file(source: &Path) -> Result<PathBuf, String> {
     let dir = source.parent().unwrap_or(Path::new("."));
     let stem = source.file_stem().and_then(|stem| stem.to_str()).ok_or("Invalid dictionary filename.")?;
@@ -359,6 +377,25 @@ fn sounds_file(source: &Path) -> Result<PathBuf, String> {
     Ok(dir.join(format!("{stem}.{}.mdd", last + 1)))
 }
 
+/// The sounds `.mdd` a download made for the dictionary: in its sounds project in the work
+/// folder, or beside the dictionary, where the user may have put it.
+fn downloaded_sounds(source: &Path, destination: Option<&Path>) -> Option<PathBuf> {
+    let is_sounds = |path: &Path| path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mdd"))
+        && MdictFile::open(path, true).is_ok_and(|file| file.attribute(MARKER).is_some());
+    let stem = source.file_stem()?.to_str()?;
+    if let Some(destination) = destination {
+        let project = project_folder(destination, stem, source);
+        if let Ok(files) = fs::read_dir(&project) {
+            let mut found: Vec<PathBuf> = files.flatten().map(|file| file.path()).filter(|path| is_sounds(path)).collect();
+            found.sort();
+            if let Some(path) = found.into_iter().next() {
+                return Some(path);
+            }
+        }
+    }
+    sounds_file(source).ok().filter(|path| path.is_file() && is_sounds(path))
+}
+
 #[derive(Serialize)]
 pub struct Scan {
     /// Sounds written in the entries.
@@ -368,14 +405,14 @@ pub struct Scan {
     script_servers: Vec<String>,
     /// Servers with the number of sounds on each, most first.
     servers: Vec<(String, usize)>,
-    /// The `.mdd` an earlier download made, if any.
+    /// The `.mdd` an earlier download made, if any (`downloaded_sounds`).
     downloaded: Option<PathBuf>,
     /// Other web addresses in the entries, by kind and server.
     links: Vec<Link>,
 }
 
 #[tauri::command]
-pub async fn scan_online_sounds(source: PathBuf) -> Result<Scan, String> {
+pub async fn scan_online_sounds(source: PathBuf, destination: Option<PathBuf>) -> Result<Scan, String> {
     tauri::async_runtime::spawn_blocking(move || -> Result<Scan, String> {
         let Found { sounds, links, buttons, servers: script_servers, .. } = find(&source)?;
         let mut servers = BTreeMap::new();
@@ -385,7 +422,7 @@ pub async fn scan_online_sounds(source: PathBuf) -> Result<Scan, String> {
         let mut servers: Vec<_> = servers.into_iter().collect();
         servers.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let downloaded = if sounds.is_empty() && buttons.is_empty() { None } else {
-            sounds_file(&source).ok().filter(|path| path.is_file())
+            downloaded_sounds(&source, destination.as_deref())
         };
         Ok(Scan { sounds: sounds.len(), buttons: buttons.len(), script_servers, servers, downloaded, links })
     })
@@ -403,14 +440,17 @@ pub struct Progress {
 
 #[derive(Serialize)]
 pub struct Downloaded {
-    /// The built `.mdd`: beside the dictionary, or in the project folder when that failed.
+    /// The built `.mdd`, in the sounds project in the work folder: the tools never write
+    /// into the dictionary's folder.
     path: PathBuf,
-    beside_dictionary: bool,
     saved: usize,
     /// Sounds the server does not have.
     missing: usize,
     /// Sounds that could not be downloaded this time; downloading again retries them.
     failed: usize,
+    /// Sounds kept under another folder (`Sound::file`), which only a changed copy of the
+    /// dictionary plays.
+    renamed: usize,
 }
 
 #[tauri::command]
@@ -449,14 +489,39 @@ struct Tally {
     last_missing: String,
 }
 
+/// The note in a sounds project that names the dictionary it is for.
+const OWNER: &str = "dictionary.txt";
+
+fn dictionary_note(source: &Path) -> String {
+    source.to_string_lossy().into_owned()
+}
+
+/// The sounds project of a dictionary in `destination`: `<stem>-sounds`, unless that one was
+/// made for another dictionary with the same filename, which then keeps its own.
+fn project_folder(destination: &Path, stem: &str, source: &Path) -> PathBuf {
+    let folder = destination.join(format!("{stem}-sounds"));
+    let owner = dictionary_note(source);
+    // A project made before the note was kept counts as this dictionary's.
+    let theirs = folder.join("project.json").is_file()
+        && fs::read_to_string(folder.join(OWNER)).is_ok_and(|note| note.trim() != owner);
+    if !theirs {
+        return folder;
+    }
+    let hash = owner.bytes().fold(0x811c_9dc5u32, |hash, byte| (hash ^ u32::from(byte)).wrapping_mul(0x0100_0193));
+    destination.join(format!("{stem}-{hash:08x}-sounds"))
+}
+
 /// `found`: the addresses the sound finder recorded for the dictionary's sound buttons.
 async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, progress: Channel<Progress>) -> Result<Downloaded, String> {
     let stem = source.file_stem().and_then(|stem| stem.to_str()).filter(|stem| valid_component(stem))
         .ok_or("The dictionary filename cannot be used.")?.to_string();
+    let project = project_folder(&destination, &stem, &source);
+    let owner = dictionary_note(&source);
     let dictionary = source;
     let prepared = PREPARED.lock().unwrap_or_else(|e| e.into_inner()).take()
         .and_then(|(path, sounds)| (path == dictionary).then_some(sounds));
-    let (written, target) = tauri::async_runtime::spawn_blocking(move || {
+    // The sounds file is named as it goes beside the dictionary.
+    let (written, named) = tauri::async_runtime::spawn_blocking(move || {
         let written = match prepared {
             Some(sounds) => sounds,
             None => find(&dictionary)?.sounds,
@@ -473,8 +538,7 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
     if sounds.is_empty() {
         return Err("This dictionary has no online sounds.".into());
     }
-    let name = target.file_stem().and_then(|name| name.to_str()).ok_or("Invalid sounds filename.")?.to_string();
-    let project = destination.join(format!("{stem}-sounds"));
+    let name = named.file_stem().and_then(|name| name.to_str()).ok_or("Invalid sounds filename.")?.to_string();
     if !project.join("project.json").is_file() {
         let headers = BTreeMap::from([(MARKER.to_string(), "Yes".to_string())]);
         new_resource_project(
@@ -484,10 +548,12 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
             vec!["Downloaded online sounds. Download again from Dictionary Tools to add any that are missing.".into()],
         ).map_err(|error| error.to_string())?;
     }
+    fs::write(project.join(OWNER), owner).map_err(|error| error.to_string())?;
     let online = project.join("resources").join("online");
     let client = http_client()?;
 
     let total = sounds.len();
+    let renamed = sounds.iter().filter(|sound| sound.file() != sound.key).count();
     let sounds = Arc::new(sounds);
     let next = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
@@ -506,7 +572,7 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
                 }
                 let index = next.fetch_add(1, Ordering::SeqCst);
                 let Some(sound) = sounds.get(index) else { break };
-                let path = sound.key.split('/').fold(online.clone(), |path, part| path.join(part));
+                let path = sound.file().split('/').fold(online.clone(), |path, part| path.join(part));
                 let outcome = if fs::metadata(&path).is_ok_and(|data| data.len() > 0) {
                     Outcome::Saved
                 } else {
@@ -572,29 +638,161 @@ async fn download(source: PathBuf, destination: PathBuf, found: Vec<String>, pro
     let _ = progress.send(Progress { done: total, total, failed: tally.failed, building: true });
     let built = tauri::async_runtime::spawn_blocking({
         let project = project.clone();
-        move || build_resource_project(&project, &project).map_err(|error| error.to_string())
+        move || build_project(&project, &project).map_err(|error| error.to_string())
     })
     .await
     .map_err(|error| error.to_string())??;
-    // Beside the dictionary it is loaded with it. When that folder cannot be written, the
-    // file stays in the project folder to be copied there.
-    let beside_dictionary = fs::rename(&built, &target).is_ok() || match fs::copy(&built, &target) {
-        Ok(_) => {
-            let _ = fs::remove_file(&built);
-            true
-        }
-        Err(_) => {
-            let _ = fs::remove_file(&target);
-            false
-        }
-    };
     Ok(Downloaded {
-        path: if beside_dictionary { target } else { built },
-        beside_dictionary,
+        path: built,
         saved: tally.saved,
+        renamed,
         missing: tally.missing.len(),
         failed: tally.failed,
     })
+}
+
+/// A copy of the dictionary whose sound addresses point at the downloaded sounds, which any
+/// MDict app plays: the sounds `.mdd` beside the dictionary holds them under `online/`.
+#[derive(Serialize)]
+pub struct ChangedCopy {
+    path: PathBuf,
+    /// Addresses changed, and the entries that had them.
+    links: usize,
+    entries: usize,
+    /// Online sound addresses left as they were, as the sounds file does not have them.
+    left: usize,
+}
+
+#[tauri::command]
+pub async fn write_changed_copy(source: PathBuf, destination: PathBuf) -> Result<ChangedCopy, String> {
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("Sounds are being downloaded. Wait until that is done.".into());
+    }
+    let result = tauri::async_runtime::spawn_blocking(move || changed_copy(&source, &destination))
+        .await
+        .map_err(|error| error.to_string());
+    BUSY.store(false, Ordering::SeqCst);
+    result?
+}
+
+fn changed_copy(source: &Path, destination: &Path) -> Result<ChangedCopy, String> {
+    let stem = source.file_stem().and_then(|stem| stem.to_str()).filter(|stem| valid_component(stem))
+        .ok_or("The dictionary filename cannot be used.")?;
+    let sounds = downloaded_sounds(source, Some(destination))
+        .ok_or("Download the sounds into this work folder first: the changed copy links to the sounds file.")?;
+    // The files the sounds file has under online/, as `Sound::file` names them.
+    let saved: HashSet<String> = MdictFile::open(&sounds, true)?.keys.iter()
+        .filter_map(|key| {
+            let name = key.text.trim_start_matches(['\\', '/']).replace('\\', "/").to_lowercase();
+            name.strip_prefix("online/").map(str::to_string)
+        })
+        .collect();
+    if saved.is_empty() {
+        return Err("The sounds file has no downloaded sounds.".into());
+    }
+    // Beside the sounds file in the dictionary's sounds project, so both are in one folder.
+    let project = project_folder(destination, stem, source);
+    fs::create_dir_all(&project).map_err(|error| error.to_string())?;
+    // The dictionary's text is extracted there while the copy is made.
+    let extracted = project.join(format!("{stem}-mdx"));
+    let _ = fs::remove_dir_all(&extracted);
+    let result = rewrite_dictionary(source, &project, &saved);
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&extracted);
+    }
+    result
+}
+
+fn rewrite_dictionary(source: &Path, work: &Path, saved: &HashSet<String>) -> Result<ChangedCopy, String> {
+    let message = |error: Box<dyn std::error::Error>| error.to_string();
+    let (project, damaged) = extract(source, work).map_err(message)?;
+    // The copy would quietly leave those entries out.
+    if damaged > 0 {
+        return Err(format!(
+            "{damaged} entr{} in this dictionary could not be read, so a changed copy would leave {} out. Repair it first.",
+            if damaged == 1 { "y" } else { "ies" },
+            if damaged == 1 { "it" } else { "them" },
+        ));
+    }
+    let entries_path = project.join("entries.txt");
+    let changed_path = project.join("entries.changed.txt");
+    let (mut links, mut entries, mut left) = (0, 0, 0);
+    {
+        let io = |error: std::io::Error| error.to_string();
+        let mut reader = BufReader::new(fs::File::open(&entries_path).map_err(io)?);
+        let mut writer = BufWriter::new(fs::File::create_new(&changed_path).map_err(io)?);
+        let mut line = Vec::new();
+        // Each entry is a headword line, its definition, and a line with </>.
+        let (mut headword, mut entry_changed) = (true, false);
+        loop {
+            line.clear();
+            if reader.read_until(b'\n', &mut line).map_err(io)? == 0 {
+                break;
+            }
+            let text = std::str::from_utf8(&line).map_err(|_| "The extracted text is not valid UTF-8.")?;
+            if headword {
+                headword = false;
+                writer.write_all(&line).map_err(io)?;
+            } else if text.trim() == "</>" {
+                headword = true;
+                entries += usize::from(entry_changed);
+                entry_changed = false;
+                writer.write_all(&line).map_err(io)?;
+            } else {
+                let (changed, count, kept) = local_links(text, saved);
+                links += count;
+                left += kept;
+                entry_changed |= count > 0;
+                writer.write_all(changed.as_bytes()).map_err(io)?;
+            }
+        }
+        writer.flush().map_err(io)?;
+    }
+    if links == 0 {
+        return Err("None of the sound addresses in the entries are in the sounds file, so the copy would be the same.".into());
+    }
+    fs::rename(&changed_path, &entries_path).map_err(|error| error.to_string())?;
+    let built = build_project(&project, work).map_err(message)?;
+    // The extracted text is only needed to build it.
+    let _ = fs::remove_dir_all(&project);
+    Ok(ChangedCopy { path: built, links, entries, left })
+}
+
+/// One line of an entry with its online sound addresses that the sounds file has pointed at
+/// that file: a link (`sound://http://…`, or `<a href>`) becomes `sound://online/<file>`, and an
+/// address elsewhere, such as an `<audio src>` or a script, becomes `online/<file>`. Every MDict
+/// app plays those from the dictionary's `.mdd` files. Gives the line, the addresses changed, and
+/// the online sound addresses left as they were.
+fn local_links(line: &str, saved: &HashSet<String>) -> (String, usize, usize) {
+    if !line.contains("://") {
+        return (line.to_string(), 0, 0);
+    }
+    let mut out = String::with_capacity(line.len());
+    let (mut last, mut changed, mut left) = (0, 0, 0);
+    for found in literal_urls().captures_iter(line) {
+        let whole = found.get(0).unwrap();
+        let Some(sound) = literal(whole.as_str(), &found[1], &found[2]) else { continue };
+        let file = sound.file();
+        if !saved.contains(&file.to_lowercase()) {
+            left += 1;
+            continue;
+        }
+        let before = &line[..whole.start()];
+        let prefixed = before.len().checked_sub(8).and_then(|start| before.get(start..))
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sound://"));
+        let start = if prefixed { whole.start() - 8 } else { whole.start() };
+        let link = prefixed || link_kind(before) == "page";
+        // The path as the address writes it, after the folder the server's sounds are in.
+        let folder = file.split('/').next().unwrap_or_default();
+        out.push_str(&line[last..start]);
+        out.push_str(if link { "sound://online/" } else { "online/" });
+        out.push_str(folder);
+        out.push_str(&found[2]);
+        last = whole.end();
+        changed += 1;
+    }
+    out.push_str(&line[last..]);
+    (out, changed, left)
 }
 
 enum Fetch {
@@ -690,7 +888,24 @@ mod tests {
         assert!(script_sound("https://sounds.example.com/page.html").is_none());
         assert!(script_sound("see https://sounds.example.com/a.mp3").is_none());
         assert!(script_sound("https://sounds.example.com/../a.mp3").is_none());
+        // A server name that cannot be a folder keeps its address as the key, and the sound
+        // is kept under another folder.
+        let renamed = script_sound("http://aux.example.org/a.mp3").unwrap();
+        assert_eq!((renamed.key.as_str(), renamed.file().as_str()), ("aux.example.org/a.mp3", "_aux.example.org/a.mp3"));
+        assert_eq!(script_sound("http://Example.com./a.mp3").unwrap().file(), "_example.com/a.mp3");
+        assert_eq!(script_sound("http://com10.example.net/a.mp3").unwrap().file(), "com10.example.net/a.mp3");
         assert_eq!(decode_attribute("x.v(this,&#39;a&amp;b&#39;)"), "x.v(this,'a&b')");
+    }
+
+    #[test]
+    fn points_sound_addresses_at_the_downloaded_files() {
+        let saved: HashSet<String> = ["example.com/a b/hello.mp3", "example.com/w.mp3", "_aux.example.org/x.mp3"]
+            .into_iter().map(String::from).collect();
+        let line = r#"<a href="sound://http://Example.com/a%20b/hello.MP3">1</a> <a href="https://example.com/w.mp3">2</a> <audio src="http://example.com/w.mp3"></audio> <a href="sound://http://aux.example.org/x.mp3">3</a> <a href="sound://http://example.com/gone.mp3">4</a> <a href="https://example.com/page.html">5</a>"#;
+        let (changed, count, left) = local_links(line, &saved);
+        assert_eq!(changed, r#"<a href="sound://online/example.com/a%20b/hello.MP3">1</a> <a href="sound://online/example.com/w.mp3">2</a> <audio src="online/example.com/w.mp3"></audio> <a href="sound://online/_aux.example.org/x.mp3">3</a> <a href="sound://http://example.com/gone.mp3">4</a> <a href="https://example.com/page.html">5</a>"#);
+        assert_eq!((count, left), (4, 1));
+        assert_eq!(local_links("no address\n", &saved), ("no address\n".to_string(), 0, 0));
     }
 
     #[test]
@@ -740,6 +955,32 @@ mod tests {
         let page = String::from_utf8(finder_page(&["a='</script><script>b()'".into()])).unwrap();
         assert!(!page.contains("</script><script>b()"));
         assert_eq!(sounds_file(&dir.join("Sample.mdx")).unwrap(), dir.join("Sample.1.mdd"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn writes_a_changed_copy_that_links_to_the_sounds() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-changed-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("work")).unwrap();
+        let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Sample" };
+        fs::write(dir.join("Sample.mdx"), build(&[
+            ("hello", &br#"<a href="sound://http://example.com/hello.mp3">hear</a>"#[..]),
+            ("plain", &b"<p>no sound</p>"[..]),
+        ], &options)).unwrap();
+        let saved: HashSet<String> = ["example.com/hello.mp3".to_string()].into();
+        let copy = rewrite_dictionary(&dir.join("Sample.mdx"), &dir.join("work"), &saved).unwrap();
+        assert_eq!((copy.links, copy.entries, copy.left), (1, 1, 0));
+        assert_eq!(copy.path, dir.join("work").join("Sample.mdx"));
+        let changed = MdictFile::open(&copy.path, false).unwrap();
+        let text: Vec<String> = (0..changed.keys.len()).map(|index| changed.record_text(index).unwrap()).collect();
+        assert!(text.iter().any(|entry| entry.contains(r#"<a href="sound://online/example.com/hello.mp3">hear</a>"#)));
+        assert!(text.iter().any(|entry| entry.contains("<p>no sound</p>")));
+        // Only the built copy is left in the work folder.
+        assert!(!dir.join("work").join("Sample-mdx").exists());
+        // Nothing to change gives no copy.
+        fs::remove_file(&copy.path).unwrap();
+        assert!(rewrite_dictionary(&dir.join("Sample.mdx"), &dir.join("work"), &HashSet::new()).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }

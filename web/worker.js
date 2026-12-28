@@ -81,10 +81,13 @@ function starting(list, prefix) {
 }
 
 async function openLibrary(files, options = folding) {
+  const next = { punctuation: options.punctuation !== false, accents: options.accents !== false, chinese: options.chinese === true };
+  if (next.chinese) await loadSimplified();
+  // Set only now: requests answered while the table downloads still read the open library
+  // with its own settings.
   const previousFolding = folding;
-  folding = { punctuation: options.punctuation !== false, accents: options.accents !== false, chinese: options.chinese === true };
+  folding = next;
   try {
-    if (folding.chinese) await loadSimplified();
     return readLibrary(files);
   } catch (error) {
     folding = previousFolding;
@@ -455,7 +458,15 @@ function definition(dictionary, word, seen = new Set(), depth = 0) {
   for (const { id } of matching(dictionary, word)) {
     if (seen.has(id)) continue;
     seen.add(id);
-    const text = archive.text(id);
+    let text;
+    try {
+      text = archive.text(id);
+    } catch (error) {
+      // As in the app: the other entries and dictionaries are still shown.
+      const message = String(error).replace(/[&<>"]/g, ch => `&#${ch.charCodeAt(0)};`);
+      definitions.push(`<p><em>Could not read this entry: ${message}</em></p>`);
+      continue;
+    }
     const redirect = text.trimStart().match(/^@@@LINK=([^\r\n]+)/);
     if (!redirect) definitions.push(text);
     else if (depth < MAX_REDIRECTS) definitions.push(...definition(dictionary, redirect[1], seen, depth + 1));
@@ -478,7 +489,10 @@ async function readResource(id, path) {
   let sidecar = dictionary.sidecars.get(key) || assetFiles.get((dictionary.folder + key).toLowerCase());
   if (!sidecar && key.endsWith(".css") && !key.includes("/")) {
     const stem = key.slice(0, -4);
-    sidecar = [...dictionary.sidecars].find(([name]) =>
+    // As in the app: sample.css is the stylesheet of Sample.mdx or Sample.2024.mdx.
+    const own = dictionary.file.split("/").at(-1).slice(0, -4).toLowerCase();
+    if (own === stem || own.startsWith(`${stem}.`)) sidecar = dictionary.sidecars.get(`${own}.css`);
+    sidecar ||= [...dictionary.sidecars].find(([name]) =>
       name.startsWith(`${stem}.`) && /^\d{4}\.css$/.test(name.slice(stem.length + 1))
     )?.[1];
   }

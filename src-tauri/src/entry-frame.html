@@ -133,12 +133,44 @@
     window.open = (url, ...rest) => follow(url) ? null : open.call(window, url, ...rest);
 
     // Entry scripts can click a contents link while the document is still parsing.
-    document.addEventListener("click", event => {
-      const link = event.target.closest?.("a[href]");
-      if (!link || event.defaultPrevented) return;
+    const followed = new WeakSet();
+    const followLink = event => {
+      const link = event.target?.closest?.("a[href]");
+      if (!link || event.defaultPrevented || followed.has(event)) return;
+      followed.add(event);
       event.preventDefault();
       follow(link.getAttribute("href"));
-    });
+    };
+    document.addEventListener("click", followLink);
+    // Some entry scripts stop clicks inside a section they open, so a link there (such as
+    // the sound of an example) would never reach the listener above and the frame would
+    // navigate to sound://… itself. Such a link is followed when its click is stopped,
+    // unless the entry handles it: for a real click, once the listener that stopped it has
+    // returned, so a preventDefault() after stopPropagation() still counts; a click made by a
+    // script follows its link before the script goes on, so that one is followed at once.
+    const stopped = event => {
+      if (event.type !== "click" || followed.has(event)) return;
+      if (event.isTrusted) queueMicrotask(() => followLink(event));
+      else followLink(event);
+    };
+    for (const name of ["stopPropagation", "stopImmediatePropagation"]) {
+      const stop = Event.prototype[name];
+      Event.prototype[name] = function () {
+        stopped(this);
+        return stop.call(this);
+      };
+    }
+    // Older scripts stop a click with event.cancelBubble = true.
+    const cancelBubble = Object.getOwnPropertyDescriptor(Event.prototype, "cancelBubble");
+    if (cancelBubble?.set) {
+      Object.defineProperty(Event.prototype, "cancelBubble", {
+        ...cancelBubble,
+        set(value) {
+          if (value) stopped(this);
+          cancelBubble.set.call(this, value);
+        },
+      });
+    }
 
     // Tapping a word looks it up, unless the tap belongs to the entry itself:
     // a link or control, something styled as clickable, or anything that changes the entry.

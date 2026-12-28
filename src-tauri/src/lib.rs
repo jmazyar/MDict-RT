@@ -628,6 +628,8 @@ pub fn run() {
             #[cfg(desktop)]
             online_sounds::cancel_online_sounds,
             #[cfg(desktop)]
+            online_sounds::write_changed_copy,
+            #[cfg(desktop)]
             smaller_sounds::count_sounds,
             #[cfg(desktop)]
             smaller_sounds::make_sounds_smaller,

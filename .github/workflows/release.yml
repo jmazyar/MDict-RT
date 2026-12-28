@@ -161,7 +161,7 @@ jobs:
             [[ "$version" == *.*.* ]] || version="$version.0"
           fi
 
-          selected="$(printf '%s\n' "${platforms[@]}" | jq -Rsc 'split("\n")[:-1]')"
+          selected="$(jq -nc '$ARGS.positional' --args "${platforms[@]}")"
           # macOS is built with iOS, on one Mac (the apple job).
           desktop="$(jq -c '[.[] | select(startswith("windows") or startswith("linux"))]' <<< "$selected")"
 
