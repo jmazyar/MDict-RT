@@ -846,11 +846,12 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .settings-dialog .history-list button:is(.history-remove, .history-pin):hover { background: var(--hover); color: var(--text); }
 .settings-dialog .history-list button:is(.history-remove, .history-pin):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(.history-remove, .history-pin) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-/* An unpinned pin shows its icon faintly (fully on the row pointed at or moved to); a pinned
-   one is filled in the accent text colour, also when pointed at. */
+/* An unpinned pin shows its icon faintly (fully on the row pointed at or moved to). */
 .history-pin:not([aria-pressed="true"]) svg { opacity: .45; }
 .history-list li:is(:hover, :focus-within) .history-pin svg { opacity: 1; }
-.settings-dialog .history-list button.history-pin[aria-pressed="true"] { color: var(--link); }
+/* A pinned word's pin: a white pin on the accent colour, which stands out in the list. */
+.settings-dialog .history-list button.history-pin[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: white; }
+.settings-dialog .history-list button.history-pin[aria-pressed="true"]:hover { filter: brightness(1.1); }
 .history-pin[aria-pressed="true"] svg { fill: currentColor; }
 .history-empty { margin: 12px 20px 0; color: var(--muted); }
 .history-dialog .settings-footer #history-clear { margin-right: auto; }

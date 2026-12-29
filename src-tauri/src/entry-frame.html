@@ -19,6 +19,8 @@
 <script>
   (() => {
     const send = (type, value) => parent.postMessage({ type, value }, "*");
+    // Tells the page the entry's height; set once the entry is loaded.
+    let resize = () => {};
 
     // Some dictionaries play their sounds from a website. The viewer never goes online:
     // it plays the copy downloaded with Dictionary Tools, stored as online/<server>/<path>.
@@ -83,7 +85,11 @@
       const { text_size: size, native_menu, tap_lookup } = event.data.value ?? {};
       nativeMenu = native_menu === true;
       tapLookup = tap_lookup === true;
-      if ([13, 15, 18, 22].includes(size)) document.body.style.zoom = size / 15;
+      if ([13, 15, 18, 22].includes(size)) {
+        document.body.style.zoom = size / 15;
+        // A zoom does not change the body's own size, so the resize observer does not see it.
+        resize();
+      }
     });
 
     // Follows an address the way MDict does. Returns false for one to load as usual.
@@ -234,9 +240,12 @@
 
     window.addEventListener("DOMContentLoaded", () => {
       let height = -1;
-      const resize = () => {
+      resize = () => {
         const body = document.body;
-        const next = Math.ceil(Math.max(body.getBoundingClientRect().bottom, body.scrollHeight));
+        // The text size is a zoom on the body: its scroll height is measured before the zoom,
+        // so it is scaled, or smaller text would leave empty space below the entry.
+        const zoom = parseFloat(body.style.zoom) || 1;
+        const next = Math.ceil(Math.max(body.getBoundingClientRect().bottom, body.scrollHeight * zoom));
         if (next !== height) send("height", height = next);
       };
       new ResizeObserver(resize).observe(document.body);
