@@ -173,13 +173,13 @@ fn read_body(input: &mut impl Read) -> io::Result<Saved> {
     let table = table.chunks_exact(4).map(|block| [block[0], block[1], block[2], block[3]]).collect();
     let total_size = u64::from_le_bytes(read_array(input)?);
     let offsets = read_u64s(input)?;
-    let mut text = || -> io::Result<(String, Vec<u32>)> {
+    let mut packed = || -> io::Result<(String, Vec<u32>)> {
         let text = String::from_utf8(read_bytes(input)?).map_err(|_| damaged())?;
         Ok((text, read_u32s(input)?))
     };
-    let (text, ends) = text()?;
-    let (lower_text, lower_ends) = text()?;
-    let (folded_text, folded_ends) = text()?;
+    let (text, ends) = packed()?;
+    let (lower_text, lower_ends) = packed()?;
+    let (folded_text, folded_ends) = packed()?;
     let words = Headwords {
         text,
         ends,
