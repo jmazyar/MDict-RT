@@ -178,7 +178,8 @@ impl MdictFile {
         std::mem::take(&mut self.keys)
     }
 
-    /// The number of entries (or resources), also after `take_keys`.
+    /// The number of entries (or resources), also after `take_keys`; for the tests.
+    #[cfg(test)]
     pub fn entry_count(&self) -> usize {
         self.offsets.len()
     }
