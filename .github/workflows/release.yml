@@ -707,6 +707,8 @@ jobs:
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/
+          # As long as the web build, so re-running the deploy days later still finds it.
+          retention-days: 7
       - name: Package the static site for the release
         working-directory: docs/web
         run: |

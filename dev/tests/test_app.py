@@ -530,11 +530,11 @@ def main():
         page.click("#open-settings")
         check("Settings lists the dictionaries to open first",
               page.locator("#settings-open-first option").all_inner_texts() == ["First dictionary", "a", "b"])
-        check("the theme is green and light by default",
-              page.input_value("#settings-theme") == "green-light"
-              and page.evaluate("document.documentElement.dataset.color") == "green")
+        check("the theme is teal and light by default",
+              page.input_value("#settings-theme") == "teal-light"
+              and page.evaluate("document.documentElement.dataset.color") == "teal")
         check("Settings offers each colour light and dark",
-              len(page.locator("#settings-theme option").all()) == 12)
+              len(page.locator("#settings-theme option").all()) == 10)
         page.select_option("#settings-theme", "purple-dark")
         page.click("text=Save settings")
         page.wait_for_timeout(300)
@@ -543,7 +543,7 @@ def main():
               and page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == "#7c4ddb")
         page.click("#open-settings")
         check("and Settings shows it next time", page.input_value("#settings-theme") == "purple-dark")
-        page.select_option("#settings-theme", "green-light")
+        page.select_option("#settings-theme", "teal-light")
         page.select_option("#settings-open-first", "German/b.mdx")
         page.uncheck("#settings-open-last")
         page.click("text=Save settings")

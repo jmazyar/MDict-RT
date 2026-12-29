@@ -108,7 +108,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 
 ## Settings
 
-- **Theme:** Green, Teal, Blue, Purple, Rose or Orange, each light or dark. Green light is the default.
+- **Theme:** Teal, Blue, Purple, Rose or Orange, each light or dark. Teal light is the default.
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.

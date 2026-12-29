@@ -238,13 +238,19 @@ impl Dictionary {
         // The word list saved last time when it still fits the file, else the file in full.
         let saved = stamp.as_ref().and_then(word_cache::load);
         let (mdx, words, unsaved) = match saved {
-            Some(saved) => match MdictFile::open_saved(path, file, &saved.table, saved.total_size, saved.offsets) {
-                Ok(mdx) => (mdx, saved.words, false),
-                Err(_) => {
-                    let (mdx, words) = read_headwords(MdictFile::open(path, false)?, folding)?;
-                    (mdx, words, true)
+            Some(saved) => {
+                match MdictFile::open_saved(path, file, &saved.table, saved.total_size, saved.offsets) {
+                    Ok(mdx) => (mdx, saved.words, false),
+                    Err(_) => {
+                        let (mdx, words) = read_headwords(MdictFile::open(path, false)?, folding)?;
+                        // A file the full read accepts but the saved list's checks do not, such
+                        // as one cut short, is saved again only when the list really differs, so
+                        // it is not written again at every start.
+                        let same = mdx.record_table() == (saved.table, saved.total_size);
+                        (mdx, words, !same)
+                    }
                 }
-            },
+            }
             None => {
                 let (mdx, words) = read_headwords(MdictFile::open_file(path, file, false)?, folding)?;
                 (mdx, words, true)
@@ -680,13 +686,19 @@ impl Library {
         let mut found: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let words = &dictionary.words;
-            let lists = [(words.index(), plain), (words.index(), key), (words.folded(), key)];
+            let mut lists = vec![(words.index(), plain)];
+            if key != plain {
+                lists.push((words.index(), key));
+            }
+            lists.push((words.folded(), key));
             for (list, part) in lists {
                 for (entry, i) in list.iter() {
-                    if entry.starts_with(part) || !entry.contains(part) {
-                        continue;
-                    }
+                    // The list is sorted, so once enough smaller keys are kept, nothing after
+                    // this one in it can be.
                     if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry) {
+                        break;
+                    }
+                    if entry.starts_with(part) || !entry.contains(part) {
                         continue;
                     }
                     // The first spelling found is kept, as in `suggest`.
@@ -810,10 +822,10 @@ impl Library {
         for dictionary in self.searched(None) {
             let mut here: HashMap<String, (usize, &str)> = HashMap::new();
             // Headwords the settings read differently are compared in that form only.
-            let mut read_differently = HashSet::new();
             let words = &dictionary.words;
+            let mut read_differently = vec![false; words.len()];
             for (key, i) in words.folded().iter() {
-                read_differently.insert(i);
+                read_differently[i as usize] = true;
                 if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
                     let text = words.written(i);
                     here.entry(text.to_lowercase()).or_insert((edits, text));
@@ -821,7 +833,7 @@ impl Library {
             }
             let mut previous: Option<&str> = None;
             for (key, i) in words.index().iter() {
-                if previous == Some(key) || read_differently.contains(&i) {
+                if previous == Some(key) || read_differently[i as usize] {
                     continue;
                 }
                 previous = Some(key);

@@ -11,14 +11,14 @@
 use crate::headwords::Headwords;
 use crate::mdict::MdictFile;
 use crate::search_key::Folding;
-use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
+use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const MAGIC: &[u8; 8] = b"MDRTWRD1";
+const MAGIC: &[u8; 8] = b"MDRTWRD2";
 /// A hash of the code that reads and packs headwords, from build.rs.
 const CODE: &str = env!("WORD_LIST_CODE");
 const EXTENSION: &str = "words";
@@ -96,7 +96,7 @@ pub(crate) fn load(stamp: &Stamp) -> Option<Saved> {
     if header != expected {
         return None;
     }
-    let saved = read_body(&mut DeflateDecoder::new(reader)).ok()?;
+    let saved = read_body(&mut ZlibDecoder::new(reader)).ok()?;
     // Marked as used, so `prune` keeps it.
     if let Ok(file) = File::options().write(true).open(&path) {
         let _ = file.set_modified(SystemTime::now());
@@ -113,7 +113,8 @@ pub(crate) fn save(stamp: &Stamp, mdx: &MdictFile, words: &Headwords) {
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
         let mut file = BufWriter::new(File::create(&temporary)?);
         file.write_all(&stamp.header())?;
-        let mut body = DeflateEncoder::new(file, Compression::fast());
+        // zlib, whose checksum is checked at the end of reading, so a changed byte is noticed.
+        let mut body = ZlibEncoder::new(file, Compression::fast());
         write_body(&mut body, mdx, words)?;
         body.finish()?.into_inner().map_err(|error| error.into_error())?.sync_all()?;
         std::fs::rename(&temporary, &path)
@@ -271,10 +272,10 @@ mod tests {
         let keys = mdx.take_keys();
         let words = Headwords::build(keys.iter().map(|key| key.text.as_str()), folding).unwrap();
 
-        let mut body = DeflateEncoder::new(Vec::new(), Compression::fast());
+        let mut body = ZlibEncoder::new(Vec::new(), Compression::fast());
         write_body(&mut body, &mdx, &words).unwrap();
         let body = body.finish().unwrap();
-        let saved = read_body(&mut DeflateDecoder::new(body.as_slice())).unwrap();
+        let saved = read_body(&mut ZlibDecoder::new(body.as_slice())).unwrap();
         assert_eq!(saved.words.text, words.text);
         assert_eq!(saved.words.sorted, words.sorted);
         let file = File::open(&path).unwrap();
@@ -286,7 +287,11 @@ mod tests {
 
         // A damaged list, or one that does not fit the file, is not used.
         let cut = &body[..body.len() - 8];
-        assert!(read_body(&mut DeflateDecoder::new(cut)).is_err());
+        assert!(read_body(&mut ZlibDecoder::new(cut)).is_err());
+        let mut changed = body.clone();
+        let at = changed.len() - 6;
+        changed[at] ^= 0x01;
+        assert!(read_body(&mut ZlibDecoder::new(changed.as_slice())).is_err());
         let (mut table, total_size) = mdx.record_table();
         table[0][0] = u64::MAX - 1;
         let file = File::open(&path).unwrap();

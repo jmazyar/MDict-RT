@@ -42,8 +42,8 @@ static OPENED: AtomicU64 = AtomicU64::new(0);
 const SUPERSEDED: &str = "Another library was opened meanwhile.";
 
 /// Makes a loaded library the current one, unless a newer open has started, then, in the
-/// background until another library replaces it, reads the `.mdd` files of its shown
-/// dictionaries, then saves the word lists of those read in full (for a quicker next start).
+/// background until another library replaces it, saves the word lists of the dictionaries read
+/// in full (for a quicker next start) and reads the `.mdd` files of its shown dictionaries.
 fn store_library(loaded: Library, generation: u64) -> Result<(), String> {
     let library = Arc::new(loaded);
     {
@@ -53,13 +53,12 @@ fn store_library(loaded: Library, generation: u64) -> Result<(), String> {
         }
         *current = Some(library.clone());
     }
-    std::thread::spawn(move || {
-        let current = || OPENED.load(Ordering::SeqCst) == generation;
-        // The pictures and sounds first, so the first definitions do not wait for them; the
-        // word lists are only for the next start.
-        library.prepare_resources(current);
-        library.save_word_lists(current);
-    });
+    // Two threads: the word lists are saved without waiting for the pictures and sounds, which
+    // can take long on a phone with large .mdd files, and might never finish before the app is
+    // closed; the pictures and sounds do not wait for the lists either.
+    let saving = library.clone();
+    std::thread::spawn(move || saving.save_word_lists(|| OPENED.load(Ordering::SeqCst) == generation));
+    std::thread::spawn(move || library.prepare_resources(|| OPENED.load(Ordering::SeqCst) == generation));
     Ok(())
 }
 

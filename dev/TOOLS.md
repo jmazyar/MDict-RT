@@ -47,7 +47,7 @@ pear
 
 ### Repairing a damaged dictionary
 
-Extract the damaged file to a project. Entries or resources that cannot be read are left out and listed in `damaged.txt`, and the page says how many. Then choose **Build archive** to get a working dictionary without them. A file whose index is damaged cannot be extracted.
+Extract the damaged file to a project. Entries or resources that cannot be read are left out and listed in `damaged.txt`, and the page says how many. Resources with the same name as an earlier one apart from upper and lower case are left out too (only the first is ever used) and listed in `duplicates.txt`. Then choose **Build archive** to get a working dictionary without them. A file whose index is damaged cannot be extracted.
 
 ### Downloading online pronunciations
 

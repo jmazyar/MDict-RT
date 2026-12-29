@@ -10,7 +10,7 @@ use std::sync::Mutex;
 #[serde(default)]
 pub(crate) struct Appearance {
     pub(crate) dark: bool,
-    /// The theme's colour, one of `COLORS`; green by default.
+    /// The theme's colour, one of `COLORS`; teal by default.
     pub(crate) color: String,
     pub(crate) text_size: u8,
     pub(crate) show_filenames: bool,
@@ -42,7 +42,7 @@ pub(crate) struct Appearance {
 }
 
 /// The theme colours Settings offers, each in a light and a dark version.
-pub(crate) const COLORS: [&str; 6] = ["green", "teal", "blue", "purple", "rose", "orange"];
+pub(crate) const COLORS: [&str; 5] = ["teal", "blue", "purple", "rose", "orange"];
 
 impl Appearance {
     /// What searches ignore, fixed when a library opens.
@@ -59,7 +59,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             dark: false,
-            color: "green".into(),
+            color: "teal".into(),
             text_size: 15,
             show_filenames: true,
             tap_lookup: false,
@@ -240,10 +240,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_from_before_the_theme_colours_open_green() {
+    fn settings_from_before_the_theme_colours_open_teal() {
         let appearance: Appearance = serde_json::from_str(r#"{ "dark": true }"#).unwrap();
         assert!(appearance.dark);
-        assert_eq!(appearance.color, "green");
+        assert_eq!(appearance.color, "teal");
         assert!(COLORS.contains(&Appearance::default().color.as_str()));
     }
 

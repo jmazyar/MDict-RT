@@ -1,25 +1,25 @@
-/* The light green theme is the default; the other colours and the dark versions follow
+/* The light teal theme is the default; the other colours and the dark versions follow
    the dark theme near the end (data-color and data-theme on the page, set by applyAppearance). */
 :root {
   --text: #1f2937;
   --surface: white;
-  --canvas: #edf3ef;
-  --panel: #f7faf8;
-  --sidebar: #f6f9f7;
-  --raised: #e1e9e4;
-  --subtle: #f0f5f2;
-  --hover: #ecfdf3;
-  --border: #c9d6ce;
-  --separator: #dbe5df;
+  --canvas: #ecf3f3;
+  --panel: #f7fafa;
+  --sidebar: #f6f9f9;
+  --raised: #e0e9e9;
+  --subtle: #eff5f5;
+  --hover: #ecfeff;
+  --border: #c8d6d6;
+  --separator: #dae4e4;
   --muted: #475569;
   --secondary: #64748b;
-  --link: #166534;
-  --accent: #15803d;
-  --accent-soft: #dcfce7;
-  --accent-soft-text: #14532d;
-  --accent-border: #86efac;
-  --focus-ring: rgba(21,128,61,.16);
-  --control: #edf2ef;
+  --link: #115e59;
+  --accent: #0f766e;
+  --accent-soft: #ccfbf1;
+  --accent-soft-text: #134e4a;
+  --accent-border: #5eead4;
+  --focus-ring: rgba(15,118,110,.16);
+  --control: #edf2f2;
   --shadow: rgba(35,55,75,.08);
   --popup-shadow: rgba(30,41,59,.16);
   --danger: #991b1b;
@@ -275,7 +275,10 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   background: var(--panel);
   border-bottom: 1px solid var(--separator);
 }
-.folder-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The folder's whole path on one line, scrolled sideways, and shown scrolled to its end so the
+   folder's own name is visible (settingsButton in dictionary.js). */
+.folder-label { overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none; }
+.folder-label::-webkit-scrollbar { display: none; }
 .dict-status { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: default; }
 .dict-status:empty { display: none; }
 /* Expand all, Collapse all, Settings and About dictionaries: small rounded text buttons. */
@@ -799,20 +802,22 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .copy-dialog p { margin: 10px 20px 0; line-height: 1.5; color: var(--muted); }
 .history-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); }
 /* Rows across the dialog's full width with a thin line between them, tinted when pointed at
-   or moved to with the keys (no outline around the word). */
+   or moved to with the keys. The rules start with `.settings-dialog .history-list button`,
+   so they outrank the dialog's framed buttons (`.settings-dialog button:not(.primary)`). */
 .history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--separator); }
-.history-list li { display: flex; align-items: center; gap: 2px; padding-right: 12px; border-bottom: 1px solid var(--separator); }
-.history-list li:is(:hover, :has(:focus-visible)) { background: var(--hover); }
 .history-list:empty { border-top: 0; }
-.settings-dialog .history-list button:focus-visible { outline: none; }
-:is(.history-remove, .history-pin):focus-visible { background: var(--raised); color: var(--text); }
-.history-word {
+.history-list li { display: flex; align-items: center; gap: 6px; padding-right: 12px; border-bottom: 1px solid var(--separator); }
+.history-list li:is(:hover, :has(:focus-visible)) { background: var(--hover); }
+/* The words: plain text, no frame. The word shown is in the accent text colour, not bold, so it
+   does not read like the title; the keys show the word they are on with a bar at its left. */
+.settings-dialog .history-list button.history-word {
   flex: 1;
   min-width: 0;
   min-height: 30px;
-  padding: 3px 8px 3px 20px;
+  padding: 3px 8px 3px 24px;
   overflow: hidden;
   border: 0;
+  border-radius: 0;
   background: none;
   color: inherit;
   font: inherit;
@@ -822,31 +827,35 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   white-space: nowrap;
   cursor: pointer;
 }
-.history-word[aria-current="true"] { font-weight: 600; }
-.history-remove, .history-pin {
+.settings-dialog .history-list button.history-word:focus-visible { outline: none; box-shadow: inset 3px 0 var(--accent); }
+.history-list .history-word[aria-current="true"] { color: var(--link); }
+/* The pin and ×: a small frame like the dialog's buttons, the icon in its middle. */
+.settings-dialog .history-list button:is(.history-remove, .history-pin) {
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 0;
-  border-radius: 50%;
-  background: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface);
   color: var(--muted);
   cursor: pointer;
 }
-:is(.history-remove, .history-pin):hover { background: var(--raised); color: var(--text); }
-:is(.history-remove, .history-pin) svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+.settings-dialog .history-list button:is(.history-remove, .history-pin):hover { background: var(--hover); color: var(--text); }
+.settings-dialog .history-list button:is(.history-remove, .history-pin):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+:is(.history-remove, .history-pin) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+/* An unpinned pin shows its icon faintly (fully on the row pointed at or moved to); a pinned
+   one is filled in the accent text colour, also when pointed at. */
+.history-pin:not([aria-pressed="true"]) svg { opacity: .45; }
+.history-list li:is(:hover, :focus-within) .history-pin svg { opacity: 1; }
+.settings-dialog .history-list button.history-pin[aria-pressed="true"] { color: var(--link); }
+.history-pin[aria-pressed="true"] svg { fill: currentColor; }
 .history-empty { margin: 12px 20px 0; color: var(--muted); }
 .history-dialog .settings-footer #history-clear { margin-right: auto; }
-.history-pin svg { stroke-linejoin: round; }
-/* Unpinned rows show the pin faintly, and fully on hover or focus; pinned ones filled. */
-.history-pin { opacity: .45; }
-.history-list li:is(:hover, :focus-within) .history-pin { opacity: 1; }
-.history-pin[aria-pressed="true"] { opacity: 1; color: var(--accent); }
-.history-pin[aria-pressed="true"] svg { fill: currentColor; }
-.mobile-app .history-word { min-height: 38px; }
-.mobile-app :is(.history-remove, .history-pin) { width: 36px; height: 36px; }
+.mobile-app .history-list button.history-word { min-height: 38px; }
+.mobile-app .history-list button:is(.history-remove, .history-pin) { width: 32px; height: 32px; }
 
 .definition-menu {
   position: fixed;
@@ -1108,13 +1117,7 @@ body.mobile-app {
 }
 :is(.dictionary, .components) .search-box input::-webkit-search-cancel-button { display: none; }
 
-/* The light themes in other colours (green is the default above). */
-:root[data-color="teal"] {
-  --canvas: #ecf3f3; --panel: #f7fafa; --sidebar: #f6f9f9; --raised: #e0e9e9;
-  --subtle: #eff5f5; --hover: #ecfeff; --border: #c8d6d6; --separator: #dae4e4; --control: #edf2f2;
-  --link: #115e59; --accent: #0f766e; --accent-soft: #ccfbf1; --accent-soft-text: #134e4a;
-  --accent-border: #5eead4; --focus-ring: rgba(15,118,110,.16);
-}
+/* The light themes in other colours (teal is the default above). */
 :root[data-color="blue"] {
   --canvas: #edf1f5; --panel: #f8fafc; --sidebar: #f7f9fb; --raised: #e2e8f0;
   --subtle: #f1f5f9; --hover: #eff6ff; --border: #cbd5e1; --separator: #dde4eb; --control: #eef2f6;
@@ -1149,17 +1152,17 @@ body.mobile-app {
   --sidebar: #191c20;
   --raised: #2a2e35;
   --subtle: #23272d;
-  --hover: #26362e;
+  --hover: #253637;
   --border: #3d434c;
   --separator: #30353d;
   --muted: #b3b9c2;
   --secondary: #9aa1ab;
-  --link: #7ee2a8;
-  --accent: #1f8f50;
-  --accent-soft: #1f3d2c;
-  --accent-soft-text: #c8f2d8;
-  --accent-border: #3f9a67;
-  --focus-ring: rgba(74,200,130,.25);
+  --link: #6fdccf;
+  --accent: #14857a;
+  --accent-soft: #1b3c3a;
+  --accent-soft-text: #c4f1ec;
+  --accent-border: #3a958b;
+  --focus-ring: rgba(70,200,185,.25);
   --control: #2f343c;
   --shadow: rgba(0,0,0,.3);
   --popup-shadow: rgba(0,0,0,.5);
@@ -1169,11 +1172,7 @@ body.mobile-app {
   --entry-page: white;
   --entry-filter: brightness(.86);
 }
-/* The dark themes in other colours (green is the default above). */
-:root[data-theme="dark"][data-color="teal"] {
-  --hover: #253637; --link: #6fdccf; --accent: #14857a; --accent-soft: #1b3c3a;
-  --accent-soft-text: #c4f1ec; --accent-border: #3a958b; --focus-ring: rgba(70,200,185,.25);
-}
+/* The dark themes in other colours (teal is the default above). */
 :root[data-theme="dark"][data-color="blue"] {
   --hover: #2c3440; --link: #8fb8ff; --accent: #3b7cf0; --accent-soft: #233a5e;
   --accent-soft-text: #cfe0ff; --accent-border: #4f7fc9; --focus-ring: rgba(96,145,255,.25);

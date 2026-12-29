@@ -210,9 +210,64 @@ mod linked {
     }
 }
 
+/// A phone folder's place as people know it, for Settings, such as
+/// "Internal storage/Download/Dictionaries", from its Android folder address (`link`) or, on
+/// iOS, its path. `None` when it cannot be told; the folder's name is shown instead.
+#[cfg(any(mobile, test))]
+pub(crate) fn readable_folder(link: &str, path: &str) -> Option<String> {
+    let place = if let Some(address) = link.strip_prefix("content://") {
+        // content://<provider>/tree/<folder id>, the id percent-encoded.
+        let (provider, rest) = address.split_once('/')?;
+        let id = crate::protocol::percent_decode(rest.strip_prefix("tree/")?.split('/').next()?);
+        match provider {
+            "com.android.externalstorage.documents" => {
+                let (volume, inside) = id.split_once(':')?;
+                let volume = match volume {
+                    "primary" => "Internal storage",
+                    "home" => "Documents",
+                    _ => "SD card",
+                };
+                format!("{volume}/{inside}")
+            }
+            "com.android.providers.downloads.documents" => match id.strip_prefix("raw:") {
+                Some(raw) => match raw.strip_prefix("/storage/emulated/0") {
+                    Some(inside) => format!("Internal storage{inside}"),
+                    None => raw.to_string(),
+                },
+                None if id == "downloads" => "Download".into(),
+                None => return None,
+            },
+            _ => return None,
+        }
+    } else {
+        // iOS: iCloud Drive is told by its path. Other places (On My iPhone, and apps such as
+        // cloud storage) all keep their files in an app group of their own, which the path
+        // does not name, so their folders show their name.
+        let (_, inside) = path.split_once("/Mobile Documents/com~apple~CloudDocs")?;
+        format!("iCloud Drive{inside}")
+    };
+    Some(place.trim_end_matches(['/', ':']).to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_where_a_phone_folder_is() {
+        let android = |id: &str| readable_folder(&format!("content://com.android.externalstorage.documents/tree/{id}"), "");
+        assert_eq!(android("primary%3ADownload%2FDictionaries").as_deref(), Some("Internal storage/Download/Dictionaries"));
+        assert_eq!(android("primary%3A").as_deref(), Some("Internal storage"));
+        assert_eq!(android("1A2B-3C4D%3AWords").as_deref(), Some("SD card/Words"));
+        let downloads = "content://com.android.providers.downloads.documents/tree/raw%3A%2Fstorage%2Femulated%2F0%2FDownload%2FWords";
+        assert_eq!(readable_folder(downloads, "").as_deref(), Some("Internal storage/Download/Words"));
+        assert_eq!(readable_folder("content://com.example.cloud/tree/abc", ""), None);
+        let icloud = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Words";
+        assert_eq!(readable_folder("bookmark", icloud).as_deref(), Some("iCloud Drive/Words"));
+        let phone = "/private/var/mobile/Containers/Shared/AppGroup/X/File Provider Storage/Words";
+        assert_eq!(readable_folder("bookmark", phone), None);
+        assert_eq!(readable_folder("bookmark", ""), None);
+    }
     use std::sync::Arc;
 
     #[test]

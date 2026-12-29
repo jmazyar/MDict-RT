@@ -43,6 +43,12 @@ fn word_list_code() {
             hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
         }
     }
+    // Lowercasing comes from the Rust standard library, so its version counts too.
+    let rustc = env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let version = std::process::Command::new(rustc).arg("--version").output().map(|out| out.stdout).unwrap_or_default();
+    for byte in version {
+        hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+    }
     println!("cargo:rustc-env=WORD_LIST_CODE={hash:016x}");
 }
 

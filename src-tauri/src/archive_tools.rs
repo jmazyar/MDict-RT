@@ -245,8 +245,16 @@ pub(crate) fn new_resource_project(
 /// build left there.
 pub(crate) fn build_project(directory: &Path, destination: &Path) -> Result<PathBuf> {
     let project = open_project(directory.to_path_buf())?;
-    let _ = fs::remove_file(destination.join(format!("{}.{}", project.settings.name, project.settings.format)));
-    create(CreateRequest {
+    // The name comes from project.json, which may have been edited by hand.
+    if !valid_component(&project.settings.name) {
+        return Err("The project's name cannot be used as a file name.".into());
+    }
+    // The earlier archive is set aside, and put back if this build fails.
+    let earlier = destination.join(format!("{}.{}", project.settings.name, project.settings.format));
+    let aside = destination.join(format!("{}.{}.earlier", project.settings.name, project.settings.format));
+    let _ = fs::remove_file(&aside);
+    let set_aside = fs::rename(&earlier, &aside).is_ok();
+    let built = create(CreateRequest {
         source: project.source,
         destination: destination.to_path_buf(),
         format: project.settings.format,
@@ -255,7 +263,16 @@ pub(crate) fn build_project(directory: &Path, destination: &Path) -> Result<Path
         description: project.description,
         icon: None,
         options: Some(project.settings.options),
-    })
+    });
+    if set_aside {
+        if built.is_ok() {
+            let _ = fs::remove_file(&aside);
+        } else {
+            let _ = fs::remove_file(&earlier);
+            let _ = fs::rename(&aside, &earlier);
+        }
+    }
+    built
 }
 
 pub(crate) fn valid_component(name: &str) -> bool {
@@ -298,20 +315,37 @@ pub(crate) fn extract(source: &Path, destination: &Path) -> Result<(PathBuf, usi
     let out = destination.join(format!("{stem}-{extension}"));
     fs::create_dir(&out)?;
     let result = (|| -> Result<usize> {
-        let damaged = if mdd {
+        let (damaged, duplicates) = if mdd {
             let resources = out.join("resources");
             fs::create_dir(&resources)?;
             extract_resources(&archive, &resources)?
         } else {
-            extract_entries(&archive, &out)?
+            (extract_entries(&archive, &out)?, Vec::new())
         };
-        if !damaged.is_empty() && damaged.len() == archive.keys.len() {
+        if !damaged.is_empty() && damaged.len() + duplicates.len() == archive.keys.len() {
             return Err("None of the entries could be read. The file is too damaged to repair.".into());
         }
         fs::write(out.join("title.txt"), archive.attribute("Title").unwrap_or(""))?;
         fs::write(out.join("about.html"), archive.attribute("Description").unwrap_or(""))?;
         extract_icon(&archive, source, stem, mdd, &out)?;
         let mut settings = inspect_settings(&archive, stem, &extension)?;
+        // Resources named like an earlier one apart from case are never used (the viewer reads
+        // the first), so leaving them out loses nothing; they are only listed.
+        if !duplicates.is_empty() {
+            let mut list = String::from(
+                "These resources have the same name as an earlier one apart from case. Only the first is used, so these were left out:\n\n",
+            );
+            for name in &duplicates {
+                list.push_str(&format!("{name}\n"));
+            }
+            fs::write(out.join("duplicates.txt"), list)?;
+            settings.notes.push(format!(
+                "{} {} the same name as an earlier one apart from case and {} left out; see duplicates.txt.",
+                duplicates.len(),
+                if duplicates.len() == 1 { "resource has" } else { "resources have" },
+                if duplicates.len() == 1 { "was" } else { "were" },
+            ));
+        }
         if !damaged.is_empty() {
             let mut list = String::from("These could not be read from the damaged file and were left out:\n\n");
             for (name, error) in &damaged {
@@ -377,11 +411,13 @@ fn extract_icon(archive: &MdictFile, source: &Path, stem: &str, mdd: bool, out: 
     Ok(())
 }
 
-/// The resources that could not be read, with the reason, are returned instead of stopping.
-fn extract_resources(archive: &MdictFile, out: &Path) -> Result<Vec<(String, String)>> {
+/// The resources that could not be read or written, with the reason, are returned instead of
+/// stopping, and apart from them those named like an earlier one apart from case.
+fn extract_resources(archive: &MdictFile, out: &Path) -> Result<(Vec<(String, String)>, Vec<String>)> {
     let mut damaged = Vec::new();
-    // A name that cannot be a file, or that another resource already has apart from case
-    // (the viewer uses the first one too), is listed instead of stopping the extraction.
+    let mut duplicates = Vec::new();
+    // A name that cannot be a file is listed instead of stopping the extraction; one that
+    // another resource already has apart from case is left out (the viewer uses the first).
     let mut names = std::collections::HashSet::new();
     for (index, key) in archive.keys.iter().enumerate() {
         let path = match relative_resource(&key.text) {
@@ -392,7 +428,7 @@ fn extract_resources(archive: &MdictFile, out: &Path) -> Result<Vec<(String, Str
             }
         };
         if !names.insert(key.text.trim_start_matches(['\\', '/']).replace('/', "\\").to_lowercase()) {
-            damaged.push((key.text.clone(), "Another resource has the same name apart from case.".into()));
+            duplicates.push(key.text.clone());
             continue;
         }
         let data = match archive.record_bytes(index) {
@@ -402,10 +438,16 @@ fn extract_resources(archive: &MdictFile, out: &Path) -> Result<Vec<(String, Str
                 continue;
             }
         };
-        fs::create_dir_all(path.parent().ok_or("Invalid resource path.")?)?;
-        File::create_new(path)?.write_all(&data)?;
+        // A name the file system cannot hold beside the others, such as `a` next to `a\b.png`,
+        // or two names it treats as one, is listed too.
+        let written = path.parent().ok_or_else(|| std::io::Error::other("Invalid resource path."))
+            .and_then(fs::create_dir_all)
+            .and_then(|()| File::create_new(&path)?.write_all(&data));
+        if let Err(error) = written {
+            damaged.push((key.text.clone(), error.to_string()));
+        }
     }
-    Ok(damaged)
+    Ok((damaged, duplicates))
 }
 
 /// The entries that could not be read, with the reason, are returned instead of stopping.

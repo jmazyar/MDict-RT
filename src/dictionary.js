@@ -130,12 +130,12 @@
   let historyIndex = -1;
   const audio = new Audio();
   let appearance = {
-    dark: false, color: "green", text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
+    dark: false, color: "teal", text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
     keep_history: true, ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
     chinese_variants: false,
   };
   // The theme colours of Settings › Theme, each light or dark (settings.rs COLORS).
-  const THEME_COLORS = ["green", "teal", "blue", "purple", "rose", "orange"];
+  const THEME_COLORS = ["teal", "blue", "purple", "rose", "orange"];
   // The search options of Settings › Searching, with their defaults. Those that change how
   // the headwords are read for searching make the library open again when they change.
   const SEARCH_DEFAULTS = {
@@ -161,7 +161,7 @@
   function applyAppearance(value) {
     appearance = {
       dark: value?.dark === true,
-      color: THEME_COLORS.includes(value?.color) ? value.color : "green",
+      color: THEME_COLORS.includes(value?.color) ? value.color : "teal",
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
@@ -310,7 +310,9 @@
     else if (sheet.open) sheet.close();
     else if (settingsDialog.open) settingsDialog.close();
     else if (showingAbout) {
-      if (historyIndex > -1) lookup(Number.isInteger(historyIndex) ? history[historyIndex] : openWord, { record: false });
+      // The word shown before About, if any (also after it was removed from History).
+      const word = historyIndex > -1 ? (Number.isInteger(historyIndex) ? history[historyIndex] : openWord) : "";
+      if (word) lookup(word, { record: false });
       else {
         showingAbout = false;
         showWelcome();
@@ -1058,7 +1060,8 @@
       if (history[history.length - 1] !== word) history.push(word);
       history.splice(0, history.length - HISTORY_LIMIT);
       historyIndex = history.length - 1;
-      saveHistory();
+      // Without Keep the history, a lookup changes nothing saved (the pins are saved as they change).
+      if (appearance.keep_history) saveHistory();
     }
     updateHistoryButtons();
 
@@ -1130,15 +1133,23 @@
   // Saved for the next start, when Settings keep it; a moment after the last change, so
   // quick steps through words write once.
   const HISTORY_LIMIT = 500;
-  let historyTimer;
+  let historyTimer = null;
+  function flushHistory() {
+    clearTimeout(historyTimer);
+    historyTimer = null;
+    // Pinned words are saved even when the history is not kept.
+    call("save_history", { words: appearance.keep_history ? [...history] : [], pinned: [...pinned] })
+      .catch(error => setStatus(String(error)));
+  }
   function saveHistory() {
     clearTimeout(historyTimer);
-    // Pinned words are saved even when the history is not kept.
-    historyTimer = setTimeout(() => {
-      call("save_history", { words: appearance.keep_history ? [...history] : [], pinned: [...pinned] })
-        .catch(error => setStatus(String(error)));
-    }, 500);
+    historyTimer = setTimeout(flushHistory, 500);
   }
+  // A change waiting to be saved is saved at once when the app is closed or goes to the
+  // background, where a phone may end it.
+  const flushPendingHistory = () => { if (historyTimer !== null) flushHistory(); };
+  document.addEventListener("visibilitychange", () => { if (document.hidden) flushPendingHistory(); });
+  window.addEventListener("pagehide", flushPendingHistory);
 
   // The saved history comes back with no word shown: Back opens the newest word.
   function restoreHistory(saved) {
@@ -1146,7 +1157,7 @@
     if (history.length || pinned.length) return;
     history.push(...words(saved?.words).slice(-HISTORY_LIMIT));
     pinned.push(...new Set(words(saved?.pinned).slice(0, HISTORY_LIMIT)));
-    historyIndex = history.length - 0.5;
+    historyIndex = history.length ? history.length - 0.5 : -1;
     updateHistoryButtons();
   }
 
@@ -1971,6 +1982,8 @@
     renderOrderList(orderItems[0]?.file ?? "");
     settingsDialog.returnValue = "";
     settingsDialog.showModal();
+    // The end of a long folder path, with the folder's own name, is what is shown.
+    folderLabel.scrollLeft = folderLabel.scrollWidth;
   });
   orderList.addEventListener("change", updateOrderButtons);
   orderFolders.addEventListener("change", () => {

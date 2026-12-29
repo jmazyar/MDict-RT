@@ -298,6 +298,8 @@ class FolderPlugin: Plugin, UIDocumentPickerDelegate, UIGestureRecognizerDelegat
                     name = String(name.dropFirst().dropLast(7))
                     inCloud = true
                 }
+                // A crafted name such as "....icloud" would leave "." or "..", outside the folder.
+                if name.isEmpty || name == "." || name == ".." || name.contains("/") { continue }
                 let url = source.appendingPathComponent(name)
                 // A placeholder's own size is not the file's; only then is the size asked again.
                 let size = inCloud

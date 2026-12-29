@@ -214,9 +214,12 @@ pub(crate) fn clean_up(app: AppHandle, directory: PathBuf, opening: Opening, pre
     });
 }
 
-/// The name shown for the open folder: the folder's own name, or none for a copy.
+/// What Settings shows for the open folder: where it is, such as "Internal storage/Download/
+/// Dictionaries", else its own name; none for a copy.
 pub(crate) fn name(opening: &Opening) -> Option<String> {
-    opening.linked.as_ref().map(|linked| linked.name.clone())
+    opening.linked.as_ref().map(|linked| {
+        crate::files::readable_folder(&linked.link, &linked.path).unwrap_or_else(|| linked.name.clone())
+    })
 }
 
 fn linked_name(path: &str) -> String {

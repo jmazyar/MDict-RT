@@ -68,7 +68,12 @@ impl Headwords {
             let entry = u32::try_from(entry).map_err(|_| "too many entries")?;
             let word = word.trim();
             pack(&mut words.text, &mut words.ends, word)?;
-            let lower = word.to_lowercase();
+            // Most headwords are lowercase ASCII already, and need no lowercase copy made.
+            let lower = if word.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+                std::borrow::Cow::Borrowed(word)
+            } else {
+                std::borrow::Cow::Owned(word.to_lowercase())
+            };
             if lower == word {
                 words.lower_of.push(SAME);
             } else {
