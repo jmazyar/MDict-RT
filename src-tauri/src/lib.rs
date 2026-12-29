@@ -5,6 +5,7 @@ mod audio;
 #[cfg(desktop)]
 mod character_components;
 mod files;
+mod headwords;
 mod library;
 #[cfg(mobile)]
 mod linked_folder;
@@ -18,6 +19,7 @@ mod search_key;
 mod settings;
 #[cfg(desktop)]
 mod smaller_sounds;
+mod word_cache;
 
 use library::{Library, LibraryInfo, Match};
 use settings::{Appearance, PortableStorage};
@@ -39,8 +41,9 @@ static LIBRARY: RwLock<Option<Arc<Library>>> = RwLock::new(None);
 static OPENED: AtomicU64 = AtomicU64::new(0);
 const SUPERSEDED: &str = "Another library was opened meanwhile.";
 
-/// Makes a loaded library the current one, unless a newer open has started, then reads the
-/// `.mdd` files of its shown dictionaries in the background until another library replaces it.
+/// Makes a loaded library the current one, unless a newer open has started, then, in the
+/// background until another library replaces it, reads the `.mdd` files of its shown
+/// dictionaries, then saves the word lists of those read in full (for a quicker next start).
 fn store_library(loaded: Library, generation: u64) -> Result<(), String> {
     let library = Arc::new(loaded);
     {
@@ -50,7 +53,13 @@ fn store_library(loaded: Library, generation: u64) -> Result<(), String> {
         }
         *current = Some(library.clone());
     }
-    std::thread::spawn(move || library.prepare_resources(|| OPENED.load(Ordering::SeqCst) == generation));
+    std::thread::spawn(move || {
+        let current = || OPENED.load(Ordering::SeqCst) == generation;
+        // The pictures and sounds first, so the first definitions do not wait for them; the
+        // word lists are only for the next start.
+        library.prepare_resources(current);
+        library.save_word_lists(current);
+    });
     Ok(())
 }
 
@@ -352,6 +361,9 @@ fn save_preferences(
     if !matches!(appearance.text_size, 13 | 15 | 18 | 22) {
         return Err("Invalid reading text size.".into());
     }
+    if !settings::COLORS.contains(&appearance.color.as_str()) {
+        return Err("Invalid theme colour.".into());
+    }
     let mut settings = storage.settings.lock().unwrap_or_else(|e| e.into_inner());
     let previous_appearance = std::mem::replace(&mut settings.appearance, appearance);
     let previous_orders = settings.dictionary_orders.clone();
@@ -587,6 +599,7 @@ pub fn run() {
                 let window = window.data_directory(storage.directory.join("webview"));
                 #[cfg(target_os = "macos")]
                 let window = window.incognito(true);
+                word_cache::use_folder(storage.directory.join("word-lists"));
                 app.manage(storage);
                 window.build()?;
                 if let Err(error) = create_tray(app.handle()) {
@@ -604,6 +617,8 @@ pub fn run() {
                     settings.folder = mobile_import::restore(&directory, settings.folder.as_deref())
                         .map(|path| path.to_string_lossy().into_owned());
                 }
+                // Kept with the app's cache, which the system may clear: the lists are made again.
+                word_cache::use_folder(app.path().app_cache_dir().unwrap_or_else(|_| directory.join("cache")).join("word-lists"));
                 app.manage(storage);
                 tauri::WebviewWindowBuilder::from_config(app.handle(), &app.config().app.windows[0])?.build()?;
             }

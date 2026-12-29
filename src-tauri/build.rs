@@ -16,10 +16,34 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("dt.json.br");
     fs::write(out, packed).expect("write the compressed character table");
+    word_list_code();
     if target == "macos" && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
         link_clang_runtime();
     }
     tauri_build::build()
+}
+
+/// A hash of the code and data that decide how headwords are read and packed, for the word
+/// lists kept between starts (word_cache.rs): a list saved by different code is made again.
+fn word_list_code() {
+    let files = [
+        "src/mdict.rs",
+        "src/mdict/v3.rs",
+        "src/search_key.rs",
+        "src/headwords.rs",
+        "src/word_cache.rs",
+        "resources/traditional-simplified.txt",
+        "Cargo.lock",
+    ];
+    // FNV-1a, the same on every build machine.
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for file in files {
+        println!("cargo:rerun-if-changed={file}");
+        for byte in fs::read(file).unwrap_or_default() {
+            hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
+        }
+    }
+    println!("cargo:rustc-env=WORD_LIST_CODE={hash:016x}");
 }
 
 /// LAME (Make sounds smaller) asks which vector instructions an Intel Mac has with

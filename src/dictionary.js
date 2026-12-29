@@ -130,10 +130,12 @@
   let historyIndex = -1;
   const audio = new Audio();
   let appearance = {
-    dark: false, text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
+    dark: false, color: "green", text_size: 15, show_filenames: true, tap_lookup: false, group_folders: true, open_first: "", open_last: true,
     keep_history: true, ignore_punctuation: true, ignore_accents: true, similar_spellings: true, base_forms: false, search_anywhere: false,
     chinese_variants: false,
   };
+  // The theme colours of Settings › Theme, each light or dark (settings.rs COLORS).
+  const THEME_COLORS = ["green", "teal", "blue", "purple", "rose", "orange"];
   // The search options of Settings › Searching, with their defaults. Those that change how
   // the headwords are read for searching make the library open again when they change.
   const SEARCH_DEFAULTS = {
@@ -159,6 +161,7 @@
   function applyAppearance(value) {
     appearance = {
       dark: value?.dark === true,
+      color: THEME_COLORS.includes(value?.color) ? value.color : "green",
       text_size: [13, 15, 18, 22].includes(value?.text_size) ? value.text_size : 15,
       show_filenames: value?.show_filenames !== false,
       tap_lookup: value?.tap_lookup === true,
@@ -170,7 +173,11 @@
         [option, typeof value?.[option] === "boolean" ? value[option] : SEARCH_DEFAULTS[option]])),
     };
     document.documentElement.dataset.theme = appearance.dark ? "dark" : "light";
-    try { localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light"); } catch {}
+    document.documentElement.dataset.color = appearance.color;
+    try {
+      localStorage.setItem("mdict-theme", appearance.dark ? "dark" : "light");
+      localStorage.setItem("mdict-color", appearance.color);
+    } catch {}
     document.documentElement.style.setProperty("--reading-text-size", `${appearance.text_size}px`);
     for (const page of pageSections) {
       updateDefinitionLabel(page);
@@ -1408,7 +1415,7 @@
     if (query === "about") {
       const credit = document.createElement("p");
       credit.className = "app-credit";
-      credit.textContent = `MDict-RT is an .mdx/.mdd dictionary tool built with Rust and ${web ? "WebAssembly" : "Tauri v2"} by Javad Mazyar.`;
+      credit.textContent = `MDict-RT is an .mdx/.mdd dictionary tool built with Rust and ${web ? "WebAssembly" : "Tauri"} by Javad Mazyar.`;
       definitions.appendChild(credit);
     }
     const heading = document.createElement("h1");
@@ -1930,7 +1937,7 @@
   });
 
   settingsButton.addEventListener("click", () => {
-    settingsTheme.value = appearance.dark ? "dark" : "light";
+    settingsTheme.value = `${appearance.color}-${appearance.dark ? "dark" : "light"}`;
     settingsTextSize.value = String(appearance.text_size);
     settingsDictionaryName.value = appearance.show_filenames ? "filename" : "title";
     settingsTapLookup.checked = appearance.tap_lookup;
@@ -1998,7 +2005,8 @@
     const hidden = orderItems.filter(item => item.hidden).map(item => item.file);
     const folder = files.length > 1 ? currentFolder : null;
     const next = {
-      dark: settingsTheme.value === "dark",
+      dark: settingsTheme.value.endsWith("-dark"),
+      color: settingsTheme.value.split("-")[0],
       text_size: Number(settingsTextSize.value),
       show_filenames: settingsDictionaryName.value === "filename",
       tap_lookup: settingsTapLookup.checked,

@@ -1,23 +1,25 @@
+/* The light green theme is the default; the other colours and the dark versions follow
+   the dark theme near the end (data-color and data-theme on the page, set by applyAppearance). */
 :root {
   --text: #1f2937;
   --surface: white;
-  --canvas: #edf1f5;
-  --panel: #f8fafc;
-  --sidebar: #f7f9fb;
-  --raised: #e2e8f0;
-  --subtle: #f1f5f9;
-  --hover: #eff6ff;
-  --border: #cbd5e1;
-  --separator: #dde4eb;
+  --canvas: #edf3ef;
+  --panel: #f7faf8;
+  --sidebar: #f6f9f7;
+  --raised: #e1e9e4;
+  --subtle: #f0f5f2;
+  --hover: #ecfdf3;
+  --border: #c9d6ce;
+  --separator: #dbe5df;
   --muted: #475569;
   --secondary: #64748b;
-  --link: #1e40af;
-  --accent: #2563eb;
-  --accent-soft: #dbeafe;
-  --accent-soft-text: #1e3a8a;
-  --accent-border: #93c5fd;
-  --focus-ring: rgba(37,99,235,.14);
-  --control: #eef2f6;
+  --link: #166534;
+  --accent: #15803d;
+  --accent-soft: #dcfce7;
+  --accent-soft-text: #14532d;
+  --accent-border: #86efac;
+  --focus-ring: rgba(21,128,61,.16);
+  --control: #edf2ef;
   --shadow: rgba(35,55,75,.08);
   --popup-shadow: rgba(30,41,59,.16);
   --danger: #991b1b;
@@ -718,6 +720,15 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .about-badge span:first-child { background: #555; }
 .about-badge span:last-child { background: var(--badge); font-weight: 600; }
 .mobile-app .settings-dialog .about-badges > .about-badge { font-size: 11px; line-height: 24px; }
+/* Phones: dialogs stay clear of the camera hole and the system bars, in either orientation.
+   They are centred, so the larger inset of each pair is kept on both sides. */
+.mobile-app .settings-dialog {
+  --dialog-inset-x: calc(12px + max(env(safe-area-inset-left), env(safe-area-inset-right)));
+  --dialog-inset-y: calc(12px + max(env(safe-area-inset-top), env(safe-area-inset-bottom)));
+  width: min(480px, calc(100vw - 2 * var(--dialog-inset-x)));
+  max-height: calc(100dvh - 2 * var(--dialog-inset-y));
+}
+.mobile-app .history-dialog form { max-height: calc(100dvh - 2 * var(--dialog-inset-y) - 2px); }
 
 /* The tap-to-look-up checkbox is drawn as an on/off switch. */
 .settings-dialog input[role="switch"] {
@@ -787,14 +798,19 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .settings-dialog .settings-footer button { min-height: 36px; padding: 6px 16px; border-radius: 8px; cursor: pointer; }
 .copy-dialog p { margin: 10px 20px 0; line-height: 1.5; color: var(--muted); }
 .history-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 34px); }
-.history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 8px 0 0; padding: 0 12px; list-style: none; }
-.history-list li { display: flex; align-items: center; gap: 2px; border-radius: 6px; }
-.history-list li:hover { background: var(--hover); }
+/* Rows across the dialog's full width with a thin line between them, tinted when pointed at
+   or moved to with the keys (no outline around the word). */
+.history-list { flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 8px 0 0; padding: 0; list-style: none; border-top: 1px solid var(--separator); }
+.history-list li { display: flex; align-items: center; gap: 2px; padding-right: 12px; border-bottom: 1px solid var(--separator); }
+.history-list li:is(:hover, :has(:focus-visible)) { background: var(--hover); }
+.history-list:empty { border-top: 0; }
+.settings-dialog .history-list button:focus-visible { outline: none; }
+:is(.history-remove, .history-pin):focus-visible { background: var(--raised); color: var(--text); }
 .history-word {
   flex: 1;
   min-width: 0;
   min-height: 30px;
-  padding: 3px 8px;
+  padding: 3px 8px 3px 20px;
   overflow: hidden;
   border: 0;
   background: none;
@@ -1092,6 +1108,38 @@ body.mobile-app {
 }
 :is(.dictionary, .components) .search-box input::-webkit-search-cancel-button { display: none; }
 
+/* The light themes in other colours (green is the default above). */
+:root[data-color="teal"] {
+  --canvas: #ecf3f3; --panel: #f7fafa; --sidebar: #f6f9f9; --raised: #e0e9e9;
+  --subtle: #eff5f5; --hover: #ecfeff; --border: #c8d6d6; --separator: #dae4e4; --control: #edf2f2;
+  --link: #115e59; --accent: #0f766e; --accent-soft: #ccfbf1; --accent-soft-text: #134e4a;
+  --accent-border: #5eead4; --focus-ring: rgba(15,118,110,.16);
+}
+:root[data-color="blue"] {
+  --canvas: #edf1f5; --panel: #f8fafc; --sidebar: #f7f9fb; --raised: #e2e8f0;
+  --subtle: #f1f5f9; --hover: #eff6ff; --border: #cbd5e1; --separator: #dde4eb; --control: #eef2f6;
+  --link: #1e40af; --accent: #2563eb; --accent-soft: #dbeafe; --accent-soft-text: #1e3a8a;
+  --accent-border: #93c5fd; --focus-ring: rgba(37,99,235,.14);
+}
+:root[data-color="purple"] {
+  --canvas: #f1eff6; --panel: #faf9fc; --sidebar: #f8f7fb; --raised: #e7e3ef;
+  --subtle: #f4f2f8; --hover: #f5f3ff; --border: #d4cfe0; --separator: #e3dfeb; --control: #f0eef5;
+  --link: #5b21b6; --accent: #7c3aed; --accent-soft: #ede9fe; --accent-soft-text: #4c1d95;
+  --accent-border: #c4b5fd; --focus-ring: rgba(124,58,237,.14);
+}
+:root[data-color="rose"] {
+  --canvas: #f6eff1; --panel: #fcf9fa; --sidebar: #fbf7f8; --raised: #eee3e6;
+  --subtle: #f8f1f3; --hover: #fff1f3; --border: #e0cfd4; --separator: #ebdfe2; --control: #f4eef0;
+  --link: #9f1239; --accent: #be123c; --accent-soft: #ffe4e6; --accent-soft-text: #881337;
+  --accent-border: #fda4af; --focus-ring: rgba(190,18,60,.14);
+}
+:root[data-color="orange"] {
+  --canvas: #f6f1ea; --panel: #fcfaf6; --sidebar: #fbf8f3; --raised: #eee6db;
+  --subtle: #f8f3ec; --hover: #fff7ed; --border: #e0d4c4; --separator: #ebe2d6; --control: #f4efe8;
+  --link: #9a3412; --accent: #c2410c; --accent-soft: #ffedd5; --accent-soft-text: #7c2d12;
+  --accent-border: #fdba74; --focus-ring: rgba(194,65,12,.14);
+}
+
 :root[data-theme="dark"] {
   color-scheme: dark;
   --text: #e4e6ea;
@@ -1101,17 +1149,17 @@ body.mobile-app {
   --sidebar: #191c20;
   --raised: #2a2e35;
   --subtle: #23272d;
-  --hover: #2c3440;
+  --hover: #26362e;
   --border: #3d434c;
   --separator: #30353d;
   --muted: #b3b9c2;
   --secondary: #9aa1ab;
-  --link: #8fb8ff;
-  --accent: #3b7cf0;
-  --accent-soft: #233a5e;
-  --accent-soft-text: #cfe0ff;
-  --accent-border: #4f7fc9;
-  --focus-ring: rgba(96,145,255,.25);
+  --link: #7ee2a8;
+  --accent: #1f8f50;
+  --accent-soft: #1f3d2c;
+  --accent-soft-text: #c8f2d8;
+  --accent-border: #3f9a67;
+  --focus-ring: rgba(74,200,130,.25);
   --control: #2f343c;
   --shadow: rgba(0,0,0,.3);
   --popup-shadow: rgba(0,0,0,.5);
@@ -1120,4 +1168,25 @@ body.mobile-app {
   /* A softly dimmed page keeps dictionary colors readable without a bright glare. */
   --entry-page: white;
   --entry-filter: brightness(.86);
+}
+/* The dark themes in other colours (green is the default above). */
+:root[data-theme="dark"][data-color="teal"] {
+  --hover: #253637; --link: #6fdccf; --accent: #14857a; --accent-soft: #1b3c3a;
+  --accent-soft-text: #c4f1ec; --accent-border: #3a958b; --focus-ring: rgba(70,200,185,.25);
+}
+:root[data-theme="dark"][data-color="blue"] {
+  --hover: #2c3440; --link: #8fb8ff; --accent: #3b7cf0; --accent-soft: #233a5e;
+  --accent-soft-text: #cfe0ff; --accent-border: #4f7fc9; --focus-ring: rgba(96,145,255,.25);
+}
+:root[data-theme="dark"][data-color="purple"] {
+  --hover: #312c40; --link: #c3a8ff; --accent: #7c4ddb; --accent-soft: #34295a;
+  --accent-soft-text: #e4daff; --accent-border: #8065c9; --focus-ring: rgba(160,120,255,.25);
+}
+:root[data-theme="dark"][data-color="rose"] {
+  --hover: #3a2a30; --link: #ff9cb3; --accent: #d0365f; --accent-soft: #4a2230;
+  --accent-soft-text: #ffd6e0; --accent-border: #c25774; --focus-ring: rgba(255,110,145,.25);
+}
+:root[data-theme="dark"][data-color="orange"] {
+  --hover: #3a3028; --link: #ffb77a; --accent: #c25a14; --accent-soft: #47301c;
+  --accent-soft-text: #ffe1c4; --accent-border: #c07a3d; --focus-ring: rgba(255,160,80,.25);
 }

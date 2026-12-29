@@ -10,6 +10,8 @@ use std::sync::Mutex;
 #[serde(default)]
 pub(crate) struct Appearance {
     pub(crate) dark: bool,
+    /// The theme's colour, one of `COLORS`; green by default.
+    pub(crate) color: String,
     pub(crate) text_size: u8,
     pub(crate) show_filenames: bool,
     /// Tapping a word in a definition looks it up.
@@ -39,6 +41,9 @@ pub(crate) struct Appearance {
     pub(crate) keep_history: bool,
 }
 
+/// The theme colours Settings offers, each in a light and a dark version.
+pub(crate) const COLORS: [&str; 6] = ["green", "teal", "blue", "purple", "rose", "orange"];
+
 impl Appearance {
     /// What searches ignore, fixed when a library opens.
     pub(crate) fn folding(&self) -> crate::search_key::Folding {
@@ -54,6 +59,7 @@ impl Default for Appearance {
     fn default() -> Self {
         Self {
             dark: false,
+            color: "green".into(),
             text_size: 15,
             show_filenames: true,
             tap_lookup: false,
@@ -232,6 +238,14 @@ impl PortableStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_from_before_the_theme_colours_open_green() {
+        let appearance: Appearance = serde_json::from_str(r#"{ "dark": true }"#).unwrap();
+        assert!(appearance.dark);
+        assert_eq!(appearance.color, "green");
+        assert!(COLORS.contains(&Appearance::default().color.as_str()));
+    }
 
     #[test]
     fn starts_with_defaults_when_the_settings_file_is_damaged() {

@@ -72,8 +72,12 @@ pub struct MdictFile {
     source: ArchiveSource,
     attributes: HashMap<String, String>,
     encoding: &'static Encoding,
-    /// Keys sorted by record offset (the order they appear in the file).
+    /// Keys sorted by record offset (the order they appear in the file). The library takes
+    /// them out (`take_keys`) once it has packed their headwords; records are read through
+    /// `offsets`.
     pub keys: Vec<KeyEntry>,
+    /// Each key's record offset, in the order of `keys`.
+    offsets: Vec<u64>,
     blocks: Vec<RecordBlock>,
     /// Key block sizes, used by Dictionary Tools to rebuild an archive.
     #[cfg(any(desktop, test))]
@@ -98,6 +102,12 @@ impl MdictFile {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn open(path: &Path, is_mdd: bool) -> Res<Self> {
         let file = open_source(path).map_err(|e| format!("cannot open file: {e}"))?;
+        Self::open_file(path, file, is_mdd)
+    }
+
+    /// Like `open`, with the file already open.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_file(path: &Path, file: File, is_mdd: bool) -> Res<Self> {
         let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
         let mut reader = BufReader::new(file);
         let archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
@@ -115,67 +125,93 @@ impl MdictFile {
         Self::read_index(source.clone(), BufReader::new(source.clone()), source.len(), is_mdd)
     }
 
+    /// Opens an `.mdx` file with the record table and key offsets saved from an earlier
+    /// opening (word_cache.rs): only its header is read, not its keys. The saved table is
+    /// checked against the file; `Err` means it does not fit, and the file is read in full.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn open_saved(path: &Path, file: File, table: &[[u64; 4]], total_size: u64, offsets: Vec<u64>) -> Res<Self> {
+        let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
+        let mut reader = BufReader::new(file);
+        let header = read_header(&mut reader, file_len, false)?;
+        let data_start = reader.stream_position().map_err(|e| format!("cannot read file position: {e}"))?;
+        let mut blocks = Vec::with_capacity(table.len());
+        let mut decompressed_offset = 0u64;
+        for &[file_offset, compressed_size, decompressed, decompressed_size] in table {
+            let fits = decompressed == decompressed_offset
+                && compressed_size <= MAX_COMPRESSED_RECORD
+                && decompressed_size <= MAX_RECORD_SIZE
+                && file_offset >= data_start
+                && file_offset.checked_add(compressed_size).is_some_and(|end| end <= file_len);
+            if !fits {
+                return Err("the saved record table does not fit the file".into());
+            }
+            blocks.push(RecordBlock { file_offset, compressed_size, decompressed_offset, decompressed_size });
+            decompressed_offset += decompressed_size;
+        }
+        if decompressed_offset != total_size
+            || offsets.windows(2).any(|pair| pair[0] > pair[1])
+            || offsets.last().is_some_and(|&last| last > total_size)
+        {
+            return Err("the saved key offsets do not fit the file".into());
+        }
+        let stylesheet = parse_stylesheet(header.attributes.get("StyleSheet").map(String::as_str));
+        Ok(Self {
+            source: path.to_path_buf(),
+            attributes: header.attributes,
+            encoding: header.encoding,
+            keys: Vec::new(),
+            offsets,
+            blocks,
+            #[cfg(any(desktop, test))]
+            key_block_info: Vec::new(),
+            total_size,
+            stylesheet,
+            cache: Mutex::new(VecDeque::new()),
+            v3: header.decoder,
+            file: Mutex::new(Some((reader.into_inner(), file_len))),
+        })
+    }
+
+    /// The keys, taken out: records are still read through their offsets.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_keys(&mut self) -> Vec<KeyEntry> {
+        std::mem::take(&mut self.keys)
+    }
+
+    /// The number of entries (or resources), also after `take_keys`.
+    pub fn entry_count(&self) -> usize {
+        self.offsets.len()
+    }
+
+    /// Each key's record offset, in key order, for word_cache.rs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn offsets(&self) -> &[u64] {
+        &self.offsets
+    }
+
+    /// The record blocks (file offset, compressed size, offset and size unpacked) and the
+    /// size of all records unpacked, for word_cache.rs.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn record_table(&self) -> (Vec<[u64; 4]>, u64) {
+        let table = self.blocks.iter()
+            .map(|b| [b.file_offset, b.compressed_size, b.decompressed_offset, b.decompressed_size])
+            .collect();
+        (table, self.total_size)
+    }
+
     fn read_index(
         source: ArchiveSource,
         mut reader: impl Read + Seek,
         file_len: u64,
         is_mdd: bool,
     ) -> Res<Self> {
-        let header_len = u32::from_be_bytes(read_array(&mut reader)?) as u64;
-        let header = read_vec(&mut reader, at_most(header_len, MAX_HEADER_SIZE)?, file_len)?;
-        let header_checksum = u32::from_le_bytes(read_array(&mut reader)?);
-        let header_text = if header.starts_with(&[0xff, 0xfe])
-            || header.starts_with(&[0xfe, 0xff])
-            || header.get(1) == Some(&0)
-            || header.ends_with(&[0, 0])
-        {
-            let encoding = if header.starts_with(&[0xfe, 0xff]) { UTF_16BE } else { UTF_16LE };
-            encoding.decode_with_bom_removal(&header).0
-        } else {
-            UTF_8.decode_with_bom_removal(&header).0
-        };
-        let attributes = parse_attributes(&header_text);
-
-        let version: f32 = attributes
-            .get("GeneratedByEngineVersion")
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(2.0);
-        if version >= 4.0 {
-            return Err(format!("MDict format version {version} is not supported"));
-        }
-        let encrypted: u32 = match attributes.get("Encrypted").map(|v| v.trim()) {
-            None | Some("") => 0,
-            Some(v) if v.eq_ignore_ascii_case("no") => 0,
-            Some(v) if v.eq_ignore_ascii_case("yes") => 1,
-            Some(v) => v.parse().unwrap_or(0),
-        };
-        if version < 3.0 && encrypted & 1 != 0 {
-            return Err(
-                "this dictionary is locked with a registration code, which is not supported"
-                    .into(),
-            );
-        }
-
-        let encoding = if version >= 3.0 {
-            UTF_8
-        } else if is_mdd {
-            UTF_16LE
-        } else {
-            encoding_for(attributes.get("Encoding").map(String::as_str))
-        };
-        let decoder = if version >= 3.0 {
-            if adler2::adler32_slice(&header) != header_checksum {
-                return Err("invalid MDict 3.0 header checksum".into());
-            }
-            Some(v3::BlockDecoder::new(attributes.get("UUID").map(String::as_str)))
-        } else {
-            None
-        };
+        let Header { attributes, encoding, decoder, version, encrypted } = read_header(&mut reader, file_len, is_mdd)?;
         let ArchiveIndex { mut keys, blocks, key_block_info, total_size } = match &decoder {
             Some(decoder) => v3::read_index(&mut reader, file_len, decoder)?,
             None => read_legacy_index(&mut reader, file_len, encoding, version >= 2.0, encrypted)?,
         };
         keys.sort_by_key(|key| key.offset);
+        let offsets = keys.iter().map(|key| key.offset).collect();
         let stylesheet = parse_stylesheet(attributes.get("StyleSheet").map(String::as_str));
 
         #[cfg(not(any(desktop, test)))]
@@ -185,6 +221,7 @@ impl MdictFile {
             attributes,
             encoding,
             keys,
+            offsets,
             blocks,
             #[cfg(any(desktop, test))]
             key_block_info,
@@ -220,9 +257,9 @@ impl MdictFile {
 
     /// Raw bytes of the record that belongs to `self.keys[index]`.
     pub fn record_bytes(&self, index: usize) -> Res<Vec<u8>> {
-        let start = self.keys.get(index).ok_or("entry not found")?.offset;
-        let next = self.keys.partition_point(|key| key.offset <= start);
-        let end = self.keys.get(next).map_or(self.total_size, |key| key.offset);
+        let start = *self.offsets.get(index).ok_or("entry not found")?;
+        let next = self.offsets.partition_point(|&offset| offset <= start);
+        let end = self.offsets.get(next).copied().unwrap_or(self.total_size);
         if end < start || end - start > MAX_RECORD_SIZE {
             return Err("invalid record size".into());
         }
@@ -347,6 +384,70 @@ impl MdictFile {
         push_styled(&mut out, &text[segment_start..], current);
         out
     }
+}
+
+/// What the header of an MDict file says about reading the rest.
+struct Header {
+    attributes: HashMap<String, String>,
+    encoding: &'static Encoding,
+    decoder: Option<v3::BlockDecoder>,
+    version: f32,
+    encrypted: u32,
+}
+
+/// Reads the header at the start of an MDict file, leaving `reader` just after it.
+fn read_header(mut reader: impl Read, file_len: u64, is_mdd: bool) -> Res<Header> {
+    let header_len = u32::from_be_bytes(read_array(&mut reader)?) as u64;
+    let header = read_vec(&mut reader, at_most(header_len, MAX_HEADER_SIZE)?, file_len)?;
+    let header_checksum = u32::from_le_bytes(read_array(&mut reader)?);
+    let header_text = if header.starts_with(&[0xff, 0xfe])
+        || header.starts_with(&[0xfe, 0xff])
+        || header.get(1) == Some(&0)
+        || header.ends_with(&[0, 0])
+    {
+        let encoding = if header.starts_with(&[0xfe, 0xff]) { UTF_16BE } else { UTF_16LE };
+        encoding.decode_with_bom_removal(&header).0
+    } else {
+        UTF_8.decode_with_bom_removal(&header).0
+    };
+    let attributes = parse_attributes(&header_text);
+
+    let version: f32 = attributes
+        .get("GeneratedByEngineVersion")
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(2.0);
+    if version >= 4.0 {
+        return Err(format!("MDict format version {version} is not supported"));
+    }
+    let encrypted: u32 = match attributes.get("Encrypted").map(|v| v.trim()) {
+        None | Some("") => 0,
+        Some(v) if v.eq_ignore_ascii_case("no") => 0,
+        Some(v) if v.eq_ignore_ascii_case("yes") => 1,
+        Some(v) => v.parse().unwrap_or(0),
+    };
+    if version < 3.0 && encrypted & 1 != 0 {
+        return Err(
+            "this dictionary is locked with a registration code, which is not supported"
+                .into(),
+        );
+    }
+
+    let encoding = if version >= 3.0 {
+        UTF_8
+    } else if is_mdd {
+        UTF_16LE
+    } else {
+        encoding_for(attributes.get("Encoding").map(String::as_str))
+    };
+    let decoder = if version >= 3.0 {
+        if adler2::adler32_slice(&header) != header_checksum {
+            return Err("invalid MDict 3.0 header checksum".into());
+        }
+        Some(v3::BlockDecoder::new(attributes.get("UUID").map(String::as_str)))
+    } else {
+        None
+    };
+    Ok(Header { attributes, encoding, decoder, version, encrypted })
 }
 
 fn read_legacy_index(

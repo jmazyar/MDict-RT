@@ -135,7 +135,7 @@ def main():
               page.evaluate("document.querySelector('#definitions > :first-child').className") == "app-credit")
         check("About without dictionaries shows only the credit",
               page.locator("#definitions > *").count() == 2
-              and page.inner_text(".app-credit").startswith("MDict-RT is an .mdx/.mdd dictionary tool built with Rust and Tauri v2"))
+              and page.inner_text(".app-credit").startswith("MDict-RT is an .mdx/.mdd dictionary tool built with Rust and Tauri"))
         page.click("#choose-folder")
         page.wait_for_timeout(300)
         check("loading a folder shows the word prompt", "Type a word" in page.inner_text("#definitions"))
@@ -530,6 +530,20 @@ def main():
         page.click("#open-settings")
         check("Settings lists the dictionaries to open first",
               page.locator("#settings-open-first option").all_inner_texts() == ["First dictionary", "a", "b"])
+        check("the theme is green and light by default",
+              page.input_value("#settings-theme") == "green-light"
+              and page.evaluate("document.documentElement.dataset.color") == "green")
+        check("Settings offers each colour light and dark",
+              len(page.locator("#settings-theme option").all()) == 12)
+        page.select_option("#settings-theme", "purple-dark")
+        page.click("text=Save settings")
+        page.wait_for_timeout(300)
+        check("a chosen theme colours the page",
+              page.evaluate("[document.documentElement.dataset.color, document.documentElement.dataset.theme]") == ["purple", "dark"]
+              and page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == "#7c4ddb")
+        page.click("#open-settings")
+        check("and Settings shows it next time", page.input_value("#settings-theme") == "purple-dark")
+        page.select_option("#settings-theme", "green-light")
         page.select_option("#settings-open-first", "German/b.mdx")
         page.uncheck("#settings-open-last")
         page.click("text=Save settings")

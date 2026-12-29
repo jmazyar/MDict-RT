@@ -72,7 +72,7 @@ The links download the newest release. If a link does not work, that release doe
 - **Android:** download the APK and open it. Your phone may ask you to allow installing apps from your browser or file manager.
 - **iPhone and iPad:** MDict-RT is not in the App Store. Download the `.ipa` and install it with a sideloading tool such as [AltStore](https://altstore.io/), [SideStore](https://sidestore.io/), or [Sideloadly](https://sideloadly.io/), which signs it with your Apple ID. With a free Apple ID, Apple lets an app installed this way run for 7 days at a time; AltStore and SideStore renew it for you. The Simulator build is for trying the app in Xcode's Simulator on an Apple Silicon Mac.
 
-MDict-RT keeps its settings in an `mdict-data` folder beside the app, so a portable copy can be carried on a USB drive with its settings. If that folder cannot be written, for example after installing to Program Files, settings are kept in your user profile instead. Put a folder named `M Dict` with your dictionaries beside the app, and it is opened the first time you start MDict-RT.
+MDict-RT keeps its settings in an `mdict-data` folder beside the app, so a portable copy can be carried on a USB drive with its settings. If that folder cannot be written, for example after installing to Program Files, settings are kept in your user profile instead. Put a folder named `M Dict` with your dictionaries beside the app, and it is opened the first time you start MDict-RT. After a dictionary is opened the first time, the app also keeps its word list there (in `word-lists`), so later starts are much quicker; deleting that folder is safe, as the lists are made again. Phones keep these lists in the app's cache.
 
 ## Getting started
 
@@ -108,7 +108,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 
 ## Settings
 
-- **Theme:** Light or Dark.
+- **Theme:** Green, Teal, Blue, Purple, Rose or Orange, each light or dark. Green light is the default.
 - **Text size** of the definitions.
 - **Dictionary names:** show each dictionary's filename (the default) or its title above its definitions.
 - **Dictionaries → Order and visibility:** with **Show folders** on (the default), the list shows your dictionary folders, with how many dictionaries each holds (hover for their names). **Move up** and **Move down** move a whole folder, and **Hide** hides all its dictionaries. A folder that holds just one dictionary and is named after it, such as `Sample Dictionary 2024/Sample Dictionary 2024.mdx`, counts as part of the folder above it. Turn **Show folders** off to list the dictionaries themselves by filename (hover for the title) and move or hide them one by one. Sort them by folder (the default), title, filename, or number of entries. **Hide** leaves a dictionary out of lookups, the word index, and About pages without removing it; **Show** brings it back. Both are remembered for each dictionary folder.

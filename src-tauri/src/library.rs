@@ -1,7 +1,9 @@
 //! A collection of MDict dictionaries loaded from a folder.
 
+use crate::headwords::{Headwords, WordList};
 use crate::mdict::MdictFile;
 use crate::search_key::Folding;
+use crate::word_cache;
 use serde::Serialize;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -109,13 +111,13 @@ pub struct Dictionary {
     path: PathBuf,
     dir: PathBuf,
     mdx: MdictFile,
-    /// (headword in lowercase, index into `mdx.keys`), sorted by headword: the word index,
-    /// which lists the headwords as they are written.
-    index: Vec<(String, u32)>,
-    /// (headword as Settings › Searching reads it, index into `mdx.keys`), sorted, only for the
-    /// headwords that read differently, such as "kamehameha the great" for “Kamehameha the
-    /// Great.”. Searches look in both.
-    folded: Vec<(String, u32)>,
+    /// The headwords, packed: the word index (in lowercase, sorted), and the headwords that
+    /// Settings › Searching reads differently. Searches look in both.
+    words: Headwords,
+    /// What the saved word list must match, and whether it still has to be saved, when word
+    /// lists are kept (word_cache.rs).
+    stamp: Option<word_cache::Stamp>,
+    unsaved: AtomicBool,
     mdd_paths: Vec<PathBuf>,
     /// Hidden in Settings: left out of lookups and the word index.
     hidden: AtomicBool,
@@ -125,8 +127,12 @@ pub struct Dictionary {
 
 struct Resources {
     mdds: Vec<MdictFile>,
-    /// normalized resource path -> (index into `mdds`, index into its keys).
-    paths: HashMap<String, (u32, u32)>,
+    /// The normalized resource paths, sorted, packed in one string (each ends at
+    /// `name_ends`), with where each one is: (index into `mdds`, index into its keys). Packed
+    /// like the headwords, as an `.mdd` can hold hundreds of thousands of names.
+    names: String,
+    name_ends: Vec<u32>,
+    places: Vec<(u32, u32)>,
 }
 
 impl Resources {
@@ -138,15 +144,42 @@ impl Resources {
                 Err(e) => eprintln!("{}: {e}", path.display()),
             }
         }
-        let mut paths = HashMap::with_capacity(mdds.iter().map(|mdd| mdd.keys.len()).sum());
+        let mut found: Vec<(String, u32, u32)> = Vec::with_capacity(mdds.iter().map(|mdd| mdd.keys.len()).sum());
         for (m, mdd) in mdds.iter_mut().enumerate() {
-            for (k, key) in mdd.keys.iter_mut().enumerate() {
-                // Resources are found through `paths` from here on, so their names are freed.
-                let name = std::mem::take(&mut key.text);
-                paths.entry(normalize_resource(&name)).or_insert((m as u32, k as u32));
+            // Resources are found through `names` from here on, so the keys are freed.
+            for (k, key) in mdd.take_keys().into_iter().enumerate() {
+                found.push((normalize_resource(&key.text), m as u32, k as u32));
             }
         }
-        Self { mdds, paths }
+        // A name found twice is read from the first file and key that has it.
+        found.sort_unstable();
+        found.dedup_by(|later, first| later.0 == first.0);
+        let mut resources = Self { mdds, names: String::new(), name_ends: Vec::new(), places: Vec::new() };
+        for (name, m, k) in found {
+            let Ok(end) = u32::try_from(resources.names.len() + name.len()) else { break };
+            resources.names.push_str(&name);
+            resources.name_ends.push(end);
+            resources.places.push((m, k));
+        }
+        resources
+    }
+
+    /// Where the resource with this normalized path is: (index into `mdds`, index into its keys).
+    fn find(&self, name: &str) -> Option<(u32, u32)> {
+        let at = |i: usize| {
+            let start = if i == 0 { 0 } else { self.name_ends[i - 1] as usize };
+            &self.names[start..self.name_ends[i] as usize]
+        };
+        let (mut low, mut high) = (0, self.name_ends.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match at(middle).cmp(name) {
+                std::cmp::Ordering::Less => low = middle + 1,
+                std::cmp::Ordering::Greater => high = middle,
+                std::cmp::Ordering::Equal => return Some(self.places[middle]),
+            }
+        }
+        None
     }
 }
 
@@ -160,20 +193,6 @@ pub struct Library {
     /// run on several threads, so an older one can finish after a newer one.
     last_lookup: Mutex<(usize, String, Vec<Definition>)>,
     lookups: AtomicUsize,
-}
-
-/// The entries of a sorted list whose key is `key`.
-fn equal<'a>(list: &'a [(String, u32)], key: &str) -> &'a [(String, u32)] {
-    let start = list.partition_point(|(entry, _)| entry.as_str() < key);
-    let len = list[start..].partition_point(|(entry, _)| entry == key);
-    &list[start..start + len]
-}
-
-/// The entries of a sorted list whose key starts with `prefix`.
-fn starting<'a>(list: &'a [(String, u32)], prefix: &str) -> &'a [(String, u32)] {
-    let start = list.partition_point(|(entry, _)| entry.as_str() < prefix);
-    let len = list[start..].partition_point(|(entry, _)| entry.starts_with(prefix));
-    &list[start..start + len]
 }
 
 /// The number after a headword, as in "bank (1)", "bank [2]", "bank 3" or "bank¹": up to three
@@ -214,7 +233,23 @@ fn normalize_resource(path: &str) -> String {
 
 impl Dictionary {
     fn load(path: &Path, folding: Folding) -> Result<Self, String> {
-        let mdx = MdictFile::open(path, false)?;
+        let file = crate::files::open(path).map_err(|e| format!("cannot open file: {e}"))?;
+        let stamp = word_cache::Stamp::of(path, &file, folding);
+        // The word list saved last time when it still fits the file, else the file in full.
+        let saved = stamp.as_ref().and_then(word_cache::load);
+        let (mdx, words, unsaved) = match saved {
+            Some(saved) => match MdictFile::open_saved(path, file, &saved.table, saved.total_size, saved.offsets) {
+                Ok(mdx) => (mdx, saved.words, false),
+                Err(_) => {
+                    let (mdx, words) = read_headwords(MdictFile::open(path, false)?, folding)?;
+                    (mdx, words, true)
+                }
+            },
+            None => {
+                let (mdx, words) = read_headwords(MdictFile::open_file(path, file, false)?, folding)?;
+                (mdx, words, true)
+            }
+        };
         let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let stem = path
             .file_stem()
@@ -230,25 +265,14 @@ impl Dictionary {
 
         let mdd_paths = find_resource_files(&dir, &stem);
 
-        let mut index: Vec<(String, u32)> = Vec::with_capacity(mdx.keys.len());
-        let mut folded: Vec<(String, u32)> = Vec::new();
-        for (i, key) in mdx.keys.iter().enumerate() {
-            let plain = key.text.trim().to_lowercase();
-            if let Some(read) = folding.changed_word(&plain) {
-                folded.push((read, i as u32));
-            }
-            index.push((plain, i as u32));
-        }
-        index.sort_unstable();
-        folded.sort_unstable();
-
         Ok(Self {
             title,
             path: path.to_path_buf(),
             dir,
             mdx,
-            index,
-            folded,
+            words,
+            unsaved: AtomicBool::new(unsaved && stamp.is_some()),
+            stamp,
             mdd_paths,
             hidden: AtomicBool::new(false),
             resources: OnceLock::new(),
@@ -262,9 +286,10 @@ impl Dictionary {
     fn matching(&self, word: &str, folding: Folding) -> Vec<u32> {
         let plain = word.trim().to_lowercase();
         let key = folding.word(word);
-        let mut found: Vec<u32> = equal(&self.index, &plain).iter().map(|(_, i)| *i).collect();
+        let index = self.words.index();
+        let mut found: Vec<u32> = index.equal(&plain).iter().map(|(_, i)| i).collect();
         if found.is_empty() {
-            found = equal(&self.index, &key).iter().chain(equal(&self.folded, &key)).map(|(_, i)| *i).collect();
+            found = index.equal(&key).iter().chain(self.words.folded().equal(&key).iter()).map(|(_, i)| i).collect();
         }
         let mut seen: HashSet<u32> = found.iter().copied().collect();
         // "bank (1)", "bank 1" or "bank¹": their keys follow the word's, as a space, a bracket
@@ -275,12 +300,12 @@ impl Dictionary {
             for (from, to) in [(' ', '`'), ('\u{b2}', '\u{207a}')] {
                 let low = format!("{base}{from}");
                 let high = format!("{base}{to}");
-                let start = self.index.partition_point(|(entry, _)| entry.as_str() < low.as_str());
-                let end = self.index.partition_point(|(entry, _)| entry.as_str() < high.as_str());
-                for (entry, i) in &self.index[start..end.max(start)] {
+                let start = index.partition_point(|entry| entry < low.as_str());
+                let end = index.partition_point(|entry| entry < high.as_str());
+                for (entry, i) in index.slice(start, end.max(start)).iter() {
                     if let Some(number) = entry.get(base.len()..).and_then(entry_number) {
-                        if seen.insert(*i) {
-                            numbered.push((number, *i));
+                        if seen.insert(i) {
+                            numbered.push((number, i));
                         }
                     }
                 }
@@ -329,7 +354,7 @@ impl Dictionary {
         }
 
         let resources = self.resources();
-        let &(mdd, key) = resources.paths.get(&normalize_resource(relative))?;
+        let (mdd, key) = resources.find(&normalize_resource(relative))?;
         resources.mdds[mdd as usize].record_bytes(key as usize).ok()
     }
 
@@ -376,10 +401,17 @@ impl Dictionary {
             return Some(icon.file_name()?.to_str()?.into());
         }
         icon_candidates(&self.mdx, stem).into_iter().find(|path| {
-            self.local_resource(path).is_some() || self.resources().paths.contains_key(&normalize_resource(path))
+            self.local_resource(path).is_some() || self.resources().find(&normalize_resource(path)).is_some()
         })
     }
 
+}
+
+/// Packs the headwords of an `.mdx` file read in full, and frees its keys.
+fn read_headwords(mut mdx: MdictFile, folding: Folding) -> Result<(MdictFile, Headwords), String> {
+    let keys = mdx.take_keys();
+    let words = Headwords::build(keys.iter().map(|key| key.text.as_str()), folding)?;
+    Ok((mdx, words))
 }
 
 /// Finds `<stem>.mdd`, `<stem>.1.mdd`, `<stem>.2.mdd`, ... next to an `.mdx` file.
@@ -502,6 +534,22 @@ impl Library {
         }
     }
 
+    /// Saves the word lists of the dictionaries read in full (word_cache.rs), while `current()`
+    /// holds, so the next start reads them quickly. Run in the background after loading.
+    pub fn save_word_lists(&self, current: impl Fn() -> bool) {
+        for dictionary in &self.dictionaries {
+            if !current() {
+                return;
+            }
+            if dictionary.unsaved.swap(false, Ordering::Relaxed) {
+                if let Some(stamp) = &dictionary.stamp {
+                    word_cache::save(stamp, &dictionary.mdx, &dictionary.words);
+                }
+            }
+        }
+        word_cache::prune();
+    }
+
     /// Reads the `.mdd` files of the shown dictionaries in the background after loading, while
     /// `current()` holds, so the first definitions with pictures or sounds do not wait for them.
     /// Hidden ones are read when first needed.
@@ -554,7 +602,7 @@ impl Library {
                     id,
                     title: d.title.clone(),
                     file: self.relative_file(d),
-                    entries: d.mdx.keys.len(),
+                    entries: d.words.len(),
                     resource_files: d.mdd_paths.len(),
                 })
                 .collect(),
@@ -585,18 +633,19 @@ impl Library {
         // starting with k; then by the headword itself.
         let mut merged: BTreeMap<(String, String), &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
-            let mut lists = vec![starting(&dictionary.index, &plain)];
+            let words = &dictionary.words;
+            let mut lists = vec![words.index().starting(&plain)];
             if key != plain {
-                lists.push(starting(&dictionary.index, &key));
+                lists.push(words.index().starting(&key));
             }
-            lists.push(starting(&dictionary.folded, &key));
+            lists.push(words.folded().starting(&key));
             for list in lists {
                 let mut taken = 0;
-                for (_, i) in list {
+                for (_, i) in list.iter() {
                     if taken >= limit {
                         break;
                     }
-                    let text = dictionary.mdx.keys[*i as usize].text.trim();
+                    let text = words.written(i);
                     let sort = (self.folding.word(text), text.to_lowercase());
                     if !text.is_empty() && !merged.contains_key(&sort) {
                         merged.insert(sort, text);
@@ -630,17 +679,18 @@ impl Library {
         let keep = limit * 2;
         let mut found: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
-            let lists = [(&dictionary.index, plain), (&dictionary.index, key), (&dictionary.folded, key)];
+            let words = &dictionary.words;
+            let lists = [(words.index(), plain), (words.index(), key), (words.folded(), key)];
             for (list, part) in lists {
                 for (entry, i) in list.iter() {
                     if entry.starts_with(part) || !entry.contains(part) {
                         continue;
                     }
-                    if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry.as_str()) {
+                    if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry) {
                         continue;
                     }
                     // The first spelling found is kept, as in `suggest`.
-                    found.entry(entry.as_str()).or_insert(dictionary.mdx.keys[*i as usize].text.trim());
+                    found.entry(entry).or_insert(words.written(i));
                     if found.len() > keep {
                         found.pop_last();
                     }
@@ -660,17 +710,17 @@ impl Library {
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
             let mut taken = 0;
-            for (key, i) in &dictionary.index {
+            for (key, i) in dictionary.words.index().iter() {
                 if taken >= limit {
                     break;
                 }
-                if !key.is_empty() && !merged.contains_key(key.as_str()) {
-                    merged.insert(key.as_str(), &dictionary.mdx.keys[*i as usize].text);
+                if !key.is_empty() && !merged.contains_key(key) {
+                    merged.insert(key, dictionary.words.written(i));
                     taken += 1;
                 }
             }
         }
-        merged.into_values().take(limit).map(|word| word.trim().to_string()).collect()
+        merged.into_values().take(limit).map(str::to_string).collect()
     }
 
     /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
@@ -680,24 +730,24 @@ impl Library {
         let from = from.trim().to_lowercase();
         let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
         for dictionary in self.searched(dictionary) {
-            let index = &dictionary.index;
-            let words: Box<dyn Iterator<Item = &(String, u32)> + '_> = if forward {
-                Box::new(index[index.partition_point(|(key, _)| key.as_str() <= from.as_str())..].iter())
+            let index = dictionary.words.index();
+            let words: Box<dyn Iterator<Item = (&str, u32)> + '_> = if forward {
+                Box::new(index.slice(index.partition_point(|key| key <= from.as_str()), index.len()).iter())
             } else {
-                Box::new(index[..index.partition_point(|(key, _)| key.as_str() < from.as_str())].iter().rev())
+                Box::new(index.slice(0, index.partition_point(|key| key < from.as_str())).iter().rev())
             };
             let mut taken = 0;
             for (key, i) in words {
                 if taken >= limit {
                     break;
                 }
-                if !key.is_empty() && !merged.contains_key(key.as_str()) {
-                    merged.insert(key.as_str(), &dictionary.mdx.keys[*i as usize].text);
+                if !key.is_empty() && !merged.contains_key(key) {
+                    merged.insert(key, dictionary.words.written(i));
                     taken += 1;
                 }
             }
         }
-        let words = merged.into_values().map(|word| word.trim().to_string());
+        let words = merged.into_values().map(str::to_string);
         if forward {
             words.take(limit).collect()
         } else {
@@ -713,20 +763,20 @@ impl Library {
     /// as they are written: “Kamehameha the Great.” is under “, which the page shows in #.
     pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
         let prefix = prefix.to_lowercase();
-        let ranges: Vec<&[(String, u32)]> = self.searched(dictionary).map(|d| starting(&d.index, &prefix)).collect();
+        let ranges: Vec<WordList<'_>> = self.searched(dictionary).map(|d| d.words.index().starting(&prefix)).collect();
         // Merges the dictionaries' sorted ranges, smallest key first, counting each headword once.
         let mut next = vec![0usize; ranges.len()];
         let mut heap: BinaryHeap<Reverse<(&str, usize)>> = ranges
             .iter()
             .enumerate()
-            .filter_map(|(at, range)| range.first().map(|(key, _)| Reverse((key.as_str(), at))))
+            .filter_map(|(at, range)| range.first().map(|(key, _)| Reverse((key, at))))
             .collect();
         let mut groups: Vec<(String, usize)> = Vec::new();
         let mut previous: Option<&str> = None;
         while let Some(Reverse((key, at))) = heap.pop() {
             next[at] += 1;
             if let Some((following, _)) = ranges[at].get(next[at]) {
-                heap.push(Reverse((following.as_str(), at)));
+                heap.push(Reverse((following, at)));
             }
             if key.is_empty() || previous == Some(key) {
                 continue;
@@ -761,21 +811,22 @@ impl Library {
             let mut here: HashMap<String, (usize, &str)> = HashMap::new();
             // Headwords the settings read differently are compared in that form only.
             let mut read_differently = HashSet::new();
-            for (key, i) in &dictionary.folded {
-                read_differently.insert(*i);
+            let words = &dictionary.words;
+            for (key, i) in words.folded().iter() {
+                read_differently.insert(i);
                 if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
-                    let text = dictionary.mdx.keys[*i as usize].text.trim();
+                    let text = words.written(i);
                     here.entry(text.to_lowercase()).or_insert((edits, text));
                 }
             }
             let mut previous: Option<&str> = None;
-            for (key, i) in &dictionary.index {
-                if previous == Some(key.as_str()) || read_differently.contains(i) {
+            for (key, i) in words.index().iter() {
+                if previous == Some(key) || read_differently.contains(&i) {
                     continue;
                 }
-                previous = Some(key.as_str());
+                previous = Some(key);
                 if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
-                    here.entry(key.clone()).or_insert((edits, dictionary.mdx.keys[*i as usize].text.trim()));
+                    here.entry(key.to_string()).or_insert((edits, words.written(i)));
                 }
             }
             for (key, (edits, text)) in here {
@@ -858,7 +909,7 @@ impl Library {
 
         Some(format!(
             "<p>{} entries · {} resource files</p><p>No description is included with this dictionary.</p>",
-            dictionary.mdx.keys.len(),
+            dictionary.words.len(),
             dictionary.mdd_paths.len()
         ))
     }
