@@ -526,15 +526,26 @@ installNow.addEventListener("click", () => installPrompt && install());
 const keepFiles = () => navigator.storage?.persist?.().catch(() => {});
 if (installed()) keepFiles();
 addEventListener("appinstalled", () => { installButton.hidden = true; installDialog.close(); keepFiles(); });
+// Remembered for the tab until the dialog is closed, so it opens again if the page reloads into
+// a new release (below).
 if (new URLSearchParams(location.search).has("install")) {
   history.replaceState(null, "", location.pathname + location.hash);
-  if (!installed()) installDialog.showModal();
+  sessionStorage.setItem("mdict-install", "1");
 }
+installDialog.addEventListener("close", () => sessionStorage.removeItem("mdict-install"));
+if (sessionStorage.getItem("mdict-install") && !installed()) installDialog.showModal();
 
 // The dictionary UI expects its backend to be installed before startup.
 // Installed as an app (PWA), the site's files are kept for offline use (sw.js, made by
 // build.mjs). Service workers need a secure http(s) page.
+// A page opened from the saved files is of the release saved before; a newer one is fetched in
+// the background and takes over. With no dictionaries chosen yet, the page reloads into it at
+// once; otherwise the new release shows the next time the page opens.
 if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
+  const before = navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (before && !current && !candidate) location.reload();
+  });
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
 

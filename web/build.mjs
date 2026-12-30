@@ -144,7 +144,10 @@ const CACHE = ${JSON.stringify(cache)};
 const FILES = ${JSON.stringify(files)};
 
 self.addEventListener("install", event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
+  // Straight from the server, not from the browser's own (possibly older) copies.
+  event.waitUntil(caches.open(CACHE)
+    .then(cache => cache.addAll(FILES.map(file => new Request(file, { cache: "reload" }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener("activate", event => {
@@ -155,7 +158,8 @@ self.addEventListener("activate", event => {
 
 // The site's files, the page included, come from the cache, so the page and its scripts are
 // always of one release; else from the network. A new release is fetched in the background
-// (a changed sw.js) and used the next time the app opens. Anything else is left alone.
+// (a changed sw.js); backend.js reloads into it while no dictionaries are chosen, or else it is
+// used the next time the app opens. Anything else is left alone.
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
