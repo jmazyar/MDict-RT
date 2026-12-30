@@ -700,7 +700,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .about-text { flex: 1 1 auto; min-width: 0; color: var(--secondary); font-size: 13px; }
 .about-text strong { display: block; color: var(--text); font-size: 14px; }
 .about-text small { display: block; margin-top: 2px; }
-#build-date { color: var(--muted); font-size: 11px; }
 #build-date:empty { display: none; }
 .about-row > button { flex: none; min-height: 32px; }
 /* Small coloured badges under the version: what MDict-RT is built with, and the sponsor
@@ -847,9 +846,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .settings-dialog .history-list button:is(.history-remove, .history-pin):hover { background: var(--hover); color: var(--text); }
 .settings-dialog .history-list button:is(.history-remove, .history-pin):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 :is(.history-remove, .history-pin) svg { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
-/* An unpinned pin shows its icon faintly (fully on the row pointed at or moved to). */
-.history-pin:not([aria-pressed="true"]) svg { opacity: .45; }
-.history-list li:is(:hover, :focus-within) .history-pin svg { opacity: 1; }
 /* A pinned word's pin: a white pin on the accent colour, which stands out in the list. */
 .settings-dialog .history-list button.history-pin[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: white; }
 .settings-dialog .history-list button.history-pin[aria-pressed="true"]:hover { filter: brightness(1.1); }
