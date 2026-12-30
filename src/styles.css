@@ -700,7 +700,8 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .about-text { flex: 1 1 auto; min-width: 0; color: var(--secondary); font-size: 13px; }
 .about-text strong { display: block; color: var(--text); font-size: 14px; }
 .about-text small { display: block; margin-top: 2px; }
-#build-date { color: var(--muted); font-weight: 400; }
+#build-date { color: var(--muted); font-size: 11px; }
+#build-date:empty { display: none; }
 .about-row > button { flex: none; min-height: 32px; }
 /* Small coloured badges under the version: what MDict-RT is built with, and the sponsor
    pages. `.about-badges > .about-badge` outranks `.settings-dialog button:not(.primary)`,

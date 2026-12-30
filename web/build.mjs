@@ -41,7 +41,7 @@ const buildDate = /^\d{4}-\d{2}-\d{2}$/.test(process.env.MDICT_BUILD_DATE || "")
 // Each replacement must match, so a change to the app's page cannot silently break the site.
 let html = await readFile(fromRoot("src/index.html"), "utf8");
 for (const [pattern, replacement] of [
-  ['<span id="build-date"></span>', `<span id="build-date" data-date="${buildDate}"></span>`],
+  ['<small id="build-date"></small>', `<small id="build-date" data-date="${buildDate}"></small>`],
   ['href="/styles.css"', 'href="./styles.css"'],
   ['src="/theme.js"', 'src="./theme.js"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.
