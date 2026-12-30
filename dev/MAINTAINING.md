@@ -20,7 +20,7 @@ All tests run on GitHub, so nothing needs to be installed to test a change. Open
 
 ## Build/Release workflow
 
-Releases are started by hand only; pushing does not start a build. Open **Actions → Build/Release → Run workflow** ([release.yml](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml)). Choose the branch to build, then tick what to run: **Update README screenshots** and the platforms. Everything is ticked by default. The tests always run.
+Releases are started by hand only; pushing does not start a build. Open **Actions → Build/Release → Run workflow** ([release.yml](https://github.com/jmazyar/MDict-RT/actions/workflows/release.yml)). Choose the branch to build, then tick what to run: **Update README screenshots** and the platforms. Every platform is ticked by default; **Update README screenshots** is not. The tests always run.
 
 - With any platform ticked, the run replaces the single release under **GitHub Releases** with those platforms, once the tests and the selected builds succeed. There are no version numbers or version tags: there is always one release, **MDict-RT**, with the tag `latest` at the commit it was built from, and each publish replaces it (see [One release](#one-release)). The packages are also kept as **Artifacts** on the run.
 - With **Build and test only, without replacing the release** ticked (the first box, off by default), the ticked platforms are built and tested the same way, but the release and GitHub Pages stay as they are: the packages are only kept as **Artifacts** on the run. Such a run has a queue of its own, like a test run.
