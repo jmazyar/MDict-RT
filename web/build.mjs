@@ -32,9 +32,8 @@ try {
   console.warn("build.mjs: wasm-opt not found; the WebAssembly reader is left unoptimised.");
 }
 
-// The version names the offline cache (sw.js). Settings › About shows the build date instead:
-// MDICT_BUILD_DATE from the release workflow, as in the apps, or else today.
-const { version } = JSON.parse(await readFile(fromRoot("src-tauri/tauri.conf.json"), "utf8"));
+// Settings › About shows the build date: MDICT_BUILD_DATE from the release workflow, as in the
+// apps, or else today.
 const buildDate = /^\d{4}-\d{2}-\d{2}$/.test(process.env.MDICT_BUILD_DATE || "")
   ? process.env.MDICT_BUILD_DATE : new Date().toISOString().slice(0, 10);
 
@@ -137,7 +136,7 @@ const files = [
 ];
 const hash = createHash("sha256");
 for (const file of files.slice(1)) hash.update(await readFile(dist(file)));
-const cache = `mdict-rt-${version}-${hash.digest("hex").slice(0, 12)}`;
+const cache = `mdict-rt-${hash.digest("hex").slice(0, 12)}`;
 await writeFile(dist("sw.js"), `// Made by web/build.mjs. Keeps the site's own files for the installed app (PWA), so it works
 // offline. It never touches dictionaries, which the page reads from the files chosen.
 const CACHE = ${JSON.stringify(cache)};

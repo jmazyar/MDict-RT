@@ -2,7 +2,6 @@
 
 MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windows, macOS, Linux, Android, iPhone and iPad, and your web browser. It is created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
 
-[![Latest build](https://img.shields.io/github/release-date/jmazyar/MDict-RT?label=latest%20build&logo=github)](https://github.com/jmazyar/MDict-RT/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Built with Tauri v2](https://img.shields.io/badge/built%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)

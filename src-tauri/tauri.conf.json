@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MDict-RT",
-  "version": "2.1.0",
   "identifier": "com.dictr.mdict-rust",
   "build": {
     "frontendDist": "../src"

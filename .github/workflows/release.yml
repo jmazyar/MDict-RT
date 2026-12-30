@@ -701,15 +701,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_HEAD: ${{ needs.plan.outputs.head }}
-          BUILD_DATE: ${{ needs.plan.outputs.date }}
         run: |
-          # The release text, starting with the build date, as Settings › About shows it.
-          description="$RUNNER_TEMP/release-description.md"
-          { printf 'Built on %s.\n\n' "$(date -u -d "$BUILD_DATE" '+%-d %B %Y')"
-            cat .github/release-description.md; } > "$description"
+          description=.github/release-description.md
 
           # The same file names in every release, without a version: the bundler's names carry
-          # the version from tauri.conf.json.
+          # the version from src-tauri/Cargo.toml.
           mkdir dist/upload
           while IFS= read -r -d '' file; do
             name="${file##*/}"
