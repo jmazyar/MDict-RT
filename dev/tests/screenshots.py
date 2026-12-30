@@ -81,7 +81,7 @@ BACKEND = """(() => {
   const library = { errors: [], dictionary_order: [], dictionaries: options.dictionaries };
   const commands = {
     is_mobile_app: () => options.mobile,
-    app_version: () => "2.0.0",
+    build_date: () => "2026-01-15",
     get_appearance: () => ({ dark: options.dark, text_size: 15, show_filenames: false, tap_lookup: false }),
     saved_folder: () => "/home/user/Dictionaries",
     saved_files: () => [],

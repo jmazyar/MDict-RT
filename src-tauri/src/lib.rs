@@ -638,7 +638,7 @@ pub fn run() {
             });
         })
         .invoke_handler(tauri::generate_handler!(
-            about::app_version,
+            about::build_date,
             about::open_project_page,
             #[cfg(desktop)]
             archive_tools::pick_archive_path,

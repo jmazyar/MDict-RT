@@ -1,19 +1,16 @@
 name: Build/Release
 
-# Started by hand from the Actions tab: pick the branch, the tag, the README screenshots, and
-# the platforms. The tests always run. The selected platforms are built and published as a
-# release; with no platform ticked, it only runs the tests and screenshots.
+# Started by hand from the Actions tab: pick the branch, the README screenshots, and the
+# platforms. The tests always run. The selected platforms are built and published as the single
+# "latest" release, which replaces the previous one: there are no version numbers or version
+# tags. With no platform ticked, it only runs the tests and screenshots.
 on:
   workflow_dispatch:
     inputs:
       no-release:
-        description: Build and test only, without a release or version tag (the packages are kept as the run's artifacts)
+        description: Build and test only, without replacing the release (the packages are kept as the run's artifacts)
         type: boolean
         default: false
-      tag:
-        description: Version tag, such as v0.0.1 or v0.2.0. Leave empty to publish the next patch version (v0.0.1 for the first release).
-        type: string
-        default: ''
       screenshots:
         description: Update README screenshots (committed only when every test passes)
         type: boolean
@@ -68,8 +65,8 @@ jobs:
       # To commit Cargo.lock when it no longer matches Cargo.toml.
       contents: write
     outputs:
-      tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
+      date: ${{ steps.plan.outputs.date }}
       mode: ${{ steps.plan.outputs.mode }}
       selected: ${{ steps.plan.outputs.selected }}
       desktop: ${{ steps.plan.outputs.desktop }}
@@ -108,7 +105,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          REQUESTED_TAG: ${{ inputs.tag }}
           NO_RELEASE: ${{ inputs.no-release }}
           SCREENSHOTS: ${{ inputs.screenshots }}
           WINDOWS: ${{ inputs.windows }}
@@ -135,57 +131,22 @@ jobs:
           elif [[ "$NO_RELEASE" == 'true' ]]; then mode='Build only'
           else mode='Publish release'; fi
 
-          tag="${REQUESTED_TAG// /}"
-          version=''
-          if [[ "$mode" == 'Tests only' ]]; then
-            tag=''
-          elif [[ -z "$tag" ]]; then
-            # Next patch version after the newest published release, or v0.0.1 for the first one.
-            releases="$(gh release list --exclude-drafts --limit 200 --json tagName --jq '.[].tagName')"
-            latest="$(grep -E '^v[0-9]+\.[0-9]+(\.[0-9]+)?$' <<< "$releases" | sort -V | tail -n 1 || true)"
-            if [[ -z "$latest" ]]; then
-              tag=v0.0.1
-            else
-              IFS=. read -r major minor patch <<< "${latest#v}"
-              tag="v$major.$minor.$(( ${patch:-0} + 1 ))"
-            fi
-            echo "No tag entered: version $tag."
-          fi
-          if [[ -n "$tag" ]]; then
-            tag="v${tag#v}"
-            if [[ ! "$tag" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*))?$ ]]; then
-              echo "::error::Use a numeric tag such as v0.0.1 or v0.2.0."
-              exit 1
-            fi
-            version="${tag#v}"
-            [[ "$version" == *.*.* ]] || version="$version.0"
-          fi
+          # No version numbers to choose: each build gets the run's number as the last part of
+          # its package version, only so installers and phones take it as an update of the one
+          # before.
+          base="$(jq -r .version src-tauri/tauri.conf.json)"
+          version="${base%.*}.$GITHUB_RUN_NUMBER"
+          # Settings › About shows the build date rather than the version: one date for every job.
+          date="$(date -u +%Y-%m-%d)"
 
           selected="$(jq -nc '$ARGS.positional' --args "${platforms[@]}")"
           # macOS is built with iOS, on one Mac (the apple job).
           desktop="$(jq -c '[.[] | select(startswith("windows") or startswith("linux"))]' <<< "$selected")"
 
           head="$(git rev-parse HEAD)"
-          if [[ "$mode" == 'Publish release' ]]; then
-            refs="$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}")"
-            if [[ -n "$refs" ]]; then
-              # An annotated tag has a second, peeled ref containing the commit.
-              tagged="$(awk '/\^\{\}$/{peeled=$1} {hash=$1} END {print peeled ? peeled : hash}' <<< "$refs")"
-              if [[ "$tagged" != "$head" ]]; then
-                echo "::error::$tag points to a different commit. Choose its commit or use a new tag."
-                exit 1
-              fi
-            fi
-            if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null)" == false ]]; then
-              echo "::error::$tag is already published. Choose a new tag."
-              exit 1
-            fi
-          fi
-          # A build without a release has the version of the next release, but no tag.
-          if [[ "$mode" == 'Build only' ]]; then tag=''; fi
           {
-            echo "tag=$tag"
             echo "version=$version"
+            echo "date=$date"
             echo "mode=$mode"
             echo "selected=$selected"
             echo "desktop=$desktop"
@@ -193,7 +154,7 @@ jobs:
             echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### $mode${tag:+: $tag}${version:+ (version $version)}"
+            echo "### $mode (build $version, $date)"
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
             echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
             echo "README screenshots: $SCREENSHOTS."
@@ -234,6 +195,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+
+      # The web version shows the same build number in Settings › About as the apps.
+      - uses: ./.github/actions/build-version
+        with:
+          version: ${{ needs.plan.outputs.version }}
+          date: ${{ needs.plan.outputs.date }}
 
       # Writes docs/web, which the web tests check.
       - name: Build the web version
@@ -363,6 +330,7 @@ jobs:
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
+          date: ${{ needs.plan.outputs.date }}
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -447,6 +415,7 @@ jobs:
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
+          date: ${{ needs.plan.outputs.date }}
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -559,6 +528,7 @@ jobs:
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
+          date: ${{ needs.plan.outputs.date }}
       - &ios-tools
         name: Install iOS tools
         if: env.IOS == 'true'
@@ -703,100 +673,28 @@ jobs:
       - name: Upload the GitHub Pages site
         if: >-
           needs.plan.outputs.mode == 'Publish release'
-          && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
+          && github.ref_name == github.event.repository.default_branch
         uses: actions/upload-pages-artifact@v5
         with:
           path: docs/
           # As long as the web build, so re-running the deploy days later still finds it.
           retention-days: 7
 
-  create-release:
+  # The single "latest" release. The files go to a draft first; once they are all uploaded, the
+  # previous release and its tag are deleted and the draft is published as "latest" at this
+  # commit, so the download links are missing only for a moment and always give the newest build.
+  publish:
+    name: Publish the release
     needs: [plan, checks, desktop, android, apple, apple-intel, web]
     # Unselected platform jobs are skipped. macOS and iOS come from the apple job, or from
     # apple-intel when no Apple silicon Mac was free. The web version has no release files, so
-    # with only it selected there is no release: deploy-web publishes the site alone.
+    # with only it selected the release stays as it is: deploy-web publishes the site alone.
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.checks.result == 'success'
       && needs.plan.outputs.mode == 'Publish release' && needs.plan.outputs.selected != '["web"]'
       && contains(fromJSON('["success","skipped"]'), needs.desktop.result) && contains(fromJSON('["success","skipped"]'), needs.android.result) && contains(fromJSON('["success","skipped"]'), needs.web.result)
       && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
         || needs.apple.outputs.built == 'true' || needs.apple-intel.result == 'success')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    outputs:
-      id: ${{ steps.release.outputs.id }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.plan.outputs.head }}
-          persist-credentials: false
-      - name: Find or create the draft release
-        id: release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-          RELEASE_HEAD: ${{ needs.plan.outputs.head }}
-        run: |
-          # Checked again here rather than taken from the plan: the tag may have been pushed by
-          # hand since, for example before re-running this job.
-          tag_args=(--target "$RELEASE_HEAD")
-          refs="$(git ls-remote origin "refs/tags/$RELEASE_TAG" "refs/tags/$RELEASE_TAG^{}")"
-          if [[ -n "$refs" ]]; then
-            tagged="$(awk '/\^\{\}$/{peeled=$1} {hash=$1} END {print peeled ? peeled : hash}' <<< "$refs")"
-            if [[ "$tagged" != "$RELEASE_HEAD" ]]; then
-              echo "::error::$RELEASE_TAG points to a different commit than this build (${RELEASE_HEAD::7})."
-              exit 1
-            fi
-            tag_args+=(--verify-tag)
-          else
-            # GitHub does not let a workflow create a tag for a commit whose workflow files differ
-            # from the default branch, as when workflow changes are pushed while this run builds.
-            default="$(gh api "repos/$GH_REPO" --jq .default_branch)"
-            changed="$(gh api "repos/$GH_REPO/compare/$RELEASE_HEAD...$default" \
-              --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(", ")')"
-            if [[ -n "$changed" ]]; then
-              echo "::error::The workflow files on $default ($changed) changed after ${RELEASE_HEAD::7}, so GitHub does not let this run create the tag $RELEASE_TAG. Either run Build/Release again from the latest commit, or push the tag yourself with: git tag $RELEASE_TAG ${RELEASE_HEAD::7} && git push origin $RELEASE_TAG, then use Re-run failed jobs."
-              exit 1
-            fi
-          fi
-
-          description="$RUNNER_TEMP/release-description.md"
-          tag_notes="$(git for-each-ref \
-            --format='%(if:equals=tag)%(objecttype)%(then)%(contents:subject)%0a%0a%(contents:body)%(end)' \
-            "refs/tags/$RELEASE_TAG")"
-          {
-            if [[ -n "$tag_notes" ]]; then
-              printf '%s\n\n' "$tag_notes"
-            fi
-            cat .github/release-description.md
-          } > "$description"
-
-          if release="$(gh release view "$RELEASE_TAG" --json databaseId,isDraft,body)"; then
-            if ! jq -e '.isDraft' <<< "$release" >/dev/null; then
-              echo "::error::$RELEASE_TAG is already published."
-              exit 1
-            fi
-            if jq -e '(.body // "") | test("\\S") | not' <<< "$release" >/dev/null; then
-              gh release edit "$RELEASE_TAG" --notes-file "$description"
-            fi
-            # A draft from an earlier run may still target an older commit.
-            gh release edit "$RELEASE_TAG" --target "$RELEASE_HEAD"
-            id="$(jq -r .databaseId <<< "$release")"
-          else
-            gh release create "$RELEASE_TAG" "${tag_args[@]}" --draft \
-              --title "MDict-RT $RELEASE_TAG" --notes-file "$description"
-            id="$(gh release view "$RELEASE_TAG" --json databaseId --jq .databaseId)"
-          fi
-          echo "id=$id" >> "$GITHUB_OUTPUT"
-
-  publish:
-    name: Upload release assets
-    needs: [plan, create-release]
-    # Without this, a job that ended without a result further back (such as an apple job that
-    # got no Mac, replaced by a fallback job) would skip the upload and leave an empty draft.
-    if: ${{ !cancelled() && needs.create-release.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -809,33 +707,40 @@ jobs:
         with:
           pattern: MDict-RT-*
           path: dist/release
-      - name: Upload packages and publish the download guide
+      - name: Replace the release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-          RELEASE_ID: ${{ needs.create-release.outputs.id }}
+          RELEASE_HEAD: ${{ needs.plan.outputs.head }}
         run: |
           mapfile -d '' packages < <(find dist/release -type f -print0)
           test "${#packages[@]}" -gt 0
-          if [[ "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" != true ]]; then
-            echo "::error::$RELEASE_TAG must be a draft before assets can be uploaded."
+          # GitHub does not let a workflow create a tag for a commit whose workflow files differ
+          # from the default branch, as when workflow changes are pushed while this run builds.
+          default="$(gh api "repos/$GH_REPO" --jq .default_branch)"
+          changed="$(gh api "repos/$GH_REPO/compare/$RELEASE_HEAD...$default" \
+            --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(", ")')"
+          if [[ -n "$changed" ]]; then
+            echo "::error::The workflow files on $default ($changed) changed after ${RELEASE_HEAD::7}, so GitHub does not let this run create the release tag. Run Build/Release again from the latest commit."
             exit 1
           fi
-          # Remove files left on the draft by an earlier run, such as platforms not selected now.
-          stale="$(gh api --paginate "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" --jq '.[].id')"
-          for asset in $stale; do
-            gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset"
-          done
-          gh release upload "$RELEASE_TAG" "${packages[@]}" --clobber
-          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
-          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
-          node .github/scripts/release-downloads.mjs "$RUNNER_TEMP/release-body.md" \
-            "$RUNNER_TEMP/release-assets.json" "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
-          # The release stays a draft while files upload, then goes public here.
-          gh release edit "$RELEASE_TAG" --title "MDict-RT $RELEASE_TAG" \
-            --notes-file "$RUNNER_TEMP/release-notes.md" --draft=false --latest
 
+          # A draft left by an earlier run that stopped halfway.
+          gh release delete latest-draft --yes 2>/dev/null || true
+          gh release create latest-draft "${packages[@]}" --draft --target "$RELEASE_HEAD" \
+            --title "MDict-RT" --notes-file .github/release-description.md
+          id="$(gh api "repos/$GH_REPO/releases?per_page=100" \
+            --jq '[.[] | select(.draft and .tag_name == "latest-draft")][0].id')"
+          gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
+          node .github/scripts/release-downloads.mjs .github/release-description.md \
+            "$RUNNER_TEMP/release-assets.json" latest > "$RUNNER_TEMP/release-notes.md"
+
+          gh release delete latest --cleanup-tag --yes 2>/dev/null || true
+          # A tag left without its release would hold the new release on the old commit.
+          gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest" >/dev/null 2>&1 || true
+          gh api --method PATCH "repos/$GH_REPO/releases/$id" -f tag_name=latest \
+            -f target_commitish="$RELEASE_HEAD" -F draft=false -f make_latest=true >/dev/null
+          gh release edit latest --notes-file "$RUNNER_TEMP/release-notes.md"
 
   # When apple-intel built the Apple apps (no Apple silicon Mac was free), the Simulator app,
   # which is for Apple silicon Macs, is added to the published release here, once an Apple
@@ -846,7 +751,7 @@ jobs:
     # Optional: a release is complete without it, so no free Mac or a failed build here does
     # not mark the run as failed.
     continue-on-error: true
-    needs: [plan, create-release, apple-intel, publish]
+    needs: [plan, apple-intel, publish]
     if: >-
       !cancelled() && needs.publish.result == 'success' && needs.apple-intel.result == 'success'
       && contains(fromJSON(needs.plan.outputs.selected), 'ios')
@@ -863,6 +768,7 @@ jobs:
       - uses: ./.github/actions/build-version
         with:
           version: ${{ needs.plan.outputs.version }}
+          date: ${{ needs.plan.outputs.date }}
       - *ios-tools
       - *apple-rust-cache
       - *apple-tauri-cli
@@ -872,16 +778,15 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
-          RELEASE_ID: ${{ needs.create-release.outputs.id }}
         run: |
-          gh release upload "$RELEASE_TAG" MDict-RT-iOS-simulator.zip --clobber
-          gh api "repos/$GH_REPO/releases/$RELEASE_ID/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
-          gh release view "$RELEASE_TAG" --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
+          gh release upload latest MDict-RT-iOS-simulator.zip --clobber
+          id="$(gh api "repos/$GH_REPO/releases/tags/latest" --jq .id)"
+          gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
+          gh release view latest --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
           # The guide between its markers is written again, now with the Simulator ZIP.
           node .github/scripts/release-downloads.mjs "$RUNNER_TEMP/release-body.md" \
-            "$RUNNER_TEMP/release-assets.json" "$RELEASE_TAG" > "$RUNNER_TEMP/release-notes.md"
-          gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
+            "$RUNNER_TEMP/release-assets.json" latest > "$RUNNER_TEMP/release-notes.md"
+          gh release edit latest --notes-file "$RUNNER_TEMP/release-notes.md"
   deploy-web:
     name: Deploy web app to GitHub Pages
     needs: [plan, web, publish]
@@ -891,7 +796,7 @@ jobs:
       !cancelled() && needs.web.result == 'success'
       && (needs.publish.result == 'success' || needs.plan.outputs.selected == '["web"]')
       && needs.plan.outputs.mode == 'Publish release' && contains(fromJSON(needs.plan.outputs.selected), 'web')
-      && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
+      && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     concurrency:
       group: mdict-github-pages

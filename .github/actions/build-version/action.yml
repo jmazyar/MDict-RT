@@ -4,12 +4,16 @@ inputs:
   version:
     description: Optional application version override
     required: false
+  date:
+    description: Build date shown in Settings › About (YYYY-MM-DD)
+    required: false
 runs:
   using: composite
   steps:
     - shell: bash
       env:
         BUILD_VERSION: ${{ inputs.version }}
+        BUILD_DATE: ${{ inputs.date }}
       run: |
         node <<'NODE'
         const fs = require("node:fs");
@@ -26,3 +30,5 @@ runs:
         }
         console.log(`MDict-RT version ${config.version}`);
         NODE
+        # The build date shown in Settings › About (build.rs, web/build.mjs), the same in every job.
+        echo "MDICT_BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"

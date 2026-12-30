@@ -32,13 +32,16 @@ try {
   console.warn("build.mjs: wasm-opt not found; the WebAssembly reader is left unoptimised.");
 }
 
-// The site shows the same version as the app it was built with, in Settings › About.
+// The version names the offline cache (sw.js). Settings › About shows the build date instead:
+// MDICT_BUILD_DATE from the release workflow, as in the apps, or else today.
 const { version } = JSON.parse(await readFile(fromRoot("src-tauri/tauri.conf.json"), "utf8"));
+const buildDate = /^\d{4}-\d{2}-\d{2}$/.test(process.env.MDICT_BUILD_DATE || "")
+  ? process.env.MDICT_BUILD_DATE : new Date().toISOString().slice(0, 10);
 
 // Each replacement must match, so a change to the app's page cannot silently break the site.
 let html = await readFile(fromRoot("src/index.html"), "utf8");
 for (const [pattern, replacement] of [
-  ['<span id="app-version"></span>', `<span id="app-version">${version}</span>`],
+  ['<span id="build-date"></span>', `<span id="build-date" data-date="${buildDate}"></span>`],
   ['href="/styles.css"', 'href="./styles.css"'],
   ['src="/theme.js"', 'src="./theme.js"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.

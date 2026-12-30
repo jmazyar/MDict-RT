@@ -17,6 +17,7 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("dt.json.br");
     fs::write(out, packed).expect("write the compressed character table");
     word_list_code();
+    build_date();
     if target == "macos" && env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64") {
         link_clang_runtime();
     }
@@ -50,6 +51,31 @@ fn word_list_code() {
         hash = (hash ^ byte as u64).wrapping_mul(0x100000001b3);
     }
     println!("cargo:rustc-env=WORD_LIST_CODE={hash:016x}");
+}
+
+/// The day the app was built, shown in Settings › About: MDICT_BUILD_DATE (set by the release
+/// workflow, YYYY-MM-DD) or else today, in UTC.
+fn build_date() {
+    println!("cargo:rerun-if-env-changed=MDICT_BUILD_DATE");
+    let given = env::var("MDICT_BUILD_DATE").unwrap_or_default();
+    let valid = given.len() == 10 && given.bytes().enumerate()
+        .all(|(i, byte)| if i == 4 || i == 7 { byte == b'-' } else { byte.is_ascii_digit() });
+    let date = if valid {
+        given
+    } else {
+        let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |time| time.as_secs());
+        // Days since 1970 to a calendar date (Howard Hinnant's civil_from_days).
+        let z = (seconds / 86_400) as i64 + 719_468;
+        let (era, day_of_era) = (z.div_euclid(146_097), z.rem_euclid(146_097));
+        let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+        let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+        let shifted = (5 * day_of_year + 2) / 153;
+        let day = day_of_year - (153 * shifted + 2) / 5 + 1;
+        let month = if shifted < 10 { shifted + 3 } else { shifted - 9 };
+        let year = year_of_era + era * 400 + i64::from(month <= 2);
+        format!("{year:04}-{month:02}-{day:02}")
+    };
+    println!("cargo:rustc-env=BUILD_DATE={date}");
 }
 
 /// LAME (Make sounds smaller) asks which vector instructions an Intel Mac has with

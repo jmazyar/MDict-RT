@@ -1,4 +1,4 @@
-//! Settings › About: the version, and the project's pages opened in the system's browser
+//! Settings › About: the build date, and the project's pages opened in the system's browser
 //! (Check for updates opens the latest release). The app itself never connects anywhere.
 
 use tauri::AppHandle;
@@ -7,10 +7,11 @@ use tauri_plugin_opener::OpenerExt;
 /// The project on GitHub, as owner/name.
 const REPOSITORY: &str = "jmazyar/MDict-RT";
 
-/// The version shown in Settings › About.
+/// The day this build was made (YYYY-MM-DD, from build.rs), shown in Settings › About. There
+/// are no version numbers to show: the release always has the newest build.
 #[tauri::command]
-pub fn app_version(app: AppHandle) -> String {
-    app.package_info().version.to_string()
+pub fn build_date() -> &'static str {
+    env!("BUILD_DATE")
 }
 
 /// Opens the latest release, the sponsor pages, or the Rust and Tauri pages in the system's

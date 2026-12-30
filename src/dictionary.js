@@ -1928,15 +1928,22 @@
     tauri: "https://v2.tauri.app/",
     webassembly: "https://webassembly.org/",
   };
+  // The day this build was made (YYYY-MM-DD), written into the page on the web.
+  const buildDate = document.getElementById("build-date");
+  const showBuildDate = date => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return;
+    const day = new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+    buildDate.textContent = `built ${day}`;
+    buildDate.title = "Build date";
+  };
   if (web) {
     const platform = document.getElementById("about-platform");
     platform.dataset.link = "webassembly";
     platform.style.setProperty("--badge", "#654ff0");
     platform.lastElementChild.textContent = "WebAssembly";
+    showBuildDate(buildDate.dataset.date);
   } else {
-    call("app_version").then(version => {
-      document.getElementById("app-version").textContent = version;
-    }, () => {});
+    call("build_date").then(showBuildDate, () => {});
   }
   function openLink(link) {
     if (web) window.open(ABOUT_LINKS[link], "_blank", "noopener");

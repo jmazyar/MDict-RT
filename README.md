@@ -117,7 +117,7 @@ Your dictionaries are read where they are, and reopened the next time you start 
 - **Open the last active dictionary (until restart)** (on by default): the dictionary you last opened stays open for the next word you look up (typed, picked from the list, or clicked in a definition), if it has the word. It is forgotten when the app closes.
 - **Keep the history after closing the app** (on by default): the words in **History** (and Back) are still there the next time you open the app. Turning it off forgets them.
 - **Searching:** **Ignore punctuation**, **Ignore accents** and **Suggest similar spellings for words not found** are on by default; **Include English base forms**, **Search anywhere in the headword** and **Traditional = Simplified Chinese** are off (the Chinese character table is only loaded when it is on). Changing punctuation, accents or Chinese reads the dictionaries again.
-- **About:** the version, who made MDict-RT, what it is built with, and **Sponsor** and **PayPal** links. **Check for updates** opens the latest release on GitHub, where you can see whether there is a newer version and download it. Each opens in your browser.
+- **About:** the date the app was built, who made MDict-RT, what it is built with, and **Sponsor** and **PayPal** links. **Check for updates** opens the release on GitHub, which always has the newest build, so you can download it. Each opens in your browser.
 
 ## Phones
 
