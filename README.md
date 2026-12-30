@@ -155,11 +155,12 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 ### Install as an app
 
-The web version can be installed as an app (a PWA), with its own icon and window, and then works offline. [Install the web app](https://jmazyar.github.io/MDict-RT/web/?install):
+The web version can be installed as an app (a PWA), with its own icon and window, and then works offline. [Open the install page](https://jmazyar.github.io/MDict-RT/web/?install) and click **Install**. If your browser does not show that button:
 
-- **Chrome or Edge** (Windows, macOS, Linux, Android): click **Install app** at the top of the page, then confirm. You can also choose **Install app** in the address bar or the browser's menu (**Add to Home screen** on some Android phones).
-- **Safari on iPhone and iPad:** tap **Share**, then **Add to Home Screen**.
-- **Safari on a Mac:** choose **File › Add to Dock**.
+- **Android (Chrome):** menu **⋮ › Install app** or **Add to Home screen**.
+- **iPhone and iPad (Safari):** **Share › Add to Home Screen**.
+- **Mac (Safari):** **File › Add to Dock**.
+- **Windows, macOS, Linux (Chrome or Edge):** the install icon in the address bar.
 
 The installed app keeps only its own files, never your dictionaries: choose your dictionary files each time you open it. It updates itself the next time it is opened with an internet connection after a new release.
 

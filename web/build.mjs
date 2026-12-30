@@ -49,7 +49,27 @@ for (const [pattern, replacement] of [
     '    <meta name="theme-color" content="#0f766e" />\n    <meta name="mobile-web-app-capable" content="yes" />\n  </head>'],
   [/<nav class="tabs">[\s\S]*?<\/nav>/,
     '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong>' +
-    '<button id="web-install" type="button" hidden>Install app</button><span id="web-install-hint" hidden></span></header>'],
+    '<button id="web-install" type="button">Install app</button></header>'],
+  // How to install the site as an app; backend.js opens it.
+  ['<dialog id="copy-dialog"', `<dialog id="install-dialog" class="settings-dialog install-dialog" aria-labelledby="install-heading">
+      <form method="dialog">
+        <h2 id="install-heading">Install MDict-RT</h2>
+        <p>Installed, MDict-RT has its own icon and window and works offline. It never keeps your dictionaries: choose them each time you open it.</p>
+        <p>If your browser does not show an Install button:</p>
+        <ul>
+          <li><strong>Android (Chrome):</strong> menu ⋮ › <strong>Install app</strong> or <strong>Add to Home screen</strong>.</li>
+          <li><strong>iPhone and iPad (Safari):</strong> <strong>Share</strong> › <strong>Add to Home Screen</strong>.</li>
+          <li><strong>Mac (Safari):</strong> <strong>File</strong> › <strong>Add to Dock</strong>.</li>
+          <li><strong>Windows, macOS, Linux (Chrome or Edge):</strong> the install icon in the address bar.</li>
+          <li>Firefox on a computer cannot install apps.</li>
+        </ul>
+        <div class="settings-footer">
+          <button value="close">Close</button>
+          <button id="install-now" type="button" class="primary" hidden>Install</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="copy-dialog"`],
   ['<button id="choose-files" type="button">Choose files…</button>',
     '<button id="choose-files" type="button">Choose files…</button>\n' +
     '            <input id="web-folder-input" type="file" webkitdirectory multiple hidden />\n' +

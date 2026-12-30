@@ -87,7 +87,7 @@ def main():
                     navigator.serviceWorker.ready.then(() => caches.keys()).then(keys => keys.some(key => key.startsWith('mdict-rt-'))),
                     new Promise(done => setTimeout(() => done(false), 10000))])"""))
                 page.goto(site + "?install")
-                page.wait_for_selector("#web-install-hint:not([hidden]), #web-install:not([hidden])", timeout=5000)
+                page.wait_for_selector("#install-dialog[open]", timeout=5000)
                 check("the install link shows how to install", "?" not in page.url)
                 page.goto(site)
                 page.wait_for_selector(".placeholder button")

@@ -13,19 +13,33 @@
   object-fit: contain;
 }
 
-#web-install,
-#web-install-hint {
+#web-install {
   margin-left: auto;
 }
 
-#web-install-hint {
-  color: var(--muted);
-  font-size: 13px;
-  text-align: right;
+.install-dialog p,
+.install-dialog ul {
+  margin: 10px 20px 0;
+  line-height: 1.5;
+}
+
+.install-dialog ul {
+  padding-left: 20px;
+}
+
+.install-dialog li + li {
+  margin-top: 4px;
 }
 
 .web-brand [hidden] {
   display: none;
+}
+
+/* Already installed: this is the app's own window. */
+@media (display-mode: standalone) {
+  #web-install {
+    display: none;
+  }
 }
 
 @media (max-width: 700px) {

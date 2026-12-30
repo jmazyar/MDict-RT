@@ -496,40 +496,39 @@ window.mdictWeb = {
   getResource: (id, path) => call("resource", id, path),
 };
 
-// Installing as an app. The browser opens its install dialog only from a click on the page, so
-// the button appears as soon as the browser can install the site (Chrome, Edge). The README's
-// install link opens the site with ?install: browsers without that dialog then show the steps.
+// Installing as an app. A browser opens its install dialog only from a click inside the page:
+// the Install buttons use it where the browser offers it (Chrome, Edge), and the dialog lists
+// the steps for the others. The README's install link opens the site with ?install, which
+// opens that dialog.
 const installButton = document.getElementById("web-install");
-const installHint = document.getElementById("web-install-hint");
+const installDialog = document.getElementById("install-dialog");
+const installNow = document.getElementById("install-now");
 let installPrompt = null;
+const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+installButton.hidden = installed();
 addEventListener("beforeinstallprompt", event => {
   event.preventDefault();
   installPrompt = event;
-  installButton.hidden = false;
-  installHint.hidden = true;
+  installNow.hidden = false;
 });
-installButton.addEventListener("click", async () => {
-  if (!installPrompt) return;
-  installPrompt.prompt();
-  await installPrompt.userChoice.catch(() => {});
+async function install() {
+  const prompt = installPrompt;
+  // The browser lets each prompt be used once.
   installPrompt = null;
-  installButton.hidden = true;
-});
-addEventListener("appinstalled", () => { installButton.hidden = installHint.hidden = true; });
+  installNow.hidden = true;
+  installDialog.close();
+  prompt.prompt();
+  await prompt.userChoice.catch(() => {});
+}
+installButton.addEventListener("click", () => installPrompt ? install() : installDialog.showModal());
+installNow.addEventListener("click", () => installPrompt && install());
+// The installed app asks the browser not to clear its saved files when space runs low.
+const keepFiles = () => navigator.storage?.persist?.().catch(() => {});
+if (installed()) keepFiles();
+addEventListener("appinstalled", () => { installButton.hidden = true; installDialog.close(); keepFiles(); });
 if (new URLSearchParams(location.search).has("install")) {
   history.replaceState(null, "", location.pathname + location.hash);
-  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-  // Chrome and Edge offer the dialog shortly after the page loads.
-  if (!installed) setTimeout(() => {
-    if (installPrompt) return;
-    const agent = navigator.userAgent;
-    const apple = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
-    installHint.textContent = apple ? "To install: tap Share, then Add to Home Screen."
-      : /Firefox/.test(agent) && !/Android/.test(agent) ? "Firefox cannot install apps: open this page in Chrome, Edge or Safari."
-      : /Safari/.test(agent) && !/Chrome|Chromium|Edg|Android/.test(agent) ? "To install: choose File › Add to Dock."
-      : "To install: choose Install app in the browser's menu.";
-    installHint.hidden = false;
-  }, 1500);
+  if (!installed()) installDialog.showModal();
 }
 
 // The dictionary UI expects its backend to be installed before startup.
