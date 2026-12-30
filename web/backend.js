@@ -526,14 +526,13 @@ installNow.addEventListener("click", () => installPrompt && install());
 const keepFiles = () => navigator.storage?.persist?.().catch(() => {});
 if (installed()) keepFiles();
 addEventListener("appinstalled", () => { installButton.hidden = true; installDialog.close(); keepFiles(); });
-// Remembered for the tab until the dialog is closed, so it opens again if the page reloads into
-// a new release (below).
-if (new URLSearchParams(location.search).has("install")) {
+// Opened again once if the page reloads into a new release while it is open (below).
+const reopen = sessionStorage.getItem("mdict-install");
+sessionStorage.removeItem("mdict-install");
+if (new URLSearchParams(location.search).has("install") || reopen) {
   history.replaceState(null, "", location.pathname + location.hash);
-  sessionStorage.setItem("mdict-install", "1");
+  if (!installed()) installDialog.showModal();
 }
-installDialog.addEventListener("close", () => sessionStorage.removeItem("mdict-install"));
-if (sessionStorage.getItem("mdict-install") && !installed()) installDialog.showModal();
 
 // The dictionary UI expects its backend to be installed before startup.
 // Installed as an app (PWA), the site's files are kept for offline use (sw.js, made by
@@ -544,7 +543,9 @@ if (sessionStorage.getItem("mdict-install") && !installed()) installDialog.showM
 if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
   const before = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (before && !current && !candidate) location.reload();
+    if (!before || current || candidate) return;
+    if (installDialog.open) sessionStorage.setItem("mdict-install", "1");
+    location.reload();
   });
   navigator.serviceWorker.register("./sw.js").catch(() => {});
 }
