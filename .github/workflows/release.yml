@@ -803,6 +803,8 @@ jobs:
     permissions:
       pages: write
       id-token: write
+      # To delete the earlier deployments.
+      deployments: write
     environment:
       name: github-pages
       url: ${{ steps.pages.outputs.page_url }}
@@ -810,3 +812,21 @@ jobs:
       - name: Publish the site
         id: pages
         uses: actions/deploy-pages@v5
+      # Only the deployment just made is kept; the earlier ones would only fill the list on
+      # GitHub. A deployment is made inactive before it can be deleted. A failure here leaves the
+      # site as published, so it is only a warning.
+      - name: Delete the earlier deployments
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Newest first: the first is the one just made.
+          ids="$(gh api --paginate "repos/$GH_REPO/deployments?environment=github-pages&per_page=100" --jq '.[].id' | tail -n +2)"
+          for id in $ids; do
+            if gh api --method POST "repos/$GH_REPO/deployments/$id/statuses" -f state=inactive >/dev/null \
+              && gh api --method DELETE "repos/$GH_REPO/deployments/$id" >/dev/null; then
+              echo "Deleted deployment $id."
+            else
+              echo "::warning::Deployment $id could not be deleted."
+            fi
+          done
