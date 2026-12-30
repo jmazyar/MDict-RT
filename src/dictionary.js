@@ -1934,7 +1934,6 @@
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date || "")) return;
     const day = new Date(`${date}T00:00:00Z`).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
     buildDate.textContent = `Built on ${day}`;
-    buildDate.title = "Build date";
   };
   if (web) {
     const platform = document.getElementById("about-platform");

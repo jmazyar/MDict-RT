@@ -507,9 +507,9 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 90
     # When GitHub has no Apple silicon Mac free, this job is cancelled without starting, and
-    # apple-intel does the build. That must not mark the run as failed, so this job's own
-    # result is ignored: `built` tells whether it built everything, and mac-result fails the
-    # run when neither Mac job built.
+    # apple-intel does the build. This job's own result is ignored by the jobs after it: `built`
+    # tells whether it built everything, and mac-result fails the run when neither Mac job
+    # built. GitHub still shows such a run as failed, because of the cancelled job.
     continue-on-error: true
     outputs:
       started: ${{ steps.started.outputs.started }}
