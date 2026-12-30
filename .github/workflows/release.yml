@@ -255,6 +255,8 @@ jobs:
       # earlier step failed and the browsers were never installed.
       - name: Take the README screenshots
         if: ${{ !cancelled() && steps.browsers.outcome == 'success' }}
+        # Only a run that commits them fails when the pictures cannot be taken.
+        continue-on-error: ${{ needs.plan.outputs.screenshots != 'true' }}
         working-directory: dev/tests
         run: python screenshots.py "$RUNNER_TEMP/screenshots"
 
@@ -305,6 +307,8 @@ jobs:
     needs: [plan, checks]
     if: needs.plan.outputs.desktop != '[]'
     name: Build ${{ matrix.platform }}
+    # So a stuck build cannot hold the release queue for hours.
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -398,6 +402,7 @@ jobs:
     needs: [plan, checks]
     if: contains(fromJSON(needs.plan.outputs.selected), 'android')
     name: Android APKs
+    timeout-minutes: 75
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -701,6 +706,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_HEAD: ${{ needs.plan.outputs.head }}
+          SELECTED: ${{ needs.plan.outputs.selected }}
         run: |
           description=.github/release-description.md
 
@@ -724,17 +730,40 @@ jobs:
             fi
             mv "$file" "dist/upload/$name"
           done < <(find dist/release -type f -print0)
+          test -n "$(ls dist/upload)"
+
+          # The platforms not built this time keep their files from the release before, so
+          # publishing some platforms does not take the others' downloads away.
+          platform() {
+            case "$1" in
+              *windows-arm64*) echo windows-arm64 ;;
+              *windows-x64*|*portable-win64*) echo windows ;;
+              *linux-arm64*) echo linux-arm64 ;;
+              *linux-x64*) echo linux ;;
+              *macos-arm64*) echo macos ;;
+              *Android*) echo android ;;
+              *iOS*) echo ios ;;
+            esac
+          }
+          for name in $(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null); do
+            kept="$(platform "$name")"
+            if [[ -n "$kept" && ! -e "dist/upload/$name" ]] && ! jq -e --arg p "$kept" 'index($p)' <<< "$SELECTED" >/dev/null; then
+              echo "Keeping $name from the release before."
+              gh release download latest --pattern "$name" --dir dist/upload
+            fi
+          done
           mapfile -d '' packages < <(find dist/upload -type f -print0)
-          test "${#packages[@]}" -gt 0
-          # GitHub does not let a workflow create a tag for a commit whose workflow files differ
-          # from the default branch, as when workflow changes are pushed while this run builds.
-          default="$(gh api "repos/$GH_REPO" --jq .default_branch)"
-          changed="$(gh api "repos/$GH_REPO/compare/$RELEASE_HEAD...$default" \
-            --jq '[.files[]?.filename | select(startswith(".github/workflows/"))] | join(", ")')"
-          if [[ -n "$changed" ]]; then
-            echo "::error::The workflow files on $default ($changed) changed after ${RELEASE_HEAD::7}, so GitHub does not let this run create the release tag. Run Build/Release again from the latest commit."
+
+          # GitHub does not let a workflow create a tag for some commits (whose workflow files
+          # differ from the default branch's). Tried on a throwaway tag first, so the release
+          # is not deleted when the new one cannot be published.
+          gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest-check" >/dev/null 2>&1 || true
+          if ! gh api --method POST "repos/$GH_REPO/git/refs" -f ref=refs/tags/latest-check \
+              -f sha="$RELEASE_HEAD" >/dev/null; then
+            echo "::error::GitHub does not let this run create the release tag for ${RELEASE_HEAD::7}, usually because workflow files changed since. Run Build/Release again from the latest commit of the default branch."
             exit 1
           fi
+          gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest-check" >/dev/null
 
           # A draft left by an earlier run that stopped halfway.
           gh release delete latest-draft --yes 2>/dev/null || true
@@ -749,9 +778,10 @@ jobs:
           gh release delete latest --cleanup-tag --yes 2>/dev/null || true
           # A tag left without its release would hold the new release on the old commit.
           gh api --method DELETE "repos/$GH_REPO/git/refs/tags/latest" >/dev/null 2>&1 || true
+          # With the download guide in the same step, so the release never shows without it.
           gh api --method PATCH "repos/$GH_REPO/releases/$id" -f tag_name=latest \
-            -f target_commitish="$RELEASE_HEAD" -F draft=false -f make_latest=true >/dev/null
-          gh release edit latest --notes-file "$RUNNER_TEMP/release-notes.md"
+            -f target_commitish="$RELEASE_HEAD" -F draft=false -f make_latest=true \
+            -F body=@"$RUNNER_TEMP/release-notes.md" >/dev/null
 
   # When apple-intel built the Apple apps (no Apple silicon Mac was free), the Simulator app,
   # which is for Apple silicon Macs, is added to the published release here, once an Apple

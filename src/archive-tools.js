@@ -26,6 +26,8 @@
   const soundsWriteCopy = document.getElementById("online-sounds-write-copy");
   const soundsCopyStatus = document.getElementById("online-sounds-copy-status");
   let soundsSource = "";
+  // Only the newest scan counts: a changed work folder scans the same dictionary again.
+  let scanRequest = 0;
   // Sound buttons whose script builds the address: a changed copy cannot change those.
   let scriptButtons = 0;
   let downloading = false;
@@ -79,6 +81,7 @@
 
   async function checkOnlineSounds(source) {
     soundsSource = source;
+    const request = ++scanRequest;
     online.hidden = sounds.hidden = links.hidden = true;
     setSoundsStatus("");
     resetCopy(false);
@@ -92,9 +95,9 @@
       return;
     } finally {
       const status = extract.querySelector("[role=status]");
-      if (status.textContent === checking) showStatus(extract, "");
+      if (request === scanRequest && status.textContent === checking) showStatus(extract, "");
     }
-    if (source !== soundsSource) return;
+    if (request !== scanRequest) return;
     showLinks(scan.links);
     online.hidden = !scan.sounds && !scan.buttons && !scan.links.length;
     if (!scan.sounds && !scan.buttons) return;

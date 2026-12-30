@@ -5,6 +5,11 @@
 
 #[path = "mdict/v3.rs"]
 mod v3;
+// Tests elsewhere in the crate build their fixtures with it. The path is relative to this
+// file, so the web reader, which includes this file by path, finds it too.
+#[cfg(test)]
+#[path = "mdict/test_writer.rs"]
+pub(crate) mod test_writer;
 
 use encoding_rs::{Encoding, GB18030, UTF_16BE, UTF_16LE, UTF_8};
 use ripemd::{Digest, Ripemd128};
@@ -15,6 +20,8 @@ use std::io::{BufReader, Read, Seek, SeekFrom};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Weak;
 
 type Res<T> = Result<T, String>;
 
@@ -86,9 +93,57 @@ pub struct MdictFile {
     stylesheet: HashMap<String, (String, String)>,
     cache: Mutex<VecDeque<(usize, BlockSlot)>>,
     v3: Option<v3::BlockDecoder>,
-    /// The file and its length, opened on the first record read and kept for the next ones.
+    /// The file and its length, opened on the first record read and kept for the next ones,
+    /// unless `open_files` closes it.
     #[cfg(not(target_arch = "wasm32"))]
-    file: Mutex<Option<(File, u64)>>,
+    file: FileSlot,
+    /// The list that limits how many dictionary files are open at once.
+    #[cfg(not(target_arch = "wasm32"))]
+    open_files: &'static OpenFiles,
+}
+
+/// A dictionary's open file and its length; `None` while closed.
+#[cfg(not(target_arch = "wasm32"))]
+type FileSlot = Arc<Mutex<Option<(File, u64)>>>;
+
+/// Dictionary files kept open at once, at most. Phones allow an app about 256 open files, and
+/// macOS 256 by default, while a library can hold more dictionaries than that.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+const MAX_OPEN_FILES: usize = 32;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+const MAX_OPEN_FILES: usize = 128;
+
+/// The open dictionary files, most recently used first. Past `limit`, the least recently used
+/// is closed, and its next read opens it again.
+#[cfg(not(target_arch = "wasm32"))]
+struct OpenFiles {
+    limit: usize,
+    files: Mutex<VecDeque<Weak<Mutex<Option<(File, u64)>>>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static OPEN_FILES: OpenFiles = OpenFiles { limit: MAX_OPEN_FILES, files: Mutex::new(VecDeque::new()) };
+
+#[cfg(not(target_arch = "wasm32"))]
+impl OpenFiles {
+    /// Marks `slot` as just used and closes the files past the limit. Call it with no file
+    /// locked: the list's lock is released before a file's lock is taken, and a file's lock
+    /// is never held while waiting for the list, so the two cannot wait for each other.
+    fn used(&self, slot: &FileSlot) {
+        let mut files = self.files.lock().unwrap_or_else(|e| e.into_inner());
+        // Dictionaries that are gone leave the list; this one moves to the front.
+        files.retain(|file| file.strong_count() > 0 && !std::ptr::eq(file.as_ptr(), Arc::as_ptr(slot)));
+        files.push_front(Arc::downgrade(slot));
+        let keep = files.len().min(self.limit.max(1));
+        let closing: Vec<_> = files.drain(keep..).collect();
+        drop(files);
+        for file in closing {
+            if let Some(file) = file.upgrade() {
+                // Waits for a read in progress on that file, then closes it.
+                *file.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            }
+        }
+    }
 }
 
 /// Opens a dictionary file. Android reads a folder chosen on the device where it is (files.rs).
@@ -111,10 +166,11 @@ impl MdictFile {
         let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
         let mut reader = BufReader::new(file);
         let archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
-        // A dictionary keeps its file open, so the first lookup does not open it again. An
-        // .mdd opens on its first record read: phones allow only about 256 open files.
+        // A dictionary keeps its file open, so the first lookup does not open it again (until
+        // `OpenFiles` closes it). An .mdd opens on its first record read, as most are never read.
         if !is_mdd {
             *archive.file.lock().unwrap_or_else(|e| e.into_inner()) = Some((reader.into_inner(), file_len));
+            archive.open_files.used(&archive.file);
         }
         Ok(archive)
     }
@@ -155,7 +211,7 @@ impl MdictFile {
             return Err("the saved key offsets do not fit the file".into());
         }
         let stylesheet = parse_stylesheet(header.attributes.get("StyleSheet").map(String::as_str));
-        Ok(Self {
+        let archive = Self {
             source: path.to_path_buf(),
             attributes: header.attributes,
             encoding: header.encoding,
@@ -168,8 +224,11 @@ impl MdictFile {
             stylesheet,
             cache: Mutex::new(VecDeque::new()),
             v3: header.decoder,
-            file: Mutex::new(Some((reader.into_inner(), file_len))),
-        })
+            file: Arc::new(Mutex::new(Some((reader.into_inner(), file_len)))),
+            open_files: &OPEN_FILES,
+        };
+        archive.open_files.used(&archive.file);
+        Ok(archive)
     }
 
     /// The keys, taken out: records are still read through their offsets.
@@ -231,7 +290,9 @@ impl MdictFile {
             cache: Mutex::new(VecDeque::new()),
             v3: decoder,
             #[cfg(not(target_arch = "wasm32"))]
-            file: Mutex::new(None),
+            file: FileSlot::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            open_files: &OPEN_FILES,
         })
     }
 
@@ -343,6 +404,11 @@ impl MdictFile {
             if raw.is_err() {
                 // Opened again next time, in case the file was replaced.
                 *open = None;
+            }
+            drop(open);
+            if raw.is_ok() {
+                // After the file's lock is released (see `OpenFiles::used`).
+                self.open_files.used(&self.file);
             }
             raw?
         };
@@ -816,7 +882,8 @@ fn parse_attributes(text: &str) -> HashMap<String, String> {
     attributes
 }
 
-fn unescape(text: &str) -> String {
+/// Decodes the entities used in headers and attributes; `&amp;` last, so it makes no new ones.
+pub(crate) fn unescape(text: &str) -> String {
     text.replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
@@ -838,144 +905,6 @@ fn parse_stylesheet(text: Option<&str>) -> HashMap<String, (String, String)> {
         }
     }
     styles
-}
-
-#[cfg(test)]
-pub(crate) mod test_writer {
-    //! Minimal MDict writer used to produce fixtures for the tests.
-    use super::*;
-    use std::io::Write;
-
-    pub struct Options {
-        pub v2: bool,
-        pub utf16: bool,
-        pub encrypt_index: bool,
-        pub compression: u8,
-        pub title: &'static str,
-    }
-
-    fn number(out: &mut Vec<u8>, value: u64, v2: bool) {
-        if v2 {
-            out.extend_from_slice(&value.to_be_bytes());
-        } else {
-            out.extend_from_slice(&(value as u32).to_be_bytes());
-        }
-    }
-
-    fn text(value: &str, utf16: bool) -> Vec<u8> {
-        if utf16 {
-            value.encode_utf16().flat_map(u16::to_le_bytes).collect()
-        } else {
-            value.as_bytes().to_vec()
-        }
-    }
-
-    fn compress(data: &[u8], compression: u8) -> Vec<u8> {
-        let mut out = vec![compression, 0, 0, 0, 0, 0, 0, 0];
-        match compression {
-            0 => out.extend_from_slice(data),
-            2 => {
-                let mut encoder =
-                    flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-                encoder.write_all(data).unwrap();
-                out.extend(encoder.finish().unwrap());
-            }
-            _ => unimplemented!(),
-        }
-        out
-    }
-
-    /// Writes entries (already sorted) using two key blocks and two record
-    /// blocks, with the record split in the middle of an entry.
-    pub fn build(entries: &[(&str, &[u8])], o: &Options) -> Vec<u8> {
-        let v2 = o.v2;
-        let encoding = if o.utf16 { "UTF-16" } else { "UTF-8" };
-        let header = format!(
-            "<Dictionary GeneratedByEngineVersion=\"{}\" Encrypted=\"{}\" Encoding=\"{encoding}\" Title=\"{}\"/>\r\n\0",
-            if v2 { "2.0" } else { "1.2" },
-            if o.encrypt_index { 2 } else { 0 },
-            o.title
-        );
-        let header = text(&header, true);
-        let mut out = Vec::new();
-        out.extend_from_slice(&(header.len() as u32).to_be_bytes());
-        out.extend_from_slice(&header);
-        out.extend_from_slice(&[0; 4]);
-
-        let mut records = Vec::new();
-        let mut offsets = Vec::new();
-        for (_, record) in entries {
-            offsets.push(records.len() as u64);
-            records.extend_from_slice(record);
-        }
-
-        let terminator: &[u8] = if o.utf16 { &[0, 0] } else { &[0] };
-        let middle = entries.len() / 2;
-        let mut key_info = Vec::new();
-        let mut key_blocks = Vec::new();
-        for range in [0..middle, middle..entries.len()] {
-            let mut block = Vec::new();
-            for i in range.clone() {
-                number(&mut block, offsets[i], v2);
-                block.extend(text(entries[i].0, o.utf16));
-                block.extend_from_slice(terminator);
-            }
-            let compressed = compress(&block, o.compression);
-            number(&mut key_info, range.len() as u64, v2);
-            for word in [entries[range.start].0, entries[range.end - 1].0] {
-                let len = word.chars().map(char::len_utf16).sum::<usize>();
-                let len = if o.utf16 { len } else { word.len() };
-                if v2 {
-                    key_info.extend_from_slice(&(len as u16).to_be_bytes());
-                    key_info.extend(text(word, o.utf16));
-                    key_info.extend_from_slice(terminator);
-                } else {
-                    key_info.push(len as u8);
-                    key_info.extend(text(word, o.utf16));
-                }
-            }
-            number(&mut key_info, compressed.len() as u64, v2);
-            number(&mut key_info, block.len() as u64, v2);
-            key_blocks.extend(compressed);
-        }
-        let key_info_len = key_info.len() as u64;
-        if v2 {
-            key_info = compress(&key_info, 2);
-            key_info[4..8].copy_from_slice(&[1, 2, 3, 4]);
-            if o.encrypt_index {
-                key_info = encrypt_key_info(&key_info);
-            }
-        }
-
-        number(&mut out, 2, v2);
-        number(&mut out, entries.len() as u64, v2);
-        if v2 {
-            number(&mut out, key_info_len, v2);
-        }
-        number(&mut out, key_info.len() as u64, v2);
-        number(&mut out, key_blocks.len() as u64, v2);
-        if v2 {
-            out.extend_from_slice(&[0; 4]);
-        }
-        out.extend(key_info);
-        out.extend(key_blocks);
-
-        let split = (offsets[middle] as usize + 1).min(records.len());
-        let parts = [&records[..split], &records[split..]];
-        let compressed: Vec<Vec<u8>> = parts.iter().map(|p| compress(p, o.compression)).collect();
-        number(&mut out, 2, v2);
-        number(&mut out, entries.len() as u64, v2);
-        number(&mut out, if v2 { 32 } else { 16 }, v2);
-        number(&mut out, compressed.iter().map(|c| c.len() as u64).sum(), v2);
-        for (part, block) in parts.iter().zip(&compressed) {
-            number(&mut out, block.len() as u64, v2);
-            number(&mut out, part.len() as u64, v2);
-        }
-        for block in compressed {
-            out.extend(block);
-        }
-        out
-    }
 }
 
 #[cfg(test)]
@@ -1047,6 +976,62 @@ mod tests {
     fn reads_v2_mdd() {
         let options = Options { v2: true, utf16: true, encrypt_index: false, compression: 2, title: "Res" };
         roundtrip(options, true);
+    }
+
+    #[test]
+    fn keeps_only_a_few_files_open() {
+        // A list of its own, so the files of tests running beside it do not count.
+        let open_files: &'static OpenFiles =
+            Box::leak(Box::new(OpenFiles { limit: 2, files: Mutex::new(VecDeque::new()) }));
+        let dir = std::env::temp_dir().join(format!(
+            "mdict-rt-open-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut archives = Vec::new();
+        for n in 0..5 {
+            let entries: Vec<(String, Vec<u8>)> = (0..10)
+                .map(|i| (format!("w{n}-{i:02}"), format!("{n}:{i}").encode_utf16().flat_map(u16::to_le_bytes).collect()))
+                .collect();
+            let borrowed: Vec<(&str, &[u8])> = entries.iter().map(|(w, r)| (w.as_str(), r.as_slice())).collect();
+            let options = Options { v2: true, utf16: true, encrypt_index: false, compression: 2, title: "Open" };
+            let path = dir.join(format!("{n}.mdd"));
+            std::fs::write(&path, build(&borrowed, &options)).unwrap();
+            // An .mdd opens its file on the first record read, so none is open yet.
+            let mut archive = MdictFile::open(&path, true).unwrap();
+            archive.open_files = open_files;
+            archives.push((archive, entries));
+        }
+        let is_open = |archive: &MdictFile| archive.file.lock().unwrap().is_some();
+        for _ in 0..3 {
+            for (archive, entries) in &archives {
+                // Without cached blocks every round reads the files again.
+                archive.cache.lock().unwrap().clear();
+                for (i, (_, record)) in entries.iter().enumerate() {
+                    assert_eq!(&archive.record_bytes(i).unwrap(), record);
+                }
+                assert!(is_open(archive));
+                assert!(archives.iter().filter(|(archive, _)| is_open(archive)).count() <= 2);
+            }
+        }
+        // Reading from several threads at once neither waits forever nor fails.
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..20 {
+                        for (archive, entries) in &archives {
+                            archive.cache.lock().unwrap().clear();
+                            let last = entries.len() - 1;
+                            assert_eq!(archive.record_bytes(last).unwrap(), entries[last].1);
+                        }
+                    }
+                });
+            }
+        });
+        assert!(archives.iter().filter(|(archive, _)| is_open(archive)).count() <= 2);
+        drop(archives);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -130,6 +130,8 @@ def main():
             options = {"mobile": mobile, "dark": dark, "entries": entries, "words": WORDS,
                        "dictionaries": DICTIONARIES}
             page.add_init_script(BACKEND % json.dumps(options))
+            # Printed for the log; a JavaScript error does not stop the screenshots.
+            page.on("pageerror", lambda error: print("page error:", error))
             page.goto(app + "index.html")
             page.wait_for_timeout(800)
             return page

@@ -87,34 +87,24 @@ button:disabled { opacity: .45; cursor: default; }
 .components { grid-template-rows: auto 1fr; }
 .dictionary { grid-template-rows: auto auto 1fr; }
 
-button.primary, .search-box .primary { color: white; background: var(--accent); border: 0; }
+button.primary { color: white; background: var(--accent); border: 0; }
 
 .topbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 16px 20px;
+  gap: 10px;
+  padding: 6px 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--separator);
   box-shadow: 0 4px 18px var(--shadow);
 }
 
-.search-box {
-  display: flex;
-  align-items: center;
-  min-width: 420px;
-  max-width: 760px;
-  flex: 1;
-  padding: 5px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-.search-box:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus-ring); }
-.search-box input { flex: 1; height: 42px; border: 0; outline: 0; padding: 0 12px; font-size: 20px; color: inherit; background: transparent; }
-.search-box button { height: 38px; min-width: 42px; margin-left: 4px; border: 0; border-radius: 7px; background: var(--control); cursor: pointer; }
-.search-box .primary { min-width: 70px; padding: 0 14px; }
+/* The rest of the search bar's look is under .dict-search, below. */
+.search-box { display: flex; align-items: center; flex: 1; min-width: 0; }
+.search-box:focus-within { box-shadow: 0 0 0 3px var(--focus-ring); }
+.search-box input { flex: 1; min-width: 0; border: 0; outline: 0; color: inherit; background: transparent; }
+.search-box button { cursor: pointer; }
 
 /* ---------------------------------------------------------------- character components
    Laid out like the Dictionary tab: the same search bar, a sidebar of component groups like
@@ -130,8 +120,8 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
     "Noto Sans CJK TC", "Noto Sans CJK JP", "Source Han Sans SC", "BabelStone Han", "HanaMinA", "HanaMinB",
     "Plangothic P1", "Plangothic P2", serif;
 }
-.components .dict-search { flex: 1 1 auto; max-width: 720px; }
-.components .dict-search input { font-family: var(--cjk-font); font-size: 18px; }
+.components .dict-search { flex: 1 1 auto; }
+.components .dict-search input { font-family: var(--cjk-font); }
 .dict-search .search-tool { display: grid; place-items: center; }
 
 .options { display: flex; align-items: center; gap: 14px; }
@@ -460,10 +450,6 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .placeholder button:not(.primary):hover { background: var(--hover); }
 .spelling-suggestions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
 .placeholder .spelling-suggestions button { margin: 0; padding: 6px 14px; }
-:is(.dictionary, .components) .topbar { gap: 10px; padding: 6px 12px; }
-:is(.dictionary, .components) .search-box { min-width: 0; max-width: none; padding: 2px; border-radius: 7px; }
-:is(.dictionary, .components) .search-box input { min-width: 0; height: 30px; padding: 0 8px; font-size: 15px; }
-:is(.dictionary, .components) .search-box button,
 .dictionary .library button { min-width: 30px; height: 30px; padding: 0 8px; font-size: 13px; border-radius: 5px; }
 .dictionary .status-bar { gap: 8px; padding: 4px 12px; }
 
@@ -494,7 +480,7 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
   line-height: 1;
 }
 :is(.dictionary, .components) .dict-search button:not(:disabled):hover { background: var(--raised); color: var(--text); border-color: transparent; }
-:is(.dictionary, .components) .dict-search input { height: 34px; padding: 0 8px; }
+:is(.dictionary, .components) .dict-search input { height: 34px; padding: 0 8px; font-size: 15px; }
 /* Looks up the word, like Enter. */
 :is(.dictionary, .components) .dict-search .search-submit { display: grid; place-items: center; color: white; background: var(--accent); }
 :is(.dictionary, .components) .dict-search .search-submit:not(:disabled):hover { color: white; background: var(--accent); filter: brightness(1.1); }
@@ -583,6 +569,15 @@ button.primary, .search-box .primary { color: white; background: var(--accent); 
 .jump-folder summary::before { content: "▾"; font-size: 10px; color: var(--muted); transition: transform .15s; }
 .jump-folder:not([open]) summary::before { transform: rotate(-90deg); }
 .jump-count { margin-left: auto; font-weight: 400; color: var(--muted); }
+/* Read by screen readers, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 #dictionary-jump-list .jump-folder > button { padding-left: 22px; }
 
 .dictionary-sheet {

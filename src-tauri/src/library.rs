@@ -1,15 +1,23 @@
 //! A collection of MDict dictionaries loaded from a folder.
 
-use crate::headwords::{Headwords, WordList};
+mod resources;
+mod search;
+
+use crate::headwords::Headwords;
 use crate::mdict::MdictFile;
 use crate::search_key::Folding;
 use crate::word_cache;
+use resources::{normalize_resource, Resources};
 use serde::Serialize;
-use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+// archive_tools.rs (desktop only) uses these too.
+#[cfg(desktop)]
+pub(crate) use resources::{bundled_icon, ICON_FORMATS};
+pub(crate) use resources::{icon_candidates, matching_icon};
 
 /// How deep sub-folders are searched for `.mdx` files.
 pub(crate) const MAX_SCAN_DEPTH: usize = 6;
@@ -20,64 +28,6 @@ const MAX_LOAD_THREADS: usize = 2;
 const MAX_LOAD_THREADS: usize = 4;
 /// How many `@@@LINK=` redirects are followed for one entry.
 const MAX_REDIRECTS: usize = 5;
-pub(crate) const ICON_FORMATS: &[&str] = &["png", "ico", "svg", "webp", "jpg", "jpeg", "gif", "bmp"];
-
-pub(crate) fn matching_icon(dictionary: &Path) -> Option<PathBuf> {
-    let parent = dictionary.parent()?;
-    let stem = dictionary.file_stem()?.to_str()?;
-    let filename = dictionary.file_name()?.to_str()?;
-    crate::files::children(parent).into_iter().filter_map(|(path, _)| {
-        let icon_stem = path.file_stem()?.to_str()?;
-        let extension = path.extension()?.to_str()?;
-        let name_rank = if icon_stem.eq_ignore_ascii_case(stem) { 0 }
-            else if icon_stem.eq_ignore_ascii_case(filename) { 1 }
-            else { return None };
-        let format_rank = ICON_FORMATS.iter().position(|format| extension.eq_ignore_ascii_case(format))?;
-        crate::files::is_file(&path).then_some((name_rank, format_rank, path))
-    }).min().map(|(_, _, path)| path)
-}
-
-pub(crate) fn icon_candidates(archive: &MdictFile, stem: &str) -> Vec<String> {
-    static IMAGE_SOURCE: OnceLock<regex::Regex> = OnceLock::new();
-    let sources = IMAGE_SOURCE.get_or_init(|| {
-        regex::Regex::new(r#"(?i)<img(?-u:\b)[^>]*?\s+src\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>"']+))"#)
-            .unwrap()
-    });
-    let description = archive.attribute("Description").unwrap_or_default();
-    let explicit = ["Icon", "Logo", "Cover"].into_iter().filter_map(|key| archive.attribute(key));
-    let images = sources.captures_iter(description)
-        .filter_map(|image| image.iter().skip(1).flatten().next().map(|value| value.as_str()));
-    let mut paths: Vec<_> = explicit.chain(images).filter_map(|source| {
-        let source = source.trim();
-        if source.starts_with("//") || source.contains(':') {
-            return None;
-        }
-        let decoded = crate::protocol::percent_decode(source).replace('\\', "/");
-        let path = decoded.trim_start_matches('/').trim_start_matches("./");
-        let extension = Path::new(path).extension()?.to_str()?;
-        ICON_FORMATS.iter().any(|fmt| extension.eq_ignore_ascii_case(fmt)).then(|| path.to_string())
-    }).collect();
-
-    for prefix in ["", "images/", "img/"] {
-        for name in [stem, "icon", "favicon", "logo", "cover"] {
-            paths.extend(ICON_FORMATS.iter().map(|format| format!("{prefix}{name}.{format}")));
-        }
-    }
-    paths
-}
-
-#[cfg(desktop)]
-pub(crate) fn bundled_icon(archive: &MdictFile, candidates: &[String]) -> Option<(String, Vec<u8>)> {
-    let mut ranks = HashMap::new();
-    for (rank, path) in candidates.iter().enumerate() {
-        ranks.entry(normalize_resource(path)).or_insert(rank);
-    }
-    let (index, key) = archive.keys.iter().enumerate()
-        .filter_map(|(index, key)| ranks.get(&normalize_resource(&key.text)).map(|rank| (rank, index, key)))
-        .min_by_key(|(rank, _, _)| *rank)
-        .map(|(_, index, key)| (index, key))?;
-    Some((key.text.replace('\\', "/"), archive.record_bytes(index).ok()?))
-}
 
 #[derive(Clone, Serialize)]
 pub struct DictionaryInfo {
@@ -125,74 +75,30 @@ pub struct Dictionary {
     resources: OnceLock<Resources>,
 }
 
-struct Resources {
-    mdds: Vec<MdictFile>,
-    /// The normalized resource paths, sorted, packed in one string (each ends at
-    /// `name_ends`), with where each one is: (index into `mdds`, index into its keys). Packed
-    /// like the headwords, as an `.mdd` can hold hundreds of thousands of names.
-    names: String,
-    name_ends: Vec<u32>,
-    places: Vec<(u32, u32)>,
-}
-
-impl Resources {
-    fn load(paths: &[PathBuf]) -> Self {
-        let mut mdds = Vec::new();
-        for path in paths {
-            match MdictFile::open(path, true) {
-                Ok(mdd) => mdds.push(mdd),
-                Err(e) => eprintln!("{}: {e}", path.display()),
-            }
-        }
-        let mut found: Vec<(String, u32, u32)> = Vec::with_capacity(mdds.iter().map(|mdd| mdd.keys.len()).sum());
-        for (m, mdd) in mdds.iter_mut().enumerate() {
-            // Resources are found through `names` from here on, so the keys are freed.
-            for (k, key) in mdd.take_keys().into_iter().enumerate() {
-                found.push((normalize_resource(&key.text), m as u32, k as u32));
-            }
-        }
-        // A name found twice is read from the first file and key that has it.
-        found.sort_unstable();
-        found.dedup_by(|later, first| later.0 == first.0);
-        let mut resources = Self { mdds, names: String::new(), name_ends: Vec::new(), places: Vec::new() };
-        for (name, m, k) in found {
-            let Ok(end) = u32::try_from(resources.names.len() + name.len()) else { break };
-            resources.names.push_str(&name);
-            resources.name_ends.push(end);
-            resources.places.push((m, k));
-        }
-        resources
-    }
-
-    /// Where the resource with this normalized path is: (index into `mdds`, index into its keys).
-    fn find(&self, name: &str) -> Option<(u32, u32)> {
-        let at = |i: usize| {
-            let start = if i == 0 { 0 } else { self.name_ends[i - 1] as usize };
-            &self.names[start..self.name_ends[i] as usize]
-        };
-        let (mut low, mut high) = (0, self.name_ends.len());
-        while low < high {
-            let middle = low + (high - low) / 2;
-            match at(middle).cmp(name) {
-                std::cmp::Ordering::Less => low = middle + 1,
-                std::cmp::Ordering::Greater => high = middle,
-                std::cmp::Ordering::Equal => return Some(self.places[middle]),
-            }
-        }
-        None
-    }
-}
-
 pub struct Library {
     folder: PathBuf,
     /// What searches ignore, from Settings › Searching, fixed when the library opens.
     folding: Folding,
     dictionaries: Vec<Dictionary>,
     errors: Vec<String>,
-    /// The newest lookup's word and definitions, with the number it was started as: lookups
-    /// run on several threads, so an older one can finish after a newer one.
-    last_lookup: Mutex<(usize, String, Vec<Definition>)>,
+    /// The newest lookup, with the definitions built for it so far: lookups run on several
+    /// threads, so an older one can finish after a newer one.
+    last_lookup: Mutex<LastLookup>,
     lookups: AtomicUsize,
+}
+
+/// What `lookup_with` found, kept until the next lookup: each entry frame then asks for its
+/// own definition, which is built only when its section opens.
+#[derive(Default)]
+struct LastLookup {
+    /// The number the lookup was started as.
+    number: usize,
+    word: String,
+    also: Vec<String>,
+    /// The dictionaries that have the word, in order.
+    matched: Vec<usize>,
+    /// The definitions built so far.
+    built: Vec<Definition>,
 }
 
 /// The number after a headword, as in "bank (1)", "bank [2]", "bank 3" or "bank¹": up to three
@@ -218,21 +124,10 @@ fn entry_number(rest: &str) -> Option<u32> {
     })
 }
 
-fn normalize_resource(path: &str) -> String {
-    let path = path.trim_start_matches(['/', '\\']);
-    let mut out = String::with_capacity(path.len());
-    for ch in path.chars() {
-        if ch == '/' {
-            out.push('\\');
-        } else {
-            out.extend(ch.to_lowercase());
-        }
-    }
-    out
-}
-
 impl Dictionary {
-    fn load(path: &Path, folding: Folding) -> Result<Self, String> {
+    /// Loads the `.mdx` at `path`; `listing` is its folder's files, listed once for all the
+    /// dictionaries in it.
+    fn load(path: &Path, folding: Folding, listing: &[(PathBuf, bool)]) -> Result<Self, String> {
         let file = crate::files::open(path).map_err(|e| format!("cannot open file: {e}"))?;
         let stamp = word_cache::Stamp::of(path, &file, folding);
         // The word list saved last time when it still fits the file, else the file in full.
@@ -269,7 +164,7 @@ impl Dictionary {
             .map(str::to_string)
             .unwrap_or_else(|| stem.clone());
 
-        let mdd_paths = find_resource_files(&dir, &stem);
+        let mdd_paths = resource_files_in(listing, &stem);
 
         Ok(Self {
             title,
@@ -348,6 +243,30 @@ impl Dictionary {
         out
     }
 
+    /// Whether `definitions` would find anything, without building it: the same walk, with
+    /// the same redirects and `seen` entries, stopping at the first entry it would show. An
+    /// entry that cannot be read counts, as `definitions` shows an error for it; a redirect to
+    /// a word that is not there does not.
+    fn has_entries(&self, word: &str, folding: Folding, depth: usize, seen: &mut HashSet<u32>) -> bool {
+        for index in self.matching(word, folding) {
+            if !seen.insert(index) {
+                continue;
+            }
+            let Ok(text) = self.mdx.record_text(index as usize) else { return true };
+            match text.trim_start().strip_prefix("@@@LINK=") {
+                Some(target) if depth < MAX_REDIRECTS => {
+                    let target = target.lines().next().unwrap_or("").trim();
+                    if self.has_entries(target, folding, depth + 1, seen) {
+                        return true;
+                    }
+                }
+                Some(_) => {}
+                None => return true,
+            }
+        }
+        false
+    }
+
     fn resource(&self, relative: &str) -> Option<Vec<u8>> {
         let relative = relative.replace('\\', "/");
         let relative = relative.trim_start_matches('/');
@@ -370,15 +289,20 @@ impl Dictionary {
 
     fn local_resource(&self, relative: &str) -> Option<PathBuf> {
         let path = Path::new(relative);
-        if relative.is_empty() || !path.components().all(|part| matches!(part, Component::Normal(_))) {
+        // Every part must be a name valid on every system: Windows drops a trailing dot or
+        // space and reads `name:stream`, so `x.mdx.` or `x.mdx::$DATA` would open `x.mdx`
+        // while passing the extension check below.
+        if relative.is_empty() || !path.components().all(|part| match part {
+            Component::Normal(name) => name.to_str().is_some_and(crate::files::valid_component),
+            _ => false,
+        }) {
             return None;
         }
         // Dictionary files are read through the reader, never sent whole to a page.
         if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mdx") || ext.eq_ignore_ascii_case("mdd")) {
             return None;
         }
-        let path = self.dir.join(path);
-        crate::files::is_file(&path).then_some(path)
+        crate::files::find_file(&self.dir.join(path))
     }
 
     fn versioned_stylesheet(&self, relative: &str) -> Option<PathBuf> {
@@ -397,8 +321,7 @@ impl Dictionary {
         {
             return None;
         }
-        let stylesheet = self.path.with_extension("css");
-        crate::files::is_file(&stylesheet).then_some(stylesheet)
+        crate::files::find_file(&self.path.with_extension("css"))
     }
 
     fn icon(&self) -> Option<String> {
@@ -421,11 +344,18 @@ fn read_headwords(mut mdx: MdictFile, folding: Folding) -> Result<(MdictFile, He
 }
 
 /// Finds `<stem>.mdd`, `<stem>.1.mdd`, `<stem>.2.mdd`, ... next to an `.mdx` file.
+/// Used by the desktop tools; the library lists each folder once (`resource_files_in`).
+#[cfg(desktop)]
 pub(crate) fn find_resource_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
+    resource_files_in(&crate::files::children(dir), stem)
+}
+
+/// `find_resource_files` in a folder already listed.
+fn resource_files_in(listing: &[(PathBuf, bool)], stem: &str) -> Vec<PathBuf> {
     let stem = stem.to_lowercase();
     let mut found: Vec<(u32, PathBuf)> = Vec::new();
-    for (path, is_dir) in crate::files::children(dir) {
-        if is_dir {
+    for (path, is_dir) in listing {
+        if *is_dir {
             continue;
         }
         let Some(name) = path.file_name().map(|name| name.to_string_lossy().to_lowercase()) else { continue };
@@ -439,8 +369,8 @@ pub(crate) fn find_resource_files(dir: &Path, stem: &str) -> Vec<PathBuf> {
                 .map(|number| number.saturating_add(1))
         };
         if let Some(order) = order {
-            if crate::files::is_file(&path) {
-                found.push((order, path));
+            if crate::files::is_file(path) {
+                found.push((order, path.clone()));
             }
         }
     }
@@ -500,6 +430,14 @@ impl Library {
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get())
             .min(MAX_LOAD_THREADS)
             .min(files.len());
+        // Each folder is listed once, however many dictionaries it holds, for their `.mdd` files.
+        let mut listings: HashMap<PathBuf, Vec<(PathBuf, bool)>> = HashMap::new();
+        for path in files {
+            let dir = path.parent().unwrap_or(Path::new("."));
+            if !listings.contains_key(dir) {
+                listings.insert(dir.to_path_buf(), crate::files::children(dir));
+            }
+        }
         let next = AtomicUsize::new(0);
         let slots: Vec<Mutex<Option<Result<Dictionary, String>>>> =
             files.iter().map(|_| Mutex::new(None)).collect();
@@ -508,7 +446,9 @@ impl Library {
                 scope.spawn(|| loop {
                     let at = next.fetch_add(1, Ordering::Relaxed);
                     let Some(path) = files.get(at) else { break };
-                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Dictionary::load(path, folding)))
+                    let dir = path.parent().unwrap_or(Path::new("."));
+                    let listing = listings.get(dir).map(Vec::as_slice).unwrap_or_default();
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Dictionary::load(path, folding, listing)))
                         .unwrap_or_else(|_| Err("unexpected error while reading".into()));
                     *slots[at].lock().unwrap_or_else(|e| e.into_inner()) = Some(result);
                 });
@@ -626,240 +566,9 @@ impl Library {
             .map(|(_, d)| d)
     }
 
-    /// Headwords starting with `prefix`, merged across the searched dictionaries. With
-    /// `anywhere`, headwords that contain it elsewhere follow. An empty prefix browses from
-    /// the beginning of the index.
-    pub fn suggest(&self, prefix: &str, limit: usize, dictionary: Option<usize>, anywhere: bool) -> Vec<String> {
-        let plain = prefix.to_lowercase();
-        let key = self.folding.prefix(prefix);
-        if plain.trim().is_empty() {
-            return self.browse_from_start(limit, dictionary);
-        }
-        // Sorted as Settings › Searching reads them, so "“Kamehameha" is among the words
-        // starting with k; then by the headword itself.
-        let mut merged: BTreeMap<(String, String), &str> = BTreeMap::new();
-        for dictionary in self.searched(dictionary) {
-            let words = &dictionary.words;
-            let mut lists = vec![words.index().starting(&plain)];
-            if key != plain {
-                lists.push(words.index().starting(&key));
-            }
-            lists.push(words.folded().starting(&key));
-            for list in lists {
-                let mut taken = 0;
-                for (_, i) in list.iter() {
-                    if taken >= limit {
-                        break;
-                    }
-                    let text = words.written(i);
-                    let sort = (self.folding.word(text), text.to_lowercase());
-                    if !text.is_empty() && !merged.contains_key(&sort) {
-                        merged.insert(sort, text);
-                        taken += 1;
-                    }
-                }
-            }
-        }
-        let mut words: Vec<String> = merged.into_values().take(limit).map(str::to_string).collect();
-        if anywhere && words.len() < limit && key.trim().chars().count() >= 2 {
-            let shown: HashSet<String> = words.iter().map(|word| word.to_lowercase()).collect();
-            for word in self.containing(&plain, &key, limit - words.len(), dictionary) {
-                if words.len() >= limit {
-                    break;
-                }
-                if !shown.contains(&word.to_lowercase()) {
-                    words.push(word);
-                }
-            }
-        }
-        words
-    }
-
-    /// Up to `limit` headwords that contain `plain` (or, read as the settings read it, `key`)
-    /// after their start, in index order.
-    fn containing(&self, plain: &str, key: &str, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let plain = plain.trim();
-        let key = key.trim();
-        // Only the smallest keys are kept while the lists are read; a headword can be found
-        // through both lists, so a few more are kept.
-        let keep = limit * 2;
-        let mut found: BTreeMap<&str, &str> = BTreeMap::new();
-        for dictionary in self.searched(dictionary) {
-            let words = &dictionary.words;
-            let mut lists = vec![(words.index(), plain)];
-            if key != plain {
-                lists.push((words.index(), key));
-            }
-            lists.push((words.folded(), key));
-            for (list, part) in lists {
-                for (entry, i) in list.iter() {
-                    // The list is sorted, so once enough smaller keys are kept, nothing after
-                    // this one in it can be.
-                    if found.len() >= keep && found.last_key_value().is_some_and(|(last, _)| *last <= entry) {
-                        break;
-                    }
-                    if entry.starts_with(part) || !entry.contains(part) {
-                        continue;
-                    }
-                    // The first spelling found is kept, as in `suggest`.
-                    found.entry(entry).or_insert(words.written(i));
-                    if found.len() > keep {
-                        found.pop_last();
-                    }
-                }
-            }
-        }
-        let mut seen = HashSet::new();
-        found
-            .into_values()
-            .filter(|text| !text.is_empty() && seen.insert(text.to_lowercase()))
-            .take(limit)
-            .map(str::to_string)
-            .collect()
-    }
-
-    fn browse_from_start(&self, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
-        for dictionary in self.searched(dictionary) {
-            let mut taken = 0;
-            for (key, i) in dictionary.words.index().iter() {
-                if taken >= limit {
-                    break;
-                }
-                if !key.is_empty() && !merged.contains_key(key) {
-                    merged.insert(key, dictionary.words.written(i));
-                    taken += 1;
-                }
-            }
-        }
-        merged.into_values().take(limit).map(str::to_string).collect()
-    }
-
-    /// Up to `limit` headwords next to `from` in the merged index, in index order: the ones
-    /// after it, or with `forward` false the ones before it. Used to scroll the word index,
-    /// which lists the headwords as they are written, whatever the search settings.
-    pub fn browse(&self, from: &str, forward: bool, limit: usize, dictionary: Option<usize>) -> Vec<String> {
-        let from = from.trim().to_lowercase();
-        let mut merged: BTreeMap<&str, &str> = BTreeMap::new();
-        for dictionary in self.searched(dictionary) {
-            let index = dictionary.words.index();
-            let words: Box<dyn Iterator<Item = (&str, u32)> + '_> = if forward {
-                Box::new(index.slice(index.partition_point(|key| key <= from.as_str()), index.len()).iter())
-            } else {
-                Box::new(index.slice(0, index.partition_point(|key| key < from.as_str())).iter().rev())
-            };
-            let mut taken = 0;
-            for (key, i) in words {
-                if taken >= limit {
-                    break;
-                }
-                if !key.is_empty() && !merged.contains_key(key) {
-                    merged.insert(key, dictionary.words.written(i));
-                    taken += 1;
-                }
-            }
-        }
-        let words = merged.into_values().map(str::to_string);
-        if forward {
-            words.take(limit).collect()
-        } else {
-            let mut words: Vec<_> = words.rev().take(limit).collect();
-            words.reverse();
-            words
-        }
-    }
-
-    /// The groups of the word index under `prefix`: one for each character that follows it,
-    /// such as "ab", "ac", … under "a", with the number of different headwords in each.
-    /// A headword equal to `prefix` is its own group, named `prefix`. Made from the headwords
-    /// as they are written: “Kamehameha the Great.” is under “, which the page shows in #.
-    pub fn groups(&self, prefix: &str, dictionary: Option<usize>) -> Vec<(String, usize)> {
-        let prefix = prefix.to_lowercase();
-        let ranges: Vec<WordList<'_>> = self.searched(dictionary).map(|d| d.words.index().starting(&prefix)).collect();
-        // Merges the dictionaries' sorted ranges, smallest key first, counting each headword once.
-        let mut next = vec![0usize; ranges.len()];
-        let mut heap: BinaryHeap<Reverse<(&str, usize)>> = ranges
-            .iter()
-            .enumerate()
-            .filter_map(|(at, range)| range.first().map(|(key, _)| Reverse((key, at))))
-            .collect();
-        let mut groups: Vec<(String, usize)> = Vec::new();
-        let mut previous: Option<&str> = None;
-        while let Some(Reverse((key, at))) = heap.pop() {
-            next[at] += 1;
-            if let Some((following, _)) = ranges[at].get(next[at]) {
-                heap.push(Reverse((following, at)));
-            }
-            if key.is_empty() || previous == Some(key) {
-                continue;
-            }
-            previous = Some(key);
-            let group = match key[prefix.len()..].chars().next() {
-                Some(ch) => &key[..prefix.len() + ch.len_utf8()],
-                None => key,
-            };
-            match groups.last_mut() {
-                Some((last, count)) if last.as_str() == group => *count += 1,
-                _ => groups.push((group.to_string(), 1)),
-            }
-        }
-        groups
-    }
-
-    /// Words spelled like `word`, for a word with no entry. A suggestion differs by at most
-    /// two missing, extra, or wrong letters or swapped neighbours (one for short words),
-    /// compared as Settings › Searching reads them. Closer spellings come first, then words
-    /// found in more dictionaries.
-    pub fn similar(&self, word: &str, limit: usize) -> Vec<String> {
-        let query: Vec<char> = self.folding.word(word).chars().collect();
-        if query.is_empty() || query.len() > 48 {
-            return Vec::new();
-        }
-        let max = if query.len() <= 4 { 1 } else { 2 };
-        let mut distance = SpellingDistance::default();
-        // By headword: (edits, number of dictionaries, headword as written).
-        let mut found: HashMap<String, (usize, usize, &str)> = HashMap::new();
-        for dictionary in self.searched(None) {
-            let mut here: HashMap<String, (usize, &str)> = HashMap::new();
-            // Headwords the settings read differently are compared in that form only.
-            let words = &dictionary.words;
-            let mut read_differently = vec![false; words.len()];
-            for (key, i) in words.folded().iter() {
-                read_differently[i as usize] = true;
-                if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
-                    let text = words.written(i);
-                    here.entry(text.to_lowercase()).or_insert((edits, text));
-                }
-            }
-            let mut previous: Option<&str> = None;
-            for (key, i) in words.index().iter() {
-                if previous == Some(key) || read_differently[i as usize] {
-                    continue;
-                }
-                previous = Some(key);
-                if let Some(edits) = distance.within(&query, key, max).filter(|&edits| edits > 0) {
-                    here.entry(key.to_string()).or_insert((edits, words.written(i)));
-                }
-            }
-            for (key, (edits, text)) in here {
-                found.entry(key).or_insert((edits, 0, text)).1 += 1;
-            }
-        }
-        let mut words: Vec<_> = found.into_iter().collect();
-        words.sort_by(|(a_key, (a_edits, a_count, _)), (b_key, (b_edits, b_count, _))| {
-            let other_start = |key: &str| key.chars().next() != query.first().copied();
-            a_edits
-                .cmp(b_edits)
-                .then(b_count.cmp(a_count))
-                .then(other_start(a_key).cmp(&other_start(b_key)))
-                .then(a_key.cmp(b_key))
-        });
-        words.into_iter().take(limit).map(|(_, (_, _, text))| text.to_string()).collect()
-    }
-
-    /// Definitions of `word` from every dictionary that contains it. They are kept until the
-    /// next lookup, because each entry frame then asks for its own definition again. The app
-    /// uses `lookup_with`; this is for the tests.
+    /// The dictionaries that contain `word`. The lookup is kept until the next one, and each
+    /// entry frame then asks for its own definition (`definition`). The app uses
+    /// `lookup_with`; this is for the tests.
     #[cfg(test)]
     pub fn lookup(&self, word: &str) -> Vec<Match> {
         self.lookup_with(word, &[])
@@ -870,28 +579,53 @@ impl Library {
     /// only those counts too.
     pub fn lookup_with(&self, word: &str, also: &[String]) -> Vec<Match> {
         let started = self.lookups.fetch_add(1, Ordering::Relaxed) + 1;
-        let found: Vec<Definition> = (0..self.dictionaries.len())
+        // Only which dictionaries have the word: each definition is built when its section
+        // opens (`definition`), so a word in many dictionaries does not read them all at once.
+        let matched: Vec<usize> = (0..self.dictionaries.len())
             .filter(|&id| !self.dictionaries[id].hidden.load(Ordering::Relaxed))
-            .filter_map(|id| self.read_definition(id, word, also))
+            .filter(|&id| self.has_definition(id, word, also))
             .collect();
-        let matches = found.iter().map(|definition| Match { dict_id: definition.dict_id }).collect();
+        let matches = matched.iter().map(|&dict_id| Match { dict_id }).collect();
         let mut last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-        if started > last.0 {
-            *last = (started, word.to_string(), found);
+        if started > last.number {
+            *last = LastLookup { number: started, word: word.to_string(), also: also.to_vec(), matched, built: Vec::new() };
         }
         matches
     }
 
     pub fn definition(&self, id: usize, word: &str) -> Option<Definition> {
-        {
+        // A dictionary the last lookup found gets that lookup's other words too, such as base
+        // forms; others, as before, only the word's own entries.
+        let (number, also) = {
             let last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-            if last.1 == word {
-                if let Some(found) = last.2.iter().find(|definition| definition.dict_id == id) {
+            if last.word == word && last.matched.contains(&id) {
+                if let Some(found) = last.built.iter().find(|definition| definition.dict_id == id) {
                     return Some(found.clone());
                 }
+                (Some(last.number), last.also.clone())
+            } else {
+                (None, Vec::new())
+            }
+        };
+        // Built without holding the lock, so other sections and lookups do not wait for it.
+        let definition = self.read_definition(id, word, &also)?;
+        if let Some(number) = number {
+            let mut last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
+            // Kept for the frame's later requests, unless a newer lookup has replaced it.
+            if last.number == number && !last.built.iter().any(|built| built.dict_id == id) {
+                last.built.push(definition.clone());
             }
         }
-        self.read_definition(id, word, &[])
+        Some(definition)
+    }
+
+    /// Whether `read_definition` would find anything, without building the definition.
+    fn has_definition(&self, id: usize, word: &str, also: &[String]) -> bool {
+        let Some(dictionary) = self.dictionaries.get(id) else { return false };
+        // The same set for all the words, as in `read_definition`.
+        let mut seen = HashSet::new();
+        dictionary.has_entries(word, self.folding, 0, &mut seen)
+            || also.iter().any(|other| dictionary.has_entries(other, self.folding, 0, &mut seen))
     }
 
     fn read_definition(&self, id: usize, word: &str, also: &[String]) -> Option<Definition> {
@@ -924,60 +658,6 @@ impl Library {
             dictionary.words.len(),
             dictionary.mdd_paths.len()
         ))
-    }
-}
-
-/// Counts the edits between two spellings, reusing its rows between words.
-#[derive(Default)]
-struct SpellingDistance {
-    word: Vec<char>,
-    before: Vec<usize>,
-    previous: Vec<usize>,
-    row: Vec<usize>,
-}
-
-impl SpellingDistance {
-    /// Insertions, deletions, substitutions, and swaps of neighbouring letters needed to turn
-    /// `query` into `key`, or `None` when more than `max` are needed.
-    fn within(&mut self, query: &[char], key: &str, max: usize) -> Option<usize> {
-        // Each character takes at least one byte and at most four.
-        if key.len() + max < query.len() || key.len() > (query.len() + max) * 4 {
-            return None;
-        }
-        self.word.clear();
-        self.word.extend(key.chars());
-        let (a, b) = (query, &self.word);
-        if a.len().abs_diff(b.len()) > max {
-            return None;
-        }
-        let n = b.len();
-        self.before.clear();
-        self.before.resize(n + 1, 0);
-        self.previous.clear();
-        self.previous.extend(0..=n);
-        self.row.clear();
-        self.row.resize(n + 1, 0);
-        for i in 1..=a.len() {
-            self.row[0] = i;
-            let mut best = i;
-            for j in 1..=n {
-                let cost = usize::from(a[i - 1] != b[j - 1]);
-                let mut edits = (self.previous[j] + 1)
-                    .min(self.row[j - 1] + 1)
-                    .min(self.previous[j - 1] + cost);
-                if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                    edits = edits.min(self.before[j - 2] + 1);
-                }
-                self.row[j] = edits;
-                best = best.min(edits);
-            }
-            if best > max {
-                return None;
-            }
-            std::mem::swap(&mut self.before, &mut self.previous);
-            std::mem::swap(&mut self.previous, &mut self.row);
-        }
-        (self.previous[n] <= max).then_some(self.previous[n])
     }
 }
 
@@ -1068,6 +748,31 @@ mod tests {
         let library = Library::load(&dir, Folding::default()).unwrap();
         assert!(library.suggest("Kameha", 10, None, false).is_empty());
         assert!(library.lookup("汉字").is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_lookup_finds_only_dictionaries_with_something_to_show() {
+        let dir = std::env::temp_dir().join(format!("mdict-rt-lazy-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = Options { v2: true, utf16: false, encrypt_index: false, compression: 2, title: "Links" };
+        let entries: [(&str, &[u8]); 4] = [
+            ("alias", b"@@@LINK=real\r\n"),
+            ("ghost", b"@@@LINK=nowhere\r\n"),
+            ("loop", b"@@@LINK=loop\r\n"),
+            ("real", b"<p>found</p>"),
+        ];
+        std::fs::write(dir.join("Links.mdx"), build(&entries, &options)).unwrap();
+        let library = Library::load(&dir, Folding::default()).unwrap();
+        // A redirect to a missing word, or to itself, has nothing to show.
+        assert!(library.lookup("ghost").is_empty());
+        assert!(library.lookup("loop").is_empty());
+        assert_eq!(library.lookup_with("ghost", &["alias".into()]).len(), 1);
+        // Built when asked for, with the lookup's other words, and kept for the next request.
+        assert!(library.definition(0, "ghost").unwrap().html.contains("found"));
+        assert!(library.definition(0, "ghost").unwrap().html.contains("found"));
+        assert_eq!(library.lookup("alias").len(), 1);
+        assert!(library.definition(0, "alias").unwrap().html.contains("found"));
         std::fs::remove_dir_all(&dir).ok();
     }
 

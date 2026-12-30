@@ -10,8 +10,9 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "android", test))]
 pub(crate) use linked::{keep_only, link, Folder, Opener};
 
-/// Files read whole, such as a stylesheet beside a dictionary, are at most this large.
-const MAX_READ: u64 = 256 * 1024 * 1024;
+/// Files read whole, such as a stylesheet beside a dictionary, are at most as large as one
+/// record the reader accepts: 256 MB on the desktop, 64 MB on phones, which have less memory.
+const MAX_READ: u64 = crate::mdict::MAX_RECORD_SIZE;
 
 pub(crate) fn open(path: &Path) -> io::Result<File> {
     #[cfg(any(target_os = "android", test))]
@@ -34,7 +35,9 @@ fn read_file(file: File) -> io::Result<Vec<u8>> {
     if len > MAX_READ {
         return Err(io::Error::other("the file is too large"));
     }
-    let mut bytes = Vec::with_capacity(len as usize);
+    // A size that cannot be allocated is an error, not a crash.
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(len as usize).map_err(|_| io::Error::other("not enough memory to read the file"))?;
     file.take(MAX_READ).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
@@ -45,6 +48,36 @@ pub(crate) fn is_file(path: &Path) -> bool {
         return folder.files.contains_key(path);
     }
     path.is_file()
+}
+
+/// The file at `path`, as `is_file` finds it. In a folder read through Android, a path that
+/// differs only in case is found too, as an entry can link to `Style.CSS` for `style.css`
+/// and the listing is matched exactly otherwise; the file's real path is returned.
+pub(crate) fn find_file(path: &Path) -> Option<PathBuf> {
+    #[cfg(any(target_os = "android", test))]
+    if let Some(folder) = linked::under(path) {
+        if folder.files.contains_key(path) {
+            return Some(path.to_path_buf());
+        }
+        return folder.by_lowercase.get(&path.to_string_lossy().to_lowercase()).cloned();
+    }
+    path.is_file().then(|| path.to_path_buf())
+}
+
+/// Whether `name` can be a file or folder name on every system: not empty, no characters
+/// Windows refuses (such as `:`, which also names an NTFS stream, as in `x.mdx::$DATA`), no
+/// trailing dot or space (which Windows drops, so `x.mdx.` opens `x.mdx`), and no device
+/// name such as `CON`.
+pub(crate) fn valid_component(name: &str) -> bool {
+    let base = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
+    let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
+        || ["COM", "LPT"].iter().any(|prefix| {
+            base.strip_prefix(prefix).is_some_and(|suffix| {
+                matches!(suffix, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+            })
+        });
+    !device && !name.is_empty() && !name.ends_with(['.', ' '])
+        && !name.chars().any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
 }
 
 pub(crate) fn is_dir(path: &Path) -> bool {
@@ -104,6 +137,9 @@ mod linked {
         pub(super) files: HashMap<PathBuf, String>,
         /// Each folder's files and folders.
         pub(super) dirs: HashMap<PathBuf, Vec<PathBuf>>,
+        /// Each file by its path in lowercase, for links that differ in case (`find_file`).
+        /// The first file listed wins when two differ only in case.
+        pub(super) by_lowercase: HashMap<String, PathBuf>,
         open: Opener,
         kept: Mutex<Kept>,
     }
@@ -120,6 +156,7 @@ mod linked {
                 root: root.clone(),
                 files: HashMap::new(),
                 dirs: HashMap::new(),
+                by_lowercase: HashMap::new(),
                 open,
                 kept: Mutex::default(),
             };
@@ -137,6 +174,7 @@ mod linked {
                     continue;
                 }
                 folder.files.insert(path.clone(), id);
+                folder.by_lowercase.entry(path.to_string_lossy().to_lowercase()).or_insert_with(|| path.clone());
                 let mut child = path;
                 while let Some(parent) = child.parent().map(Path::to_path_buf) {
                     if listed.insert(child.clone()) {
@@ -303,6 +341,8 @@ mod tests {
         assert!(is_dir(&root) && is_dir(&root.join("English")));
         assert!(is_file(&root.join("English/Fruits.css")) && !is_file(&root.join("English")));
         assert!(!is_file(&root.join("outside")) && !root.exists());
+        assert_eq!(find_file(&root.join("english/FRUITS.CSS")), Some(root.join("English/Fruits.css")));
+        assert_eq!(find_file(&root.join("English/Missing.css")), None);
         assert_eq!(children(&root), vec![(root.join("English"), true)]);
         assert_eq!(children(&root.join("English")).len(), 3);
         assert_eq!(read(&root.join("English/Fruits.css")).unwrap(), b".a {}");

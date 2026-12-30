@@ -30,12 +30,18 @@ function withoutAccents(text) {
 }
 function fold(text, prefix) {
   const lower = text.toLowerCase();
-  const plain = prefix ? lower.trimStart() : lower.trim();
+  return foldLowered(prefix ? lower.trimStart() : lower.trim(), prefix);
+}
+// `fold` for text already lowercased and trimmed (only at the start for a prefix).
+function foldLowered(plain, prefix) {
   if (!folding.punctuation && !folding.accents && !folding.chinese) return plain;
   let out = folding.accents && /[^\0-\x7f]/.test(plain) ? withoutAccents(plain) : plain;
   if (folding.chinese && simplified) out = Array.from(out, ch => simplified.get(ch) ?? ch).join("");
   if (folding.punctuation) {
-    out = out.replace(/[\p{P}\p{S}]/gu, "").replace(/\s+/gu, " ").trimStart();
+    // Tested first: most headwords have nothing to take out, and a test makes no new string.
+    if (/[\p{P}\p{S}]/u.test(out)) out = out.replace(/[\p{P}\p{S}]/gu, "");
+    if (/\s\s|[^\S ]/u.test(out)) out = out.replace(/\s+/gu, " ");
+    out = out.trimStart();
     if (!prefix) out = out.trimEnd();
   }
   // A word left empty, such as "!!", keeps its characters.
@@ -114,7 +120,19 @@ function readLibrary(files) {
     let archive;
     try {
       archive = new Archive(file, false);
-      const keys = splitKeys(archive.keys());
+      // The headwords as they are written, for the word index; and the ones that read
+      // differently with Settings › Searching, in that form, for searching. As in library.rs.
+      const index = splitKeys(archive.keys()).map((word, id) => ({ word, id, key: word.trim().toLowerCase() }));
+      const folded = [];
+      if (isActive()) {
+        for (const { word, id, key: plain } of index) {
+          // The same as normalize(word): the index key is the word lowercased and trimmed.
+          const key = foldLowered(plain, false);
+          if (key !== plain) folded.push({ word, id, key });
+        }
+      }
+      index.sort((a, b) => order(a.key, b.key) || a.id - b.id);
+      folded.sort((a, b) => order(a.key, b.key) || a.id - b.id);
       const title = archive.attribute("Title")?.trim();
       loaded.push({
         id: loaded.length,
@@ -122,16 +140,9 @@ function readLibrary(files) {
         file: path,
         folder,
         archive,
-        // The headwords as they are written, for the word index; and the ones that read
-        // differently with Settings › Searching, in that form, for searching. As in library.rs.
-        index: keys.map((word, id) => ({ word, id, key: word.trim().toLowerCase() }))
-          .sort((a, b) => order(a.key, b.key) || a.id - b.id),
-        folded: isActive()
-          ? keys.map((word, id) => ({ word, id, key: normalize(word) }))
-            .filter(entry => entry.key !== entry.word.trim().toLowerCase())
-            .sort((a, b) => order(a.key, b.key) || a.id - b.id)
-          : [],
-        entries: keys.length,
+        index,
+        folded,
+        entries: index.length,
         sidecars: byFolder.get(folder),
         companions: [],
         resources: new Map(),
@@ -236,7 +247,8 @@ function containing(plain, key, limit, dictionary) {
   key = key.trim();
   const found = new Map();
   for (const { index, folded } of searched(dictionary)) {
-    for (const [list, part] of [[index, plain], [index, key], [folded, key]]) {
+    const passes = key === plain ? [[index, plain], [folded, key]] : [[index, plain], [index, key], [folded, key]];
+    for (const [list, part] of passes) {
       for (const entry of list) {
         if (entry.key.startsWith(part) || !entry.key.includes(part)) continue;
         if (!found.has(entry.key)) found.set(entry.key, entry.word.trim());

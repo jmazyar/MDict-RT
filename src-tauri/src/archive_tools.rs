@@ -275,17 +275,9 @@ pub(crate) fn build_project(directory: &Path, destination: &Path) -> Result<Path
     built
 }
 
-pub(crate) fn valid_component(name: &str) -> bool {
-    let base = name.split('.').next().unwrap_or_default().to_ascii_uppercase();
-    let device = matches!(base.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ["COM", "LPT"].iter().any(|prefix| {
-            base.strip_prefix(prefix).is_some_and(|suffix| {
-                matches!(suffix, "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
-            })
-        });
-    !device && !name.is_empty() && !name.ends_with(['.', ' '])
-        && !name.chars().any(|ch| ch.is_control() || "<>:\"/\\|?*".contains(ch))
-}
+// In files.rs, which phones compile too, as the viewer uses it; online_sounds.rs and
+// smaller_sounds.rs import it from here.
+pub(crate) use crate::files::valid_component;
 
 fn relative_resource(key: &str) -> Result<PathBuf> {
     let key = key.strip_prefix('\\').or_else(|| key.strip_prefix('/')).unwrap_or(key);

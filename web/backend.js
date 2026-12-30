@@ -30,6 +30,11 @@ const chooseButton = document.getElementById("choose-folder");
 const chooseFilesButton = document.getElementById("choose-files");
 let candidate = null;
 let current = null;
+// From the moment a choice starts until its library has opened or failed (`choosing`, then
+// `opening`): neither `candidate` nor `current` says so all that time, and a new release must
+// not reload the page then.
+let choosing = false;
+let opening = 0;
 
 if (!("webkitdirectory" in folderInput)) {
   chooseButton.textContent = "Choose files…";
@@ -50,6 +55,7 @@ function selectFiles(files) {
 }
 
 function choose(input) {
+  choosing = true;
   return new Promise((resolve, reject) => {
     let settled = false;
     function done() {
@@ -61,14 +67,17 @@ function choose(input) {
       const files = Array.from(input.files);
       input.value = "";
       if (!files.length) {
+        choosing = false;
         resolve(null);
         return;
       }
       try {
         const folder = files[0].webkitRelativePath.split("/")[0];
         candidate = folder ? { files, folder } : selectFiles(files);
+        // Still choosing: the page opens the choice next.
         resolve(candidate.folder);
       } catch (error) {
+        choosing = false;
         reject(error.message);
       }
     }
@@ -79,7 +88,7 @@ function choose(input) {
     }
     input.addEventListener("change", done);
     input.addEventListener("cancel", done);
-    addEventListener("focus", returned);
+    if (!("oncancel" in input)) addEventListener("focus", returned);
     input.click();
   });
 }
@@ -93,6 +102,16 @@ function readList(name, folder) {
 }
 
 async function open(folder) {
+  opening++;
+  choosing = false;
+  try {
+    return await openSelection(folder);
+  } finally {
+    opening--;
+  }
+}
+
+async function openSelection(folder) {
   const selection = candidate || current;
   candidate = null;
   if (!selection || selection.folder !== folder) throw new Error("Select the dictionary folder again.");
@@ -538,12 +557,12 @@ if (new URLSearchParams(location.search).has("install") || reopen) {
 // Installed as an app (PWA), the site's files are kept for offline use (sw.js, made by
 // build.mjs). Service workers need a secure http(s) page.
 // A page opened from the saved files is of the release saved before; a newer one is fetched in
-// the background and takes over. With no dictionaries chosen yet, the page reloads into it at
-// once; otherwise the new release shows the next time the page opens.
+// the background and takes over. With no dictionaries chosen or being chosen, the page reloads
+// into it at once; otherwise the new release shows the next time the page opens.
 if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
   const before = navigator.serviceWorker.controller;
   navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (!before || current || candidate) return;
+    if (!before || current || candidate || choosing || opening) return;
     if (installDialog.open) sessionStorage.setItem("mdict-install", "1");
     location.reload();
   });
@@ -551,3 +570,13 @@ if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.
 }
 
 await import("./dictionary.js");
+
+// Phones: the browser's Back (the Android back gesture) steps back inside the page, as in the
+// app, through one extra history entry. When the page has nothing to close, the browser goes back.
+if (typeof window.mdictBack === "function" && await window.mobileApp) {
+  history.pushState(null, "");
+  addEventListener("popstate", () => {
+    if (window.mdictBack()) history.pushState(null, "");
+    else history.back();
+  });
+}

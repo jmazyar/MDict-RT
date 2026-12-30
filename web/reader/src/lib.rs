@@ -24,15 +24,16 @@ impl Archive {
     }
 
     /// The headwords, separated by NUL (a key ends at NUL, so none contains one). They are
-    /// handed over: records are read by offset, so the reader does not keep them. Called once.
+    /// handed over: records are read by offset, so the reader does not keep them, and the
+    /// list is taken out and freed. Called once.
     pub fn keys(&mut self) -> String {
-        let keys = &mut self.0.keys;
+        let keys = std::mem::take(&mut self.0.keys);
         let mut joined = String::with_capacity(keys.iter().map(|entry| entry.text.len() + 1).sum());
-        for (index, entry) in keys.iter_mut().enumerate() {
+        for (index, entry) in keys.into_iter().enumerate() {
             if index > 0 {
                 joined.push('\0');
             }
-            joined.push_str(&std::mem::take(&mut entry.text));
+            joined.push_str(&entry.text);
         }
         joined
     }

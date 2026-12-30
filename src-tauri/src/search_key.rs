@@ -98,15 +98,20 @@ fn has_accents(text: &str) -> bool {
         || text.nfd().any(|ch| is_accent(ch as u32) || matches!(ch, 'ø' | 'ł' | 'ŀ' | 'đ' | 'ħ' | 'ı'))
 }
 
+/// Unicode punctuation and symbols, compiled once for both the check and the removal.
+fn punctuation() -> &'static Regex {
+    static PUNCTUATION: OnceLock<Regex> = OnceLock::new();
+    PUNCTUATION.get_or_init(|| Regex::new(r"[\p{P}\p{S}]").unwrap())
+}
+
 /// Whether `without_punctuation` would change the text: punctuation or a symbol, a space
 /// that is not a plain one, two spaces together, or a space at the start (or the end, for a
 /// whole word).
 fn has_punctuation(text: &str, prefix: bool) -> bool {
-    static PUNCTUATION: OnceLock<Regex> = OnceLock::new();
     let marks = if text.is_ascii() {
         text.bytes().any(|byte| byte.is_ascii_punctuation())
     } else {
-        PUNCTUATION.get_or_init(|| Regex::new(r"[\p{P}\p{S}]").unwrap()).is_match(text)
+        punctuation().is_match(text)
     };
     marks
         || text.contains("  ")
@@ -144,11 +149,10 @@ fn without_accents(text: &str) -> String {
 /// Punctuation and symbols are dropped, and runs of spaces become one, without spaces at the
 /// start (or the end, for a whole word).
 fn without_punctuation(text: &str, prefix: bool) -> String {
-    static PUNCTUATION: OnceLock<Regex> = OnceLock::new();
     let text: String = if text.is_ascii() {
         text.chars().filter(|ch| !ch.is_ascii_punctuation()).collect()
     } else {
-        PUNCTUATION.get_or_init(|| Regex::new(r"[\p{P}\p{S}]").unwrap()).replace_all(text, "").into_owned()
+        punctuation().replace_all(text, "").into_owned()
     };
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {

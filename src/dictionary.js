@@ -310,11 +310,11 @@
     else if (sheet.open) sheet.close();
     else if (settingsDialog.open) settingsDialog.close();
     else if (showingAbout) {
-      // The word shown before About, if any (also after it was removed from History).
-      const word = historyIndex > -1 ? (Number.isInteger(historyIndex) ? history[historyIndex] : openWord) : "";
+      const word = wordBeforeAbout();
       if (word) lookup(word, { record: false });
       else {
         showingAbout = false;
+        updateHistoryButtons();
         showWelcome();
       }
     }
@@ -432,7 +432,10 @@
     const folder = files ? "Selected files" : source;
     ++lookupRequest;
     const previousLibrary = library;
-    if (!library?.dictionaries.length) showingAbout = false;
+    if (!library?.dictionaries.length && showingAbout) {
+      showingAbout = false;
+      updateHistoryButtons();
+    }
     library = null;
     updateSuggestions();
     setChoosing(true);
@@ -531,6 +534,7 @@
   function showAbout() {
     ++lookupRequest;
     showingAbout = true;
+    updateHistoryButtons();
     const pages = (library?.dictionaries ?? []).filter(shown).map(({ id, title }) => ({ dict_id: id, title }));
     renderPages("About dictionaries", pages, "about");
   }
@@ -1078,7 +1082,7 @@
         const [fallback] = await call("suggest_words", { prefix: word, limit: 1 });
         if (request !== lookupRequest) return;
         if (fallback && fallback !== word) {
-          results = await call("lookup_word", { word: fallback });
+          results = await call("lookup_word", { word: fallback, also: appearance.base_forms ? baseForms(fallback) : [] });
           if (request !== lookupRequest) return;
           if (results.length) {
             if (suggestions[0] === fallback) select(0);
@@ -1097,12 +1101,26 @@
   // The history position Back (-1) or Forward (1) goes to.
   const historyStep = delta => delta < 0 ? Math.ceil(historyIndex) - 1 : Math.floor(historyIndex) + 1;
 
+  // The word shown before About, if any (also after it was removed from History).
+  function wordBeforeAbout() {
+    if (historyIndex < 0) return "";
+    return (Number.isInteger(historyIndex) ? history[historyIndex] : openWord) || "";
+  }
+
   function updateHistoryButtons() {
-    backButton.disabled = mobileBack.disabled = historyStep(-1) < 0;
+    backButton.disabled = mobileBack.disabled = historyStep(-1) < 0 && !(showingAbout && wordBeforeAbout());
     forwardButton.disabled = mobileForward.disabled = historyStep(1) >= history.length;
   }
 
   function goHistory(delta) {
+    // During loading a lookup would wait, while the position had already moved.
+    if (!library) return;
+    // From About, Back returns to the word shown before it, as on phones.
+    const word = delta < 0 && showingAbout ? wordBeforeAbout() : "";
+    if (word) {
+      lookup(word, { record: false });
+      return;
+    }
     const index = historyStep(delta);
     if (index < 0 || index >= history.length) return;
     historyIndex = index;
@@ -1261,8 +1279,11 @@
       const summary = document.createElement("summary");
       const count = document.createElement("span");
       count.className = "jump-count";
-      count.textContent = String(indexes.length);
-      count.setAttribute("aria-label", `${indexes.length} ${indexes.length === 1 ? "dictionary" : "dictionaries"}`);
+      // The number is read out with its noun; aria-label is not read on a plain span.
+      const noun = document.createElement("span");
+      noun.className = "visually-hidden";
+      noun.textContent = indexes.length === 1 ? " dictionary" : " dictionaries";
+      count.append(String(indexes.length), noun);
       summary.append(folder, count);
       node.append(summary, ...indexes.map(item));
       node.addEventListener("toggle", () => {
@@ -1567,8 +1588,6 @@
     for (const page of pageSections) setExpanded(page, expanded);
   }
 
-  // A shield on the title bar of a dictionary whose entry tried to reach websites, which its
-  // frame's policy refused: the hosts are in its tooltip.
   function dictionaryBase(dictId) {
     return `${resourceBase}${dictId}/`;
   }
@@ -1856,10 +1875,17 @@
       clearSearch();
     }
   });
+  const apple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+  const typingIn = target => target instanceof Element && (target.isContentEditable ||
+    target.matches("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file])"));
   document.addEventListener("keydown", event => {
     if (!dictionaryPanel.classList.contains("active")) return;
-    if (event.altKey && event.key === "ArrowLeft") goHistory(-1);
-    if (event.altKey && event.key === "ArrowRight") goHistory(1);
+    if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+    // Text fields keep the keys for editing. The search box, which has the focus most of the
+    // time on the desktop, keeps them only on Apple systems, where Option+arrows move by word.
+    if (typingIn(event.target) && (event.target !== input || apple)) return;
+    event.preventDefault();
+    goHistory(event.key === "ArrowLeft" ? -1 : 1);
   });
   // Called directly for Enter: requestSubmit() needs iOS 16.
   function search() {

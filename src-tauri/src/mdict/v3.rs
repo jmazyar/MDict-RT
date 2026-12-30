@@ -3,7 +3,7 @@
 
 use super::{
     add_key_data, decompress_payload, read_array, read_vec, split_keys, ArchiveIndex, RecordBlock,
-    Res, MAX_RECORD_SIZE,
+    Res, MAX_COMPRESSED_RECORD, MAX_RECORD_SIZE,
 };
 use encoding_rs::UTF_8;
 use ripemd::{Digest, Ripemd128};
@@ -54,16 +54,9 @@ impl BlockDecoder {
             return Err("MDict 3.0 block checksum mismatch (damaged data or registration key required)".into());
         }
 
-        let decoded = if codec == 2 {
-            let mut decoded = Vec::new();
-            flate2::read::ZlibDecoder::new(&data[..])
-                .take(expected as u64 + 1)
-                .read_to_end(&mut decoded)
-                .map_err(|error| format!("MDict 3.0 zlib decompression failed: {error}"))?;
-            decoded
-        } else {
-            decompress_payload(codec, &data, expected)?
-        };
+        // The same limits as older versions: the size is checked and the memory reserved
+        // with `try_reserve`, and zlib output past `expected` is refused.
+        let decoded = decompress_payload(codec, &data, expected)?;
         if decoded.len() != expected {
             return Err("MDict 3.0 block size does not match its header".into());
         }
@@ -153,7 +146,7 @@ fn visit_blocks<R: Read + Seek>(
         if compressed_size < 8 || compressed_size > section.end - file_offset {
             return Err("invalid MDict 3.0 block length".into());
         }
-        if decompressed_size > MAX_RECORD_SIZE || compressed_size > MAX_RECORD_SIZE + 1024 * 1024 {
+        if decompressed_size > MAX_RECORD_SIZE || compressed_size > MAX_COMPRESSED_RECORD {
             return Err("MDict 3.0 block exceeds the supported size".into());
         }
         visit(reader, RecordBlock { file_offset, compressed_size, decompressed_offset, decompressed_size })?;

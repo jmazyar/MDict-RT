@@ -9,7 +9,8 @@ import http.server
 
 from playwright.sync_api import sync_playwright
 
-from support import ROOT, Quiet, Results, serve, serve_folder
+from support import (NEW_DEFINITIONS, ROOT, Quiet, Results, entry_frame, mark_stale, serve, serve_folder, until,
+                     wait_for)
 
 FRAME = (ROOT / "src-tauri/src/entry-frame.html").read_text()
 
@@ -103,8 +104,10 @@ def main():
             options = {"mobile": mobile, "saved": saved, "shared": shared, "entries": entries, "folders": folders,
                        "history": history}
             page.add_init_script(BACKEND % __import__("json").dumps(options))
+            results.watch(page)
             page.goto(app + "index.html")
-            page.wait_for_timeout(600)
+            # About is enabled once startup has opened the saved dictionaries, or found none.
+            wait_for(page, "!document.getElementById('about-dictionaries').disabled")
             return page
 
         def headword(page):
@@ -120,8 +123,24 @@ def main():
         def look_up(page, word):
             reveal_search(page)
             page.fill("#dict-query", word)
+            mark_stale(page)
             page.press("#dict-query", "Enter")
-            page.wait_for_timeout(500)
+            wait_for(page, NEW_DEFINITIONS)
+
+        # The first entry's frame, once its entry has loaded. Call it after waiting for the
+        # lookup that made it (its headword shows).
+        def current_frame(page):
+            wait_for(page, "!!document.querySelector('.dict-frame')?.style.height")
+            return page.locator(".dict-frame").first.element_handle().content_frame()
+
+        settings_closed = "!document.getElementById('settings-dialog').open"
+
+        # Saves Settings, then gives the saved settings time to reach the entry frames as a
+        # message (nothing on the page shows that).
+        def save_settings(page):
+            page.click("text=Save settings")
+            wait_for(page, settings_closed)
+            page.wait_for_timeout(300)
 
         # Desktop: choosing dictionaries, Settings and About.
         page = open_page()
@@ -137,8 +156,7 @@ def main():
               page.locator("#definitions > *").count() == 2
               and page.inner_text(".app-credit").startswith("MDict-RT is an .mdx/.mdd dictionary tool built with Rust and Tauri"))
         page.click("#choose-folder")
-        page.wait_for_timeout(300)
-        check("loading a folder shows the word prompt", "Type a word" in page.inner_text("#definitions"))
+        check("loading a folder shows the word prompt", until(page, lambda: "Type a word" in page.inner_text("#definitions")))
         check("the buttons move to Settings", page.evaluate(in_settings))
         page.click("#open-settings")
         check("Settings shows the folder", page.inner_text("#folder-label") == "/home/u/New")
@@ -146,79 +164,80 @@ def main():
         page.click('#settings-about ~ .settings-card [data-link="sponsor"]')
         check("About opens the latest release and the sponsor page", page.evaluate("linked") == ["releases", "sponsor"])
         page.click("#choose-files")
-        page.wait_for_timeout(300)
-        check("Choose files opens the chosen files",
-              page.evaluate("opened.at(-1)") == ["/d/a.mdx", "/d/b.mdx"]
-              and not page.evaluate("document.getElementById('settings-dialog').open"))
+        check("Choose files opens the chosen files", until(page, lambda:
+              page.evaluate("opened.at(-1)") == ["/d/a.mdx", "/d/b.mdx"] and page.evaluate(settings_closed)))
+        wait_for(page, "!document.getElementById('about-dictionaries').disabled")
 
         look_up(page, "one")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame = entry_frame(page)
         frame.evaluate("""() => { const range = document.createRange();
             range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
         frame.click("#first", button="right")
-        page.wait_for_timeout(300)
-        check("desktop shows its own menu for a selected word", page.is_visible("#definition-menu")
-              and page.locator("#definition-menu button").all_inner_texts() == ["Look up", "Copy", "Select all"])
+        check("desktop shows its own menu for a selected word", until(page, lambda: page.is_visible("#definition-menu")
+              and page.locator("#definition-menu button").all_inner_texts() == ["Look up", "Copy", "Select all"]))
         page.click("#definition-select-all")
-        page.wait_for_timeout(300)
-        check("Select all selects the whole entry", frame.evaluate("getSelection().toString()").startswith("word")
-              and "more text" in frame.evaluate("getSelection().toString()"))
+        check("Select all selects the whole entry", until(page, lambda:
+              frame.evaluate("getSelection().toString()").startswith("word")
+              and "more text" in frame.evaluate("getSelection().toString()")))
         frame.evaluate("getSelection().removeAllRanges()")
 
-        def tap(selector, x=3, y=4):
+        # With looks_up, waits for that word to open and says whether it did; without, a tap
+        # that should do nothing: waits a moment and gives the word shown.
+        def tap(selector, x=3, y=4, looks_up=None):
             frame.click(selector, position={"x": x, "y": y})
+            if looks_up is not None:
+                return until(page, lambda: headword(page) == looks_up)
             page.wait_for_timeout(400)
             return headword(page)
 
         check("tapping a word does nothing by default", tap("#tap") == "one")
         page.click("#open-settings")
         page.check("#settings-tap-lookup")
-        page.click("text=Save settings")
-        page.wait_for_timeout(300)
-        check("tapping a word looks it up", tap("#tap") == "alpha")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        save_settings(page)
+        check("tapping a word looks it up", tap("#tap", looks_up="alpha"))
+        frame = current_frame(page)
         width = frame.evaluate("(() => { const r = document.createRange(); r.selectNodeContents(tap); return r.getBoundingClientRect().width; })()")
-        check("tapping the second word looks it up", tap("#tap", x=width - 3) == "beta")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        check("tapping the second word looks it up", tap("#tap", x=width - 3, looks_up="beta"))
+        frame = current_frame(page)
         check("tapping blank space does nothing", tap("#tap", x=width + 60) == "beta")
         check("tapping an onclick control does nothing", tap("#toggle") == "beta"
               and frame.evaluate("toggle.title") == "opened")
         check("tapping something a script handles does nothing", tap("#scripted") == "beta"
               and frame.evaluate("scripted.title") == "ran")
-        check("links still work", tap("#link") == "linked")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        check("links still work", tap("#link", looks_up="linked"))
+        frame = current_frame(page)
         frame.evaluate("document.body.style.zoom = 22 / 15")
         width = frame.evaluate("(() => { const r = document.createRange(); r.selectNodeContents(tap); return r.getBoundingClientRect().width; })()")
-        check("tapping works with large text", tap("#tap", x=width - 3) == "beta")
+        check("tapping works with large text", tap("#tap", x=width - 3, looks_up="beta"))
         page.click("#open-settings")
         page.uncheck("#settings-tap-lookup")
-        page.click("text=Save settings")
-        page.wait_for_timeout(300)
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        save_settings(page)
+        frame = current_frame(page)
         check("turning it off stops it", tap("#tap") == "beta")
         look_up(page, "one")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame = entry_frame(page)
         page.keyboard.press("Escape")
         page.click("text=Expand all")
-        page.wait_for_timeout(400)
-        gap = page.evaluate("""(() => { const [a, b] = document.querySelectorAll('.dict-result');
+        measure_gap = lambda: page.evaluate("""(() => { const [a, b] = document.querySelectorAll('.dict-result');
             return b.getBoundingClientRect().top - a.getBoundingClientRect().bottom; })()""")
+        until(page, lambda: measure_gap() == 8)
+        gap = measure_gap()
         check(f"dictionaries are {gap}px apart", gap == 8)
 
         page.fill("#dict-query", "two")
         page.click("#dict-search")
-        page.wait_for_timeout(500)
-        check("the search button looks up the word", headword(page) == "two")
+        check("the search button looks up the word", until(page, lambda: headword(page) == "two"))
 
         # The word list shows 50 words at a time; ▲ and ▼ turn to the words before and after.
         page.fill("#dict-query", "w05")
-        page.wait_for_timeout(600)
         words = lambda: page.locator(".word").all_inner_texts()
         selected = lambda: page.inner_text(".word.selected")
+        # Turns a page of the word list and waits for the new words.
         def more(button):
+            before = words()
             page.click(button)
-            page.wait_for_timeout(400)
-        check("typing lists the words that start with it", words()[0] == "w0500" and len(words()) == 50)
+            until(page, lambda: words() != before)
+        check("typing lists the words that start with it", until(page, lambda: words()[:1] == ["w0500"] and len(words()) == 50))
         check("while typing there is no path", not page.is_visible("#index-path"))
         check("with ▲ and ▼ for the words around it", page.inner_text("#index-earlier") == "▲"
               and page.inner_text("#index-later") == "▼")
@@ -244,103 +263,99 @@ def main():
         check("and ▲ to its start", words()[0] == "w0000" and not page.is_visible("#index-earlier")
               and page.is_visible("#index-later"))
         page.fill("#dict-query", "w05")
-        page.wait_for_timeout(600)
+        until(page, lambda: words()[:1] == ["w0500"])
         page.keyboard.press("ArrowDown")
         page.keyboard.press("ArrowUp")
-        page.wait_for_timeout(400)
-        check("Up from the first word shows the page before", selected() == "w0499" and words()[0] == "w0450")
-        page.wait_for_timeout(300)
-        check("and the path of the word looked up", page.locator("#index-path button").all_inner_texts()
-              == ["All", "W0", "W04", "W049"])
+        check("Up from the first word shows the page before",
+              until(page, lambda: selected() == "w0499" and words()[0] == "w0450"))
+        check("and the path of the word looked up", until(page, lambda: page.locator("#index-path button").all_inner_texts()
+              == ["All", "W0", "W04", "W049"]))
         page.fill("#dict-query", "w03")
-        page.wait_for_timeout(600)
         page.locator(".word", has_text="w0302").click()
-        page.wait_for_timeout(400)
-        check("choosing a word puts it in the search box, selected, ready for a new word",
+        check("choosing a word puts it in the search box, selected, ready for a new word", until(page, lambda:
               headword(page) == "w0302" and page.evaluate("""(() => { const input = document.getElementById('dict-query');
                   return document.activeElement === input && input.value === 'w0302'
-                    && input.selectionStart === 0 && input.selectionEnd === 5; })()"""))
+                    && input.selectionStart === 0 && input.selectionEnd === 5; })()""")))
         page.click("#dict-query")
         check("clicking into the search box edits it normally", page.evaluate("""(() => {
             const input = document.getElementById('dict-query'); return input.selectionStart === input.selectionEnd; })()"""))
         page.fill("#dict-query", "")
-        page.wait_for_timeout(600)
 
         # With an empty search box, the word index is groups to choose, deeper and deeper.
         groups = lambda: page.locator(".index-group span").all_inner_texts()
         path = lambda: page.locator("#index-path button").all_inner_texts()
+        # Chooses a group and waits for the groups or words under it.
         def choose(label):
+            before = (groups(), words(), path())
             page.locator(".index-group", has=page.locator(f"span:text-is('{label}')")).click()
-            page.wait_for_timeout(400)
-        check("an empty search shows # and the first letters",
-              page.is_visible("#index-groups") and not page.is_visible("#word-list") and groups() == ["#", "O", "T", "W"])
+            until(page, lambda: (groups(), words(), path()) != before)
+        check("an empty search shows # and the first letters", until(page, lambda:
+              page.is_visible("#index-groups") and not page.is_visible("#word-list") and groups() == ["#", "O", "T", "W"]))
         check("the path is hidden at the top", not page.is_visible("#index-path"))
         choose("W")
-        check("a group with one group under it opens that one", groups()[:2] == ["W00", "W01"] and path() == ["All", "W0"])
+        check("a group with one group under it opens that one",
+              until(page, lambda: groups()[:2] == ["W00", "W01"] and path() == ["All", "W0"]))
         choose("W05")
         choose("W050")
-        check("a small group lists its words", page.is_visible("#word-list") and words()[0] == "w0500"
-              and path() == ["All", "W0", "W05", "W050"])
+        check("a small group lists its words", until(page, lambda: page.is_visible("#word-list") and words()[:1] == ["w0500"]
+              and path() == ["All", "W0", "W05", "W050"]))
         page.locator("#index-path button", has_text="W0").first.click()
-        page.wait_for_timeout(400)
-        check("the path goes back up", groups()[0] == "W00" and path() == ["All", "W0"])
+        check("the path goes back up", until(page, lambda: groups()[:1] == ["W00"] and path() == ["All", "W0"]))
         page.locator("#index-path button", has_text="All").click()
-        page.wait_for_timeout(400)
-        check("All goes back to the top", groups() == ["#", "O", "T", "W"] and not page.is_visible("#index-path"))
+        check("All goes back to the top",
+              until(page, lambda: groups() == ["#", "O", "T", "W"] and not page.is_visible("#index-path")))
         choose("#")
-        check("# holds the words that start with a digit or symbol", groups() == ["-", "1"])
+        check("# holds the words that start with a digit or symbol", until(page, lambda: groups() == ["-", "1"]))
         # By default the dictionaries are named by their files: b.mdx is "b".
         check("Words from lists the dictionaries",
               page.locator("#index-dictionary option").all_inner_texts() == ["All dictionaries", "a", "b"])
         page.select_option("#index-dictionary", value="1")
-        page.wait_for_timeout(400)
-        check("Words from shows the groups of one dictionary", groups() == ["T"] and not page.is_visible("#index-path"))
+        check("Words from shows the groups of one dictionary",
+              until(page, lambda: groups() == ["T"] and not page.is_visible("#index-path")))
         page.fill("#dict-query", "t")
-        page.wait_for_timeout(400)
-        check("typing shows the word list again", page.is_visible("#word-list") and not page.is_visible("#index-groups"))
+        check("typing shows the word list again",
+              until(page, lambda: page.is_visible("#word-list") and not page.is_visible("#index-groups")))
         page.select_option("#index-dictionary", value="")
         look_up(page, "w0505")
-        page.wait_for_timeout(400)
-        check("an open word shows the groups it is in", page.is_visible("#word-list")
-              and path() == ["All", "W0", "W05", "W050"])
+        check("an open word shows the groups it is in", until(page, lambda: page.is_visible("#word-list")
+              and path() == ["All", "W0", "W05", "W050"]))
         page.locator("#index-path button", has_text="W05").first.click()
-        page.wait_for_timeout(400)
-        check("a step of its path shows that group", groups()[0] == "W050" and page.is_visible("#index-groups")
-              and page.input_value("#dict-query") == "w0505" and headword(page) == "w0505")
+        check("a step of its path shows that group", until(page, lambda: groups()[:1] == ["W050"]
+              and page.is_visible("#index-groups")
+              and page.input_value("#dict-query") == "w0505" and headword(page) == "w0505"))
         choose("W051")
         page.locator(".word", has_text="w0512").click()
-        page.wait_for_timeout(400)
-        check("a word chosen there is looked up and shown in the search box",
-              headword(page) == "w0512" and page.input_value("#dict-query") == "w0512" and page.is_visible("#word-list"))
+        check("a word chosen there is looked up and shown in the search box", until(page, lambda:
+              headword(page) == "w0512" and page.input_value("#dict-query") == "w0512" and page.is_visible("#word-list")))
         page.fill("#dict-query", "w07")
-        page.wait_for_timeout(400)
-        check("typing leaves the groups", words()[0] == "w0700" and not page.is_visible("#index-path"))
+        check("typing leaves the groups", until(page, lambda: words()[:1] == ["w0700"] and not page.is_visible("#index-path")))
         page.fill("#dict-query", "")
         page.wait_for_timeout(400)
 
         # History: the words looked up, and removing them from Back and Forward too.
         recent = lambda: page.locator(".history-word").all_inner_texts()
         close_history = lambda: (page.click("#history-dialog .primary"), page.wait_for_timeout(200))
-        step = lambda button: (page.click(button), page.wait_for_timeout(400))
+        step = page.click
+        headword_is = lambda page, word: until(page, lambda: headword(page) == word)
         for word in ["one", "two", "three"]:
             look_up(page, word)
         page.click("#dict-recent")
-        check("History lists the words looked up, newest first", recent()[:3] == ["three", "two", "one"])
-        page.wait_for_timeout(300)
-        check("the history is saved for the next start", page.evaluate("window.savedHistory")[-3:] == ["one", "two", "three"])
+        check("History lists the words looked up, newest first", until(page, lambda: recent()[:3] == ["three", "two", "one"]))
+        check("the history is saved for the next start",
+              until(page, lambda: (page.evaluate("window.savedHistory") or [])[-3:] == ["one", "two", "three"]))
         page.locator(".history-remove").nth(1).click()
         check("a word can be removed from it", recent()[:2] == ["three", "one"] and "two" not in recent())
         close_history()
         step("#dict-back")
-        check("Back skips the removed word", headword(page) == "one")
+        check("Back skips the removed word", headword_is(page, "one"))
         step("#dict-forward")
-        check("and so does Forward", headword(page) == "three")
+        check("and so does Forward", headword_is(page, "three"))
         page.click("#dict-recent")
         page.locator(".history-remove").first.click()
         close_history()
-        check("after removing the word shown, Forward has nowhere to go", page.is_disabled("#dict-forward"))
+        check("after removing the word shown, Forward has nowhere to go", until(page, lambda: page.is_disabled("#dict-forward")))
         step("#dict-back")
-        check("and Back goes to the word before it", headword(page) == "one")
+        check("and Back goes to the word before it", headword_is(page, "one"))
         look_up(page, "two")
         page.click("#dict-recent")
         page.locator(".history-pin").nth(1).click()
@@ -351,37 +366,34 @@ def main():
         close_history()
         check("and Back still goes to the pinned word, but nowhere else",
               page.is_enabled("#dict-back") and page.is_disabled("#dict-forward"))
-        page.wait_for_timeout(600)
-        check("the pinned words are saved", page.evaluate("window.savedPinned") == ["one"])
+        check("the pinned words are saved", until(page, lambda: page.evaluate("window.savedPinned") == ["one"]))
         page.click("#dict-recent")
         page.locator(".history-remove").first.click()
         check("removing a pinned word by hand empties it", recent() == [] and page.is_visible("#history-empty"))
         close_history()
-        page.wait_for_timeout(600)
-        check("and the saved history too",
-              page.evaluate("window.savedHistory") == [] and page.evaluate("window.savedPinned") == [])
+        check("and the saved history too", until(page, lambda:
+              page.evaluate("window.savedHistory") == [] and page.evaluate("window.savedPinned") == []))
         restarted = open_page(saved=True, history={"words": ["one", "two"], "pinned": ["three"]})
         check("a saved history comes back at the next start",
-              restarted.is_enabled("#dict-back") and restarted.is_disabled("#dict-forward"))
+              until(restarted, lambda: restarted.is_enabled("#dict-back") and restarted.is_disabled("#dict-forward")))
         restarted.click("#dict-recent")
         check("with its pinned words, after the history", restarted.locator(".history-word").all_inner_texts() == ["two", "one", "three"])
         restarted.click("#history-dialog .primary")
         restarted.click("#dict-back")
-        restarted.wait_for_timeout(400)
-        check("and Back opens its newest word", headword(restarted) == "two")
+        check("and Back opens its newest word", headword_is(restarted, "two"))
         restarted.close()
 
         # Mobile: the search area, Back, and words sent from other apps.
         page = open_page(mobile=True, saved=True, shared="zebra")
         hidden = lambda: page.evaluate("document.getElementById('tab-dictionary').classList.contains('reading-mode')")
-        back = lambda: (page.evaluate("window.mdictBack()"), page.wait_for_timeout(300))[0]
+        back = lambda: page.evaluate("window.mdictBack()")
         scroll = lambda y: (page.evaluate("y => document.getElementById('definitions').scrollTop = y", y),
                             page.wait_for_timeout(200))
 
-        check("a word sent while starting is looked up", headword(page) == "zebra")
+        check("a word sent while starting is looked up", headword_is(page, "zebra"))
         check("the file button is hidden in the mobile app", page.evaluate("document.getElementById('choose-files').hidden"))
         look_up(page, "one")
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame = entry_frame(page)
         frame.evaluate("""() => { const range = document.createRange();
             range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
         frame.click("#first", button="right")
@@ -395,16 +407,17 @@ def main():
         check("Android leaves the menu to the system for page text too", not page.is_visible("#definition-menu"))
         page.evaluate("getSelection().removeAllRanges()")
         page.wait_for_timeout(200)
+        mark_stale(page)
         check("Look up in the Android menu looks up page text after the selection is cleared",
-              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "one"))
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+              page.evaluate("window.mdictLookupSelection()") and wait_for(page, NEW_DEFINITIONS) and headword(page) == "one")
+        frame = entry_frame(page)
         frame.evaluate("""() => { const range = document.createRange();
             range.selectNodeContents(document.getElementById('first')); getSelection().addRange(range); }""")
         page.wait_for_timeout(200)
         frame.evaluate("getSelection().removeAllRanges()")
         page.wait_for_timeout(200)
         check("Look up in the Android menu looks up entry text after the selection is cleared",
-              page.evaluate("window.mdictLookupSelection()") and (page.wait_for_timeout(400) or headword(page) == "word"))
+              page.evaluate("window.mdictLookupSelection()") and headword_is(page, "word"))
         check("with nothing selected since, it does nothing", page.evaluate("window.mdictLookupSelection()") is False)
         check("selections are reported for the system menu", page.evaluate("reported").count("word") >= 1
               and "one" in page.evaluate("reported"))
@@ -413,64 +426,60 @@ def main():
         page.click("#show-mobile-definitions")
         page.evaluate("document.activeElement.blur()")
         page.click("#dict-query")
-        check("tapping the search box shows the word index", page.is_visible("#word-index"))
-        check("the search box clears the reported selection", page.evaluate("reported.at(-1)") == "")
+        check("tapping the search box shows the word index", until(page, lambda: page.is_visible("#word-index")))
+        check("the search box clears the reported selection", until(page, lambda: page.evaluate("reported.at(-1)") == ""))
         page.click("#show-mobile-definitions")
         page.locator("#dict-query").press_sequentially("tw")
-        check("typing shows the word index", page.is_visible("#word-index"))
+        check("typing shows the word index", until(page, lambda: page.is_visible("#word-index")))
         page.press("#dict-query", "Enter")
-        page.wait_for_timeout(400)
-        check("a definition opens with the search area hidden", hidden())
+        check("a definition opens with the search area hidden", until(page, hidden))
         page.click("#show-word-index")
-        page.wait_for_timeout(300)
         check("the phone shows the path too",
-              page.locator("#index-path button").all_inner_texts() == ["All", "T"])
+              until(page, lambda: page.locator("#index-path button").all_inner_texts() == ["All", "T"]))
         page.click("#show-mobile-definitions")
         page.evaluate("document.activeElement.blur()")
         page.wait_for_timeout(800)
 
         check("the word index shows it", not hidden())
         scroll(600)
-        check("scrolling down hides the search area", hidden())
+        check("scrolling down hides the search area", until(page, hidden))
         scroll(300)
         check("scrolling up part of the way keeps it hidden", hidden())
         scroll(0)
         check("scrolling back to the top keeps it hidden", hidden())
         # Looking up "tw" above replaced the entry frames.
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame = current_frame(page)
         page.wait_for_timeout(100)
         frame.evaluate("parent.postMessage({ type: 'swipe', value: 1 }, '*')")
-        page.wait_for_timeout(300)
-        check("pulling down once more at the top shows it", not hidden())
+        check("pulling down once more at the top shows it", until(page, lambda: not hidden()))
         frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
-        page.wait_for_timeout(400)
-        check("a linked word hides it", headword(page) == "two" and hidden())
+        check("a linked word hides it", until(page, lambda: headword(page) == "two" and hidden()))
         check("Back and Forward show beside Search while it is hidden",
               page.is_visible("#mobile-back") and page.is_visible("#mobile-forward")
               and page.is_enabled("#mobile-back"))
-        frame = page.locator(".dict-frame").first.element_handle().content_frame()
+        frame = current_frame(page)
         frame.evaluate("parent.postMessage({ type: 'swipe', value: 1 }, '*')")
-        page.wait_for_timeout(300)
-        check("swiping down at the top shows it", not hidden() and not page.is_visible("#mobile-back"))
+        check("swiping down at the top shows it", until(page, lambda: not hidden() and not page.is_visible("#mobile-back")))
         short = page.evaluate("(d => d.scrollHeight <= d.clientHeight + 1)(document.getElementById('definitions'))")
         frame.evaluate("parent.postMessage({ type: 'swipe', value: -1 }, '*')")
+        # When the definition can scroll, the swipe should change nothing: a moment is enough.
         page.wait_for_timeout(300)
-        check("swiping up hides it when the definition cannot scroll", hidden() == short)
+        check("swiping up hides it when the definition cannot scroll",
+              until(page, lambda: hidden() == short, timeout=10000 if short else 0))
+        mark_stale(page)
         frame.evaluate("parent.postMessage({ type: 'lookup', value: 'two' }, '*')")
-        page.wait_for_timeout(400)
+        wait_for(page, NEW_DEFINITIONS)
         page.click("#show-mobile-search")
-        check("Search shows it", not hidden())
-        page.wait_for_timeout(200)
-        check("Search is ready to type, with the word selected", page.evaluate("""(() => {
+        check("Search shows it", until(page, lambda: not hidden()))
+        check("Search is ready to type, with the word selected", until(page, lambda: page.evaluate("""(() => {
             const input = document.getElementById('dict-query');
             return document.activeElement === input && input.value.length > 0
-              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()"""))
+              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()""")))
         page.click("#show-word-index")
         page.locator(".word", has_text="three").click()
-        page.wait_for_timeout(400)
-        check("choosing from the word index hides it again", headword(page) == "three" and hidden())
+        check("choosing from the word index hides it again", until(page, lambda: headword(page) == "three" and hidden()))
         check("MDict-RT from another app opens the word",
-              page.evaluate("window.mdictExternalLookup('one')") and (page.wait_for_timeout(400) or headword(page) == "one"))
+              page.evaluate("window.mdictExternalLookup('one')") and headword_is(page, "one"))
 
         page.click("#show-mobile-search")
         page.click("#show-word-index")
@@ -479,31 +488,29 @@ def main():
         page.click("#open-settings")
         check("Back closes Settings", back() and not page.evaluate("document.getElementById('settings-dialog').open"))
         page.click("#about-dictionaries")
-        page.wait_for_timeout(300)
+        wait_for(page, "document.querySelector('#definitions .app-credit') !== null")
         back()
-        check("Back leaves About", headword(page) == "one")
+        check("Back leaves About", headword_is(page, "one"))
         scroll(600)
         check("Back from a definition goes to the word search",
-              back() and page.is_visible("#word-index") and not hidden())
-        page.wait_for_timeout(200)
-        check("ready to type a new word, with the old one selected", page.evaluate("""(() => {
+              back() and until(page, lambda: page.is_visible("#word-index") and not hidden()))
+        check("ready to type a new word, with the old one selected", until(page, lambda: page.evaluate("""(() => {
             const input = document.getElementById('dict-query');
             return document.activeElement === input && input.value.length > 0
-              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()"""))
+              && input.selectionStart === 0 && input.selectionEnd === input.value.length; })()""")))
         check("and then leaves the app", back() is False)
         look_up(page, "zzz")
-        check("a word with no entry shows the search area", not hidden())
+        check("a word with no entry shows the search area", until(page, lambda: not hidden()))
         check("a word with no entry offers similar words",
-              page.locator(".spelling-suggestions button").all_inner_texts() == ["zoo", "zap"])
+              until(page, lambda: page.locator(".spelling-suggestions button").all_inner_texts() == ["zoo", "zap"]))
         page.click(".spelling-suggestions >> text=zap")
-        page.wait_for_timeout(400)
-        check("choosing a similar word looks it up", headword(page) == "zap")
+        check("choosing a similar word looks it up", headword_is(page, "zap"))
         page.close()
 
         # Dictionaries in two folders: folding them, and the dictionary opened first.
         page = open_page(folders=True)
         page.click("#choose-folder")
-        page.wait_for_timeout(300)
+        until(page, lambda: "Type a word" in page.inner_text("#definitions"))
         look_up(page, "one")
         folders = "[...document.querySelectorAll('#dictionary-jump-list .jump-folder')].map(folder => folder.open)"
         opened = "[...document.querySelectorAll('.dict-result')].map(section => !section.classList.contains('collapsed'))"
@@ -516,12 +523,10 @@ def main():
         check("a folded folder stays folded for the next word",
               headword(page) == "two" and page.evaluate(folders) == [False, True])
         page.click("#jump-fold")
-        page.wait_for_timeout(200)
         check("the fold button folds every folder",
-              page.evaluate(folders) == [False, False] and page.inner_text("#jump-fold") == "+")
+              until(page, lambda: page.evaluate(folders) == [False, False] and page.inner_text("#jump-fold") == "+"))
         page.click("#jump-fold")
-        page.wait_for_timeout(200)
-        check("and unfolds them all", page.evaluate(folders) == [True, True])
+        check("and unfolds them all", until(page, lambda: page.evaluate(folders) == [True, True]))
         check("the first dictionary opens first", page.evaluate(opened) == [True, False])
         page.click(".dict-result >> nth=1 >> .dict-title")
         page.wait_for_timeout(200)
@@ -537,17 +542,15 @@ def main():
               len(page.locator("#settings-theme option").all()) == 10)
         page.select_option("#settings-theme", "purple-dark")
         page.click("text=Save settings")
-        page.wait_for_timeout(300)
-        check("a chosen theme colours the page",
+        check("a chosen theme colours the page", until(page, lambda:
               page.evaluate("[document.documentElement.dataset.color, document.documentElement.dataset.theme]") == ["purple", "dark"]
-              and page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == "#7c4ddb")
+              and page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()") == "#7c4ddb"))
         page.click("#open-settings")
         check("and Settings shows it next time", page.input_value("#settings-theme") == "purple-dark")
         page.select_option("#settings-theme", "teal-light")
         page.select_option("#settings-open-first", "German/b.mdx")
         page.uncheck("#settings-open-last")
-        page.click("text=Save settings")
-        page.wait_for_timeout(300)
+        save_settings(page)
         page.click(".dict-result >> nth=0 >> .dict-title")
         page.wait_for_timeout(200)
         look_up(page, "two")
@@ -555,8 +558,7 @@ def main():
         page.click("#open-settings")
         page.select_option("#settings-open-first", "")
         page.check("#settings-open-last")
-        page.click("text=Save settings")
-        page.wait_for_timeout(300)
+        save_settings(page)
         page.click(".dict-result >> nth=0 >> .dict-title")
         page.wait_for_timeout(200)
         look_up(page, "one")
@@ -569,7 +571,7 @@ def main():
 
         # On a phone the Dictionaries sheet opens with a folder folded.
         page = open_page(mobile=True, saved=True, folders=True)
-        external = lambda word: (page.evaluate(f"window.mdictExternalLookup('{word}')"), page.wait_for_timeout(400))
+        external = lambda word: (page.evaluate(f"window.mdictExternalLookup('{word}')"), headword_is(page, word))
         external("one")
         page.click("#mobile-dictionary-sheet")
         page.wait_for_timeout(300)
@@ -578,10 +580,12 @@ def main():
         page.wait_for_timeout(200)
         external("two")
         page.click("#mobile-dictionary-sheet")
-        page.wait_for_timeout(300)
-        check("the phone sheet opens with a folder folded",
+        sheet_folders = "[...document.querySelectorAll('#dictionary-sheet-list .jump-folder')].map(folder => folder.open)"
+        # The first folder (English) was folded above; the second (German) stays open.
+        check("the phone sheet opens with a folder folded", until(page, lambda:
               page.evaluate("document.getElementById('dictionary-sheet').open")
-              and page.is_visible("#sheet-fold"))
+              and page.evaluate(sheet_folders) == [False, True]
+              and page.is_visible("#sheet-fold") and page.inner_text("#sheet-fold") == "−"))
         page.click("#sheet-fold")
         page.wait_for_timeout(200)
         check("folding all keeps the phone sheet open", page.evaluate("document.getElementById('dictionary-sheet').open"))

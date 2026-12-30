@@ -15,6 +15,7 @@ use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -108,7 +109,14 @@ pub(crate) fn load(stamp: &Stamp) -> Option<Saved> {
 /// again next time.
 pub(crate) fn save(stamp: &Stamp, mdx: &MdictFile, words: &Headwords) {
     let Some(path) = stamp.file() else { return };
-    let temporary = path.with_extension(format!("{EXTENSION}.{}.tmp", std::process::id()));
+    // The process id keeps another copy of the app from writing the same file, and the
+    // counter another save thread of this one (an earlier library's may still be running).
+    static SAVES: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_extension(format!(
+        "{EXTENSION}.{}-{}.tmp",
+        std::process::id(),
+        SAVES.fetch_add(1, Ordering::Relaxed)
+    ));
     let written = (|| -> io::Result<()> {
         std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))?;
         let mut file = BufWriter::new(File::create(&temporary)?);
