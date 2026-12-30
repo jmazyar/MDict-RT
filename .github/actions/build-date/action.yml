@@ -1,0 +1,14 @@
+name: Set the build date
+description: The date shown in Settings › About, the same in every job of a run.
+inputs:
+  date:
+    description: Build date (YYYY-MM-DD)
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        BUILD_DATE: ${{ inputs.date }}
+      # Read by build.rs and web/build.mjs.
+      run: echo "MDICT_BUILD_DATE=$BUILD_DATE" >> "$GITHUB_ENV"

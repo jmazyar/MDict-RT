@@ -2,7 +2,7 @@
 
 MDict-RT is an offline dictionary for MDict files (`.mdx` and `.mdd`), for Windows, macOS, Linux, Android, iPhone and iPad, and your web browser. It is created by Javad Mazyar and built with [Rust](https://www.rust-lang.org/) and [Tauri v2](https://v2.tauri.app/).
 
-[![Latest release](https://img.shields.io/github/v/release/jmazyar/MDict-RT?label=latest%20release&logo=github&sort=semver)](https://github.com/jmazyar/MDict-RT/releases/latest)
+[![Latest build](https://img.shields.io/github/release-date/jmazyar/MDict-RT?label=latest%20build&logo=github)](https://github.com/jmazyar/MDict-RT/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/jmazyar/MDict-RT/total?logo=github)](https://github.com/jmazyar/MDict-RT/releases)
 [![Built with Rust](https://img.shields.io/badge/built%20with-Rust-CE422B?logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Built with Tauri v2](https://img.shields.io/badge/built%20with-Tauri%20v2-24C8D8?logo=tauri&logoColor=white)](https://v2.tauri.app/)
@@ -55,14 +55,14 @@ The desktop app has two more tabs, for making and repairing dictionaries and for
 
 | Platform | Installer or app | Portable, no installation |
 | --- | --- | --- |
-| **Windows** | [x64 or ARM64 installer](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-win64.zip) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-windows-arm64.zip) |
-| **Linux** | [x64 or ARM64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
-| **macOS** | [Apple Silicon DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
+| **Windows** | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-windows-x64-setup.exe) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-windows-arm64-setup.exe) · [MSI (x64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-windows-x64.msi) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-win64.zip) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-windows-arm64.zip) · [x64 .exe](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-windows-x64.exe) |
+| **Linux** | [x64 AppImage](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-linux-x64.AppImage) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-linux-arm64.AppImage) | [x64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-x64.tar.gz) · [ARM64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-portable-linux-arm64.tar.gz) |
+| **macOS** | [Apple Silicon DMG](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-macos-arm64.dmg) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
 | **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
 | **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) · [Install as an app](https://jmazyar.github.io/MDict-RT/web/?install) | |
 
-The links download the newest release. If a link does not work, that release does not include the file yet; pick it from [all releases](https://github.com/jmazyar/MDict-RT/releases). For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first.
+The links download the newest build, also listed on the [release page](https://github.com/jmazyar/MDict-RT/releases/latest). If a link does not work, the release does not include that file yet.
 
 ### Installing
 

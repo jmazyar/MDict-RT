@@ -77,12 +77,21 @@ const sections = platforms.flatMap(({ name, icon, note }) => {
   ];
 });
 
+// The web version has no file: it is opened, or installed as an app, from its site.
+const web = [
+  "#### 🌐 Web",
+  "",
+  "[Open in your browser](https://jmazyar.github.io/MDict-RT/) · [Install as an app](https://jmazyar.github.io/MDict-RT/web/?install)",
+  "",
+];
+
 const table = [
   start,
   "",
   "### Downloads",
   "",
   ...sections,
+  ...web,
   end,
 ].join("\n");
 

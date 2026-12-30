@@ -65,7 +65,6 @@ jobs:
       # To commit Cargo.lock when it no longer matches Cargo.toml.
       contents: write
     outputs:
-      version: ${{ steps.plan.outputs.version }}
       date: ${{ steps.plan.outputs.date }}
       mode: ${{ steps.plan.outputs.mode }}
       selected: ${{ steps.plan.outputs.selected }}
@@ -131,12 +130,7 @@ jobs:
           elif [[ "$NO_RELEASE" == 'true' ]]; then mode='Build only'
           else mode='Publish release'; fi
 
-          # No version numbers to choose: each build gets the run's number as the last part of
-          # its package version, only so installers and phones take it as an update of the one
-          # before.
-          base="$(jq -r .version src-tauri/tauri.conf.json)"
-          version="${base%.*}.$GITHUB_RUN_NUMBER"
-          # Settings › About shows the build date rather than the version: one date for every job.
+          # There are no version numbers: Settings › About shows the build date, one for every job.
           date="$(date -u +%Y-%m-%d)"
 
           selected="$(jq -nc '$ARGS.positional' --args "${platforms[@]}")"
@@ -145,7 +139,6 @@ jobs:
 
           head="$(git rev-parse HEAD)"
           {
-            echo "version=$version"
             echo "date=$date"
             echo "mode=$mode"
             echo "selected=$selected"
@@ -154,7 +147,7 @@ jobs:
             echo "screenshots=$SCREENSHOTS"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### $mode (build $version, $date)"
+            echo "### $mode (built $date)"
             echo "Commit \`${head::7}\` on \`$GITHUB_REF_NAME\`."
             echo "Platforms: $(jq -r 'if length == 0 then "none" else join(", ") end' <<< "$selected")."
             echo "README screenshots: $SCREENSHOTS."
@@ -196,10 +189,9 @@ jobs:
         with:
           node-version: '26'
 
-      # The web version shows the same build number in Settings › About as the apps.
-      - uses: ./.github/actions/build-version
+      # The web version shows the same build date in Settings › About as the apps.
+      - uses: ./.github/actions/build-date
         with:
-          version: ${{ needs.plan.outputs.version }}
           date: ${{ needs.plan.outputs.date }}
 
       # Writes docs/web, which the web tests check.
@@ -327,9 +319,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.head }}
-      - uses: ./.github/actions/build-version
+      - uses: ./.github/actions/build-date
         with:
-          version: ${{ needs.plan.outputs.version }}
           date: ${{ needs.plan.outputs.date }}
 
       - name: Install Linux dependencies
@@ -412,9 +403,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.head }}
-      - uses: ./.github/actions/build-version
+      - uses: ./.github/actions/build-date
         with:
-          version: ${{ needs.plan.outputs.version }}
           date: ${{ needs.plan.outputs.date }}
       - uses: actions/setup-java@v6
         with:
@@ -525,9 +515,8 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.head }}
-      - uses: ./.github/actions/build-version
+      - uses: ./.github/actions/build-date
         with:
-          version: ${{ needs.plan.outputs.version }}
           date: ${{ needs.plan.outputs.date }}
       - &ios-tools
         name: Install iOS tools
@@ -712,8 +701,34 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           RELEASE_HEAD: ${{ needs.plan.outputs.head }}
+          BUILD_DATE: ${{ needs.plan.outputs.date }}
         run: |
-          mapfile -d '' packages < <(find dist/release -type f -print0)
+          # The release text, starting with the build date, as Settings › About shows it.
+          description="$RUNNER_TEMP/release-description.md"
+          { printf 'Built on %s.\n\n' "$(date -u -d "$BUILD_DATE" '+%-d %B %Y')"
+            cat .github/release-description.md; } > "$description"
+
+          # The same file names in every release, without a version: the bundler's names carry
+          # the version from tauri.conf.json.
+          mkdir dist/upload
+          while IFS= read -r -d '' file; do
+            name="${file##*/}"
+            case "$name" in
+              *_x64-setup.exe) name=MDict-RT-windows-x64-setup.exe ;;
+              *_arm64-setup.exe) name=MDict-RT-windows-arm64-setup.exe ;;
+              *_x64_*.msi) name=MDict-RT-windows-x64.msi ;;
+              mdict-rt.exe) name=MDict-RT-windows-x64.exe ;;
+              *_amd64.AppImage) name=MDict-RT-linux-x64.AppImage ;;
+              *_aarch64.AppImage) name=MDict-RT-linux-arm64.AppImage ;;
+              *_aarch64.dmg) name=MDict-RT-macos-arm64.dmg ;;
+            esac
+            if [[ "$name" =~ _[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              echo "::error::$name still has a version in its name: add it to the list above."
+              exit 1
+            fi
+            mv "$file" "dist/upload/$name"
+          done < <(find dist/release -type f -print0)
+          mapfile -d '' packages < <(find dist/upload -type f -print0)
           test "${#packages[@]}" -gt 0
           # GitHub does not let a workflow create a tag for a commit whose workflow files differ
           # from the default branch, as when workflow changes are pushed while this run builds.
@@ -728,11 +743,11 @@ jobs:
           # A draft left by an earlier run that stopped halfway.
           gh release delete latest-draft --yes 2>/dev/null || true
           gh release create latest-draft "${packages[@]}" --draft --target "$RELEASE_HEAD" \
-            --title "MDict-RT" --notes-file .github/release-description.md
+            --title "MDict-RT" --notes-file "$description"
           id="$(gh api "repos/$GH_REPO/releases?per_page=100" \
             --jq '[.[] | select(.draft and .tag_name == "latest-draft")][0].id')"
           gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
-          node .github/scripts/release-downloads.mjs .github/release-description.md \
+          node .github/scripts/release-downloads.mjs "$description" \
             "$RUNNER_TEMP/release-assets.json" latest > "$RUNNER_TEMP/release-notes.md"
 
           gh release delete latest --cleanup-tag --yes 2>/dev/null || true
@@ -765,9 +780,8 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.head }}
           persist-credentials: false
-      - uses: ./.github/actions/build-version
+      - uses: ./.github/actions/build-date
         with:
-          version: ${{ needs.plan.outputs.version }}
           date: ${{ needs.plan.outputs.date }}
       - *ios-tools
       - *apple-rust-cache
