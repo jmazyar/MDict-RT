@@ -48,7 +48,8 @@ for (const [pattern, replacement] of [
     '    <link rel="manifest" href="./manifest.webmanifest" />\n    <link rel="apple-touch-icon" href="./icon-512.png" />\n' +
     '    <meta name="theme-color" content="#0f766e" />\n    <meta name="mobile-web-app-capable" content="yes" />\n  </head>'],
   [/<nav class="tabs">[\s\S]*?<\/nav>/,
-    '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong></header>'],
+    '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong>' +
+    '<button id="web-install" type="button" hidden>Install app</button><span id="web-install-hint" hidden></span></header>'],
   ['<button id="choose-files" type="button">Choose files…</button>',
     '<button id="choose-files" type="button">Choose files…</button>\n' +
     '            <input id="web-folder-input" type="file" webkitdirectory multiple hidden />\n' +

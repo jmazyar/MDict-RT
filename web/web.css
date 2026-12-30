@@ -13,6 +13,21 @@
   object-fit: contain;
 }
 
+#web-install,
+#web-install-hint {
+  margin-left: auto;
+}
+
+#web-install-hint {
+  color: var(--muted);
+  font-size: 13px;
+  text-align: right;
+}
+
+.web-brand [hidden] {
+  display: none;
+}
+
 @media (max-width: 700px) {
   .web-brand {
     min-height: 36px;

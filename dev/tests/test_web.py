@@ -86,6 +86,11 @@ def main():
                 check("its files are kept for offline use", page.evaluate("""Promise.race([
                     navigator.serviceWorker.ready.then(() => caches.keys()).then(keys => keys.some(key => key.startsWith('mdict-rt-'))),
                     new Promise(done => setTimeout(() => done(false), 10000))])"""))
+                page.goto(site + "?install")
+                page.wait_for_selector("#web-install-hint:not([hidden]), #web-install:not([hidden])", timeout=5000)
+                check("the install link shows how to install", "?" not in page.url)
+                page.goto(site)
+                page.wait_for_selector(".placeholder button")
 
             pick(".placeholder button:has-text('Choose files')", [str(folder / "Fruit.mdd")])
             check("an .mdd on its own is explained", "at least one .mdx" in page.inner_text(".placeholder"))

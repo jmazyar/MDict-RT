@@ -60,7 +60,7 @@ The desktop app has two more tabs, for making and repairing dictionaries and for
 | **macOS** | [Apple Silicon DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
 | **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
-| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) · [Install as an app](#install-as-an-app) | |
+| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) · [Install as an app](https://jmazyar.github.io/MDict-RT/web/?install) | |
 
 The links download the newest release. If a link does not work, that release does not include the file yet; pick it from [all releases](https://github.com/jmazyar/MDict-RT/releases). For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first.
 
@@ -155,9 +155,9 @@ Character Components and Dictionary Tools are only in the desktop app.
 
 ### Install as an app
 
-The web version can be installed as an app (a PWA), with its own icon and window, and then works offline. [Open the web app](https://jmazyar.github.io/MDict-RT/web/), then:
+The web version can be installed as an app (a PWA), with its own icon and window, and then works offline. [Install the web app](https://jmazyar.github.io/MDict-RT/web/?install):
 
-- **Chrome or Edge** (Windows, macOS, Linux, Android): choose **Install app** in the address bar or the browser's menu (**Add to Home screen** on some Android phones).
+- **Chrome or Edge** (Windows, macOS, Linux, Android): click **Install app** at the top of the page, then confirm. You can also choose **Install app** in the address bar or the browser's menu (**Add to Home screen** on some Android phones).
 - **Safari on iPhone and iPad:** tap **Share**, then **Add to Home Screen**.
 - **Safari on a Mac:** choose **File › Add to Dock**.
 

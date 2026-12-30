@@ -496,6 +496,42 @@ window.mdictWeb = {
   getResource: (id, path) => call("resource", id, path),
 };
 
+// Installing as an app. The browser opens its install dialog only from a click on the page, so
+// the button appears as soon as the browser can install the site (Chrome, Edge). The README's
+// install link opens the site with ?install: browsers without that dialog then show the steps.
+const installButton = document.getElementById("web-install");
+const installHint = document.getElementById("web-install-hint");
+let installPrompt = null;
+addEventListener("beforeinstallprompt", event => {
+  event.preventDefault();
+  installPrompt = event;
+  installButton.hidden = false;
+  installHint.hidden = true;
+});
+installButton.addEventListener("click", async () => {
+  if (!installPrompt) return;
+  installPrompt.prompt();
+  await installPrompt.userChoice.catch(() => {});
+  installPrompt = null;
+  installButton.hidden = true;
+});
+addEventListener("appinstalled", () => { installButton.hidden = installHint.hidden = true; });
+if (new URLSearchParams(location.search).has("install")) {
+  history.replaceState(null, "", location.pathname + location.hash);
+  const installed = matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+  // Chrome and Edge offer the dialog shortly after the page loads.
+  if (!installed) setTimeout(() => {
+    if (installPrompt) return;
+    const agent = navigator.userAgent;
+    const apple = /iPhone|iPad|iPod/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1);
+    installHint.textContent = apple ? "To install: tap Share, then Add to Home Screen."
+      : /Firefox/.test(agent) && !/Android/.test(agent) ? "Firefox cannot install apps: open this page in Chrome, Edge or Safari."
+      : /Safari/.test(agent) && !/Chrome|Chromium|Edg|Android/.test(agent) ? "To install: choose File › Add to Dock."
+      : "To install: choose Install app in the browser's menu.";
+    installHint.hidden = false;
+  }, 1500);
+}
+
 // The dictionary UI expects its backend to be installed before startup.
 // Installed as an app (PWA), the site's files are kept for offline use (sw.js, made by
 // build.mjs). Service workers need a secure http(s) page.
