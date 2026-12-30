@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 
@@ -42,7 +43,10 @@ for (const [pattern, replacement] of [
   ['src="/theme.js"', 'src="./theme.js"'],
   // Entry frames use srcdoc. This stops their scripts from opening other pages.
   ["<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="frame-src 'none'" />`],
-  ["</head>", '  <link rel="stylesheet" href="./web.css" />\n    <link rel="icon" href="./icon.png" />\n  </head>'],
+  // Installable as an app (PWA): the manifest, icons and colour of the app's window.
+  ["</head>", '  <link rel="stylesheet" href="./web.css" />\n    <link rel="icon" href="./icon.png" />\n' +
+    '    <link rel="manifest" href="./manifest.webmanifest" />\n    <link rel="apple-touch-icon" href="./icon-512.png" />\n' +
+    '    <meta name="theme-color" content="#0f766e" />\n    <meta name="mobile-web-app-capable" content="yes" />\n  </head>'],
   [/<nav class="tabs">[\s\S]*?<\/nav>/,
     '<header class="web-brand"><img src="./icon.png" alt="" width="28" height="28"><strong>MDict-RT</strong></header>'],
   ['<button id="choose-files" type="button">Choose files…</button>',
@@ -69,6 +73,8 @@ for (const [from, to] of [
   ["src-tauri/src/entry-frame.html", "entry-frame.html"],
   // The 256 px icon is plenty for a favicon and the 28 px header, at a quarter of the size.
   ["src-tauri/icons/icon-256.png", "icon.png"],
+  // The larger icon, for installing as an app.
+  ["src-tauri/icons/icon.png", "icon-512.png"],
   ["web/web.css", "web.css"],
   ["web/backend.js", "backend.js"],
   ["web/worker.js", "worker.js"],
@@ -79,3 +85,57 @@ for (const [from, to] of [
   await copyFile(fromRoot(from), dist(to));
 }
 
+// Installing as an app (PWA). The manifest names the app and its icons; the service worker
+// keeps the site's own files, so the installed app opens and works offline. Dictionaries are
+// never stored: they are chosen again each time, as on the web page.
+await writeFile(dist("manifest.webmanifest"), JSON.stringify({
+  name: "MDict-RT",
+  short_name: "MDict-RT",
+  description: "An offline dictionary for MDict files (.mdx and .mdd).",
+  id: "./",
+  start_url: "./",
+  scope: "./",
+  display: "standalone",
+  background_color: "#ecf3f3",
+  theme_color: "#0f766e",
+  icons: [
+    { src: "icon.png", sizes: "256x256", type: "image/png" },
+    { src: "icon-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+  ],
+}, null, 2));
+
+// Every file of the site, kept when the app is installed. Their hash names the cache, so a new
+// release replaces the old files the next time the app is opened online.
+const files = [
+  "./", "index.html", "styles.css", "dictionary.js", "theme.js", "entry-frame.html", "icon.png", "icon-512.png",
+  "web.css", "backend.js", "worker.js", "manifest.webmanifest", "traditional-simplified.txt", "OpenCC-LICENSE.txt",
+  "wasm/mdict_web_reader.js", "wasm/mdict_web_reader_bg.wasm",
+];
+const hash = createHash("sha256");
+for (const file of files.slice(1)) hash.update(await readFile(dist(file)));
+const cache = `mdict-rt-${version}-${hash.digest("hex").slice(0, 12)}`;
+await writeFile(dist("sw.js"), `// Made by web/build.mjs. Keeps the site's own files for the installed app (PWA), so it works
+// offline. It never touches dictionaries, which the page reads from the files chosen.
+const CACHE = ${JSON.stringify(cache)};
+const FILES = ${JSON.stringify(files)};
+
+self.addEventListener("install", event => {
+  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(FILES)).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", event => {
+  event.waitUntil(caches.keys()
+    .then(names => Promise.all(names.filter(name => name.startsWith("mdict-rt-") && name !== CACHE).map(name => caches.delete(name))))
+    .then(() => self.clients.claim()));
+});
+
+// The site's files, the page included, come from the cache, so the page and its scripts are
+// always of one release; else from the network. A new release is fetched in the background
+// (a changed sw.js) and used the next time the app opens. Anything else is left alone.
+self.addEventListener("fetch", event => {
+  const request = event.request;
+  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
+  const cached = request.mode === "navigate" ? caches.match("./") : caches.match(request, { ignoreSearch: true });
+  event.respondWith(cached.then(found => found ?? fetch(request)));
+});
+`);

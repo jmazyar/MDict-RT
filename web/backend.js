@@ -497,4 +497,10 @@ window.mdictWeb = {
 };
 
 // The dictionary UI expects its backend to be installed before startup.
+// Installed as an app (PWA), the site's files are kept for offline use (sw.js, made by
+// build.mjs). Service workers need a secure http(s) page.
+if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.startsWith("http")) {
+  navigator.serviceWorker.register("./sw.js").catch(() => {});
+}
+
 await import("./dictionary.js");

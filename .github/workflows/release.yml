@@ -709,26 +709,15 @@ jobs:
           path: docs/
           # As long as the web build, so re-running the deploy days later still finds it.
           retention-days: 7
-      - name: Package the static site for the release
-        working-directory: docs/web
-        run: |
-          mkdir -p ../../dist
-          zip -q -r ../../dist/MDict-RT-web.zip .
-      - name: Upload the web release package
-        uses: actions/upload-artifact@v7
-        with:
-          name: MDict-RT-web
-          path: dist/MDict-RT-web.zip
-          if-no-files-found: error
-          compression-level: 0
 
   create-release:
     needs: [plan, checks, desktop, android, apple, apple-intel, web]
     # Unselected platform jobs are skipped. macOS and iOS come from the apple job, or from
-    # apple-intel when no Apple silicon Mac was free.
+    # apple-intel when no Apple silicon Mac was free. The web version has no release files, so
+    # with only it selected there is no release: deploy-web publishes the site alone.
     if: >-
       !cancelled() && needs.plan.result == 'success' && needs.checks.result == 'success'
-      && needs.plan.outputs.mode == 'Publish release'
+      && needs.plan.outputs.mode == 'Publish release' && needs.plan.outputs.selected != '["web"]'
       && contains(fromJSON('["success","skipped"]'), needs.desktop.result) && contains(fromJSON('["success","skipped"]'), needs.android.result) && contains(fromJSON('["success","skipped"]'), needs.web.result)
       && (!(contains(fromJSON(needs.plan.outputs.selected), 'macos') || contains(fromJSON(needs.plan.outputs.selected), 'ios'))
         || needs.apple.outputs.built == 'true' || needs.apple-intel.result == 'success')
@@ -895,9 +884,12 @@ jobs:
           gh release edit "$RELEASE_TAG" --notes-file "$RUNNER_TEMP/release-notes.md"
   deploy-web:
     name: Deploy web app to GitHub Pages
-    needs: [plan, publish]
+    needs: [plan, web, publish]
+    # After the release is published, or right after the web job when only the web version was
+    # selected.
     if: >-
-      !cancelled() && needs.publish.result == 'success'
+      !cancelled() && needs.web.result == 'success'
+      && (needs.publish.result == 'success' || needs.plan.outputs.selected == '["web"]')
       && needs.plan.outputs.mode == 'Publish release' && contains(fromJSON(needs.plan.outputs.selected), 'web')
       && (github.ref_type == 'tag' || github.ref_name == github.event.repository.default_branch)
     runs-on: ubuntu-latest

@@ -79,6 +79,14 @@ def main():
 
             loaded = lambda entry, id: entry.evaluate("id => document.getElementById(id)?.naturalWidth === 1", id)
 
+            if engine == "chromium":
+                manifest = page.evaluate("""fetch(document.querySelector('link[rel=manifest]').href).then(r => r.json())""")
+                check("the site can be installed as an app", manifest["display"] == "standalone"
+                      and {icon["sizes"] for icon in manifest["icons"]} >= {"256x256", "512x512"})
+                check("its files are kept for offline use", page.evaluate("""Promise.race([
+                    navigator.serviceWorker.ready.then(() => caches.keys()).then(keys => keys.some(key => key.startsWith('mdict-rt-'))),
+                    new Promise(done => setTimeout(() => done(false), 10000))])"""))
+
             pick(".placeholder button:has-text('Choose files')", [str(folder / "Fruit.mdd")])
             check("an .mdd on its own is explained", "at least one .mdx" in page.inner_text(".placeholder"))
             pick(".placeholder button:has-text('Choose files')", [str(folder / "Fruit.mdx"), str(folder / "Second.mdx")])

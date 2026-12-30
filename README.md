@@ -60,7 +60,7 @@ The desktop app has two more tabs, for making and repairing dictionaries and for
 | **macOS** | [Apple Silicon DMG](https://github.com/jmazyar/MDict-RT/releases/latest) | |
 | **Android** | [Most phones (ARM64)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-arm64.apk) · [x86-64](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-Android-x86_64.apk) | |
 | **iOS** | [iPhone and iPad (sideload)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS.ipa) · [Simulator](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-iOS-simulator.zip) | |
-| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) | [Offline copy (ZIP)](https://github.com/jmazyar/MDict-RT/releases/latest/download/MDict-RT-web.zip) |
+| **Web** | [Open in your browser](https://jmazyar.github.io/MDict-RT/) · [Install as an app](#install-as-an-app) | |
 
 The links download the newest release. If a link does not work, that release does not include the file yet; pick it from [all releases](https://github.com/jmazyar/MDict-RT/releases). For installers, AppImages, and DMGs, pick the file for your computer on the [latest release](https://github.com/jmazyar/MDict-RT/releases/latest) page, where the recommended file is listed first.
 
@@ -152,6 +152,16 @@ Character Components and Dictionary Tools are only in the desktop app.
 - Images, pronunciations, and styles work as in the app. Scripts in dictionaries run without network access.
 - Select your files again after reloading the page.
 - Character Components and Dictionary Tools are only in the desktop app.
+
+### Install as an app
+
+The web version can be installed as an app (a PWA), with its own icon and window, and then works offline. [Open the web app](https://jmazyar.github.io/MDict-RT/web/), then:
+
+- **Chrome or Edge** (Windows, macOS, Linux, Android): choose **Install app** in the address bar or the browser's menu (**Add to Home screen** on some Android phones).
+- **Safari on iPhone and iPad:** tap **Share**, then **Add to Home Screen**.
+- **Safari on a Mac:** choose **File › Add to Dock**.
+
+The installed app keeps only its own files, never your dictionaries: choose your dictionary files each time you open it. It updates itself the next time it is opened with an internet connection after a new release.
 
 ## Supported dictionaries
 
