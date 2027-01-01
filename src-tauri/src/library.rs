@@ -28,6 +28,8 @@ const MAX_LOAD_THREADS: usize = 2;
 const MAX_LOAD_THREADS: usize = 4;
 /// How many `@@@LINK=` redirects are followed for one entry.
 const MAX_REDIRECTS: usize = 5;
+/// How many recent lookups are kept, with the definitions built for them.
+const RECENT_LOOKUPS: usize = 8;
 
 #[derive(Clone, Serialize)]
 pub struct DictionaryInfo {
@@ -81,16 +83,17 @@ pub struct Library {
     folding: Folding,
     dictionaries: Vec<Dictionary>,
     errors: Vec<String>,
-    /// The newest lookup, with the definitions built for it so far: lookups run on several
-    /// threads, so an older one can finish after a newer one.
-    last_lookup: Mutex<LastLookup>,
+    /// The recent lookups, newest first, one for each word, with the definitions built for
+    /// them so far. Lookups run on several threads and the page can ask for two at once (or
+    /// look up the current word again while a newer lookup runs), so a definition is built
+    /// from the lookup of its own word, not only the newest one.
+    recent: Mutex<Vec<RecentLookup>>,
     lookups: AtomicUsize,
 }
 
-/// What `lookup_with` found, kept until the next lookup: each entry frame then asks for its
-/// own definition, which is built only when its section opens.
-#[derive(Default)]
-struct LastLookup {
+/// What `lookup_with` found, kept for a few lookups: each entry frame then asks for its own
+/// definition, which is built only when its section opens.
+struct RecentLookup {
     /// The number the lookup was started as.
     number: usize,
     word: String,
@@ -252,7 +255,16 @@ impl Dictionary {
             if !seen.insert(index) {
                 continue;
             }
-            let Ok(text) = self.mdx.record_text(index as usize) else { return true };
+            // Only whether it is a redirect: the text without the stylesheet expanded, which is
+            // the same when it has no `N` marker (`apply_stylesheet` leaves it as it is).
+            let text = match self.mdx.source_text(index as usize) {
+                Ok(text) if !text.contains('`') => text,
+                Ok(_) => match self.mdx.record_text(index as usize) {
+                    Ok(text) => text,
+                    Err(_) => return true,
+                },
+                Err(_) => return true,
+            };
             match text.trim_start().strip_prefix("@@@LINK=") {
                 Some(target) if depth < MAX_REDIRECTS => {
                     let target = target.lines().next().unwrap_or("").trim();
@@ -393,6 +405,19 @@ pub(crate) fn find_dictionary_files(dir: &Path, depth: usize, out: &mut Vec<Path
     }
 }
 
+/// Adds a finished lookup to `recent` (newest first): it replaces an older lookup of the same
+/// word, and is left out when a newer lookup of that word has already finished. Only the
+/// newest `RECENT_LOOKUPS` are kept, so old definitions are freed.
+fn remember(recent: &mut Vec<RecentLookup>, lookup: RecentLookup) {
+    if recent.iter().any(|other| other.word == lookup.word && other.number > lookup.number) {
+        return;
+    }
+    recent.retain(|other| other.word != lookup.word);
+    let at = recent.partition_point(|other| other.number > lookup.number);
+    recent.insert(at, lookup);
+    recent.truncate(RECENT_LOOKUPS);
+}
+
 fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -475,7 +500,7 @@ impl Library {
             folding,
             dictionaries,
             errors,
-            last_lookup: Mutex::default(),
+            recent: Mutex::default(),
             lookups: AtomicUsize::new(0),
         }
     }
@@ -586,34 +611,35 @@ impl Library {
             .filter(|&id| self.has_definition(id, word, also))
             .collect();
         let matches = matched.iter().map(|&dict_id| Match { dict_id }).collect();
-        let mut last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-        if started > last.number {
-            *last = LastLookup { number: started, word: word.to_string(), also: also.to_vec(), matched, built: Vec::new() };
-        }
+        let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+        remember(&mut recent, RecentLookup { number: started, word: word.to_string(), also: also.to_vec(), matched, built: Vec::new() });
         matches
     }
 
     pub fn definition(&self, id: usize, word: &str) -> Option<Definition> {
-        // A dictionary the last lookup found gets that lookup's other words too, such as base
+        // A dictionary the word's lookup found gets that lookup's other words too, such as base
         // forms; others, as before, only the word's own entries.
         let (number, also) = {
-            let last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-            if last.word == word && last.matched.contains(&id) {
-                if let Some(found) = last.built.iter().find(|definition| definition.dict_id == id) {
-                    return Some(found.clone());
+            let recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            match recent.iter().find(|lookup| lookup.word == word) {
+                Some(lookup) if lookup.matched.contains(&id) => {
+                    if let Some(found) = lookup.built.iter().find(|definition| definition.dict_id == id) {
+                        return Some(found.clone());
+                    }
+                    (Some(lookup.number), lookup.also.clone())
                 }
-                (Some(last.number), last.also.clone())
-            } else {
-                (None, Vec::new())
+                _ => (None, Vec::new()),
             }
         };
         // Built without holding the lock, so other sections and lookups do not wait for it.
         let definition = self.read_definition(id, word, &also)?;
         if let Some(number) = number {
-            let mut last = self.last_lookup.lock().unwrap_or_else(|e| e.into_inner());
-            // Kept for the frame's later requests, unless a newer lookup has replaced it.
-            if last.number == number && !last.built.iter().any(|built| built.dict_id == id) {
-                last.built.push(definition.clone());
+            let mut recent = self.recent.lock().unwrap_or_else(|e| e.into_inner());
+            // Kept for the frame's later requests, unless the lookup has been replaced or dropped.
+            if let Some(lookup) = recent.iter_mut().find(|lookup| lookup.number == number) {
+                if !lookup.built.iter().any(|built| built.dict_id == id) {
+                    lookup.built.push(definition.clone());
+                }
             }
         }
         Some(definition)
@@ -773,7 +799,38 @@ mod tests {
         assert!(library.definition(0, "ghost").unwrap().html.contains("found"));
         assert_eq!(library.lookup("alias").len(), 1);
         assert!(library.definition(0, "alias").unwrap().html.contains("found"));
+        // A newer lookup of another word does not take the other words from an earlier one,
+        // as when two lookups finish out of order.
+        assert_eq!(library.lookup_with("ghost", &["alias".into()]).len(), 1);
+        assert_eq!(library.lookup("real").len(), 1);
+        assert!(library.definition(0, "ghost").unwrap().html.contains("found"));
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keeps_a_few_recent_lookups_one_for_each_word() {
+        let lookup = |number: usize, word: &str| RecentLookup {
+            number,
+            word: word.into(),
+            also: Vec::new(),
+            matched: Vec::new(),
+            built: Vec::new(),
+        };
+        let mut recent = Vec::new();
+        remember(&mut recent, lookup(2, "b"));
+        // An older lookup that finishes later goes after the newer one.
+        remember(&mut recent, lookup(1, "a"));
+        // An older lookup of a word looked up again since is left out.
+        remember(&mut recent, lookup(0, "b"));
+        let words = |recent: &Vec<RecentLookup>| recent.iter().map(|l| (l.number, l.word.clone())).collect::<Vec<_>>();
+        assert_eq!(words(&recent), [(2, "b".to_string()), (1, "a".to_string())]);
+        remember(&mut recent, lookup(3, "a"));
+        assert_eq!(words(&recent), [(3, "a".to_string()), (2, "b".to_string())]);
+        for number in 4..20 {
+            remember(&mut recent, lookup(number, &number.to_string()));
+        }
+        assert_eq!(recent.len(), RECENT_LOOKUPS);
+        assert_eq!(recent[0].number, 19);
     }
 
     #[test]

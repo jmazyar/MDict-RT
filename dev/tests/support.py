@@ -68,11 +68,15 @@ def mark_stale(page):
 
 def entry_frame(page, index=0, timeout=10000):
     """The frame of the index-th open entry made since mark_stale, once its entry has loaded:
-    the entry frame reports its height to the page when its document is ready."""
+    the entry frame reports its height to the page when its document is ready. None when there
+    is no such entry frame after the wait (the checks that use it then fail, without raising)."""
     selector = ".dict-frame:not([data-stale])"
     wait_for(page, "([selector, index]) => !!document.querySelectorAll(selector)[index]?.style.height",
              [selector, index], timeout)
-    return page.locator(selector).nth(index).element_handle().content_frame()
+    frames = page.locator(selector)
+    if frames.count() <= index:
+        return None
+    return frames.nth(index).element_handle().content_frame()
 
 
 class Quiet(http.server.SimpleHTTPRequestHandler):

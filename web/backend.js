@@ -54,8 +54,34 @@ function selectFiles(files) {
   return { files, folder: "Selected files", picked: true };
 }
 
+function takeFiles(files) {
+  const folder = files[0].webkitRelativePath.split("/")[0];
+  candidate = folder ? { files, folder } : selectFiles(files);
+  return candidate.folder;
+}
+
+// Files that arrived after the picker had already counted as cancelled (see `returned`): the
+// page is told, and opens them through `late_choice`.
+let lateFiles = null;
+let stopLate = null;
+
+function takeLate() {
+  const files = lateFiles;
+  lateFiles = null;
+  if (!files) return null;
+  choosing = true;
+  try {
+    return takeFiles(files);
+  } catch (error) {
+    choosing = false;
+    throw error.message;
+  }
+}
+
 function choose(input) {
   choosing = true;
+  stopLate?.();
+  lateFiles = null;
   return new Promise((resolve, reject) => {
     let settled = false;
     function done() {
@@ -72,23 +98,38 @@ function choose(input) {
         return;
       }
       try {
-        const folder = files[0].webkitRelativePath.split("/")[0];
-        candidate = folder ? { files, folder } : selectFiles(files);
         // Still choosing: the page opens the choice next.
-        resolve(candidate.folder);
+        resolve(takeFiles(files));
       } catch (error) {
         choosing = false;
         reject(error.message);
       }
     }
-    // Browsers without the picker's cancel event: the page gets the focus back, and a choice
-    // has had time to arrive by then.
+    // Browsers without the picker's cancel event (Safari before 16.4, Chrome before 113, which
+    // still have `oncancel` from <dialog>): the page gets the focus back, and a choice has
+    // usually had time to arrive by then. One that comes later still opens.
     function returned() {
-      setTimeout(() => { if (!input.files.length) done(); }, 1000);
+      setTimeout(() => {
+        if (settled || input.files.length) return;
+        done();
+        function late() {
+          stopLate();
+          const files = Array.from(input.files);
+          input.value = "";
+          if (!files.length) return;
+          lateFiles = files;
+          dispatchEvent(new Event("mdict-late-choice"));
+        }
+        stopLate = () => {
+          input.removeEventListener("change", late);
+          stopLate = null;
+        };
+        input.addEventListener("change", late);
+      }, 1000);
     }
     input.addEventListener("change", done);
     input.addEventListener("cancel", done);
-    if (!("oncancel" in input)) addEventListener("focus", returned);
+    addEventListener("focus", returned);
     input.click();
   });
 }
@@ -136,6 +177,7 @@ async function openSelection(folder) {
 const methods = {
   choose_folder: () => choose("webkitdirectory" in folderInput ? folderInput : filesInput),
   choose_files: () => choose(filesInput),
+  late_choice: () => takeLate(),
   saved_folder: () => null,
   open_folder: ({ path }) => open(path),
   suggest_words: ({ prefix, limit, dictionary, anywhere }) => call("suggest", prefix, limit, dictionary, anywhere === true),
@@ -572,11 +614,33 @@ if ("serviceWorker" in navigator && window.isSecureContext && location.protocol.
 await import("./dictionary.js");
 
 // Phones: the browser's Back (the Android back gesture) steps back inside the page, as in the
-// app, through one extra history entry. When the page has nothing to close, the browser goes back.
+// app, through one extra history entry (the guard). When the page has nothing to close, the
+// browser goes back. The guard is added only when the page is not already on it (after a
+// reload it still is), and again at the next tap or key press: after a Back that found nothing
+// to close and had nowhere to go, and at the first one after loading, as Chrome may skip
+// an entry added before the user touched the page.
 if (typeof window.mdictBack === "function" && await window.mobileApp) {
-  history.pushState(null, "");
-  addEventListener("popstate", () => {
-    if (window.mdictBack()) history.pushState(null, "");
-    else history.back();
+  const guard = () => {
+    if (!history.state?.mdictGuard) history.pushState({ mdictGuard: true }, "");
+  };
+  const armed = () => {
+    removeEventListener("pointerdown", armed, true);
+    removeEventListener("keydown", armed, true);
+    guard();
+  };
+  const arm = () => {
+    addEventListener("pointerdown", armed, true);
+    addEventListener("keydown", armed, true);
+  };
+  guard();
+  arm();
+  addEventListener("popstate", event => {
+    // Forward onto the guard again: nothing to do.
+    if (event.state?.mdictGuard) return;
+    if (window.mdictBack()) guard();
+    else {
+      arm();
+      history.back();
+    }
   });
 }

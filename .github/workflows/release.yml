@@ -1,4 +1,10 @@
 name: Build/Release
+# Named as the plan job's mode, so a run that publishes can be told apart in the run list (and
+# by mac-retry.yml, which checks for a newer publishing run).
+run-name: >-
+  ${{ (inputs.windows || inputs.windows-arm64 || inputs.linux || inputs.linux-arm64 || inputs.macos
+  || inputs.android || inputs.ios || inputs.web) && (inputs.no-release && 'Build only' || 'Publish release')
+  || 'Tests only' }}
 
 # Started by hand from the Actions tab: pick the branch, the README screenshots, and the
 # platforms. The tests always run. The selected platforms are built and published as the single
@@ -745,13 +751,32 @@ jobs:
               *iOS*) echo ios ;;
             esac
           }
-          for name in $(gh release view latest --json assets --jq '.assets[].name' 2>/dev/null); do
+          # Only "no release yet" (HTTP 404) counts as no files to keep: any other error stops
+          # here, before anything is deleted, so a failed query cannot drop those downloads.
+          # With no release but a draft left by a run that stopped between deleting the old
+          # release and publishing its draft, the files are kept from that draft.
+          source=latest
+          if ! assets="$(gh api "repos/$GH_REPO/releases/tags/latest" --jq '.assets[].name' 2>"$RUNNER_TEMP/latest-error")"; then
+            if ! grep -q 'HTTP 404' "$RUNNER_TEMP/latest-error"; then
+              echo "::error::Could not read the current release: $(head -c 500 "$RUNNER_TEMP/latest-error")"
+              exit 1
+            fi
+            if ! releases="$(gh api "repos/$GH_REPO/releases?per_page=100")"; then
+              echo "::error::Could not list the releases to look for a draft left by an earlier run."
+              exit 1
+            fi
+            assets="$(jq -r '[.[] | select(.draft and .tag_name == "latest-draft")][0].assets[]?.name' <<< "$releases")"
+            source=latest-draft
+            if [[ -n "$assets" ]]; then echo "No release yet; keeping files from the draft left by an earlier run."; fi
+          fi
+          while IFS= read -r name; do
+            [[ -n "$name" ]] || continue
             kept="$(platform "$name")"
             if [[ -n "$kept" && ! -e "dist/upload/$name" ]] && ! jq -e --arg p "$kept" 'index($p)' <<< "$SELECTED" >/dev/null; then
-              echo "Keeping $name from the release before."
-              gh release download latest --pattern "$name" --dir dist/upload
+              echo "Keeping $name from $source."
+              gh release download "$source" --pattern "$name" --dir dist/upload
             fi
-          done
+          done <<< "$assets"
           mapfile -d '' packages < <(find dist/upload -type f -print0)
 
           # GitHub does not let a workflow create a tag for some commits (whose workflow files

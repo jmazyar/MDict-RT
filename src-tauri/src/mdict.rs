@@ -97,6 +97,11 @@ pub struct MdictFile {
     /// unless `open_files` closes it.
     #[cfg(not(target_arch = "wasm32"))]
     file: FileSlot,
+    /// The file's length and modification time when its index was read. A file opened again
+    /// after `open_files` closed it must still match, or its blocks would be read with an
+    /// index that no longer fits.
+    #[cfg(not(target_arch = "wasm32"))]
+    stamp: FileStamp,
     /// The list that limits how many dictionary files are open at once.
     #[cfg(not(target_arch = "wasm32"))]
     open_files: &'static OpenFiles,
@@ -106,11 +111,34 @@ pub struct MdictFile {
 #[cfg(not(target_arch = "wasm32"))]
 type FileSlot = Arc<Mutex<Option<(File, u64)>>>;
 
-/// Dictionary files kept open at once, at most. Phones allow an app about 256 open files, and
-/// macOS 256 by default, while a library can hold more dictionaries than that.
-#[cfg(any(target_os = "android", target_os = "ios"))]
-const MAX_OPEN_FILES: usize = 32;
-#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+/// A file's length and modification time (`None` where the system does not tell it).
+#[cfg(not(target_arch = "wasm32"))]
+type FileStamp = (u64, Option<std::time::SystemTime>);
+
+#[cfg(not(target_arch = "wasm32"))]
+fn file_stamp(metadata: &std::fs::Metadata) -> FileStamp {
+    (metadata.len(), metadata.modified().ok())
+}
+
+/// Whether a file opened again still is the one the index was read from. A time that is
+/// missing on either side is not compared.
+#[cfg(not(target_arch = "wasm32"))]
+fn same_file(saved: FileStamp, now: FileStamp) -> bool {
+    saved.0 == now.0 && !matches!((saved.1, now.1), (Some(a), Some(b)) if a != b)
+}
+
+/// Dictionary files kept open at once, at most. Lookups read the dictionaries in a fixed
+/// order, so with more files than this every lookup opens files again, which is slow for
+/// folders read through Android. The limits stay well below the system's open-file limit:
+/// Android gives an app at least 1024, Linux 1024 by default, macOS and iOS 256 (their web
+/// view runs in another process), and Windows has no such small limit.
+#[cfg(any(target_os = "android", all(unix, not(any(target_os = "ios", target_os = "macos")))))]
+const MAX_OPEN_FILES: usize = 512;
+#[cfg(any(target_os = "ios", target_os = "macos"))]
+const MAX_OPEN_FILES: usize = 160;
+#[cfg(windows)]
+const MAX_OPEN_FILES: usize = 2048;
+#[cfg(not(any(target_arch = "wasm32", unix, windows)))]
 const MAX_OPEN_FILES: usize = 128;
 
 /// The open dictionary files, most recently used first. Past `limit`, the least recently used
@@ -163,9 +191,11 @@ impl MdictFile {
     /// Like `open`, with the file already open.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_file(path: &Path, file: File, is_mdd: bool) -> Res<Self> {
-        let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
+        let metadata = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?;
+        let file_len = metadata.len();
         let mut reader = BufReader::new(file);
-        let archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
+        let mut archive = Self::read_index(path.to_path_buf(), &mut reader, file_len, is_mdd)?;
+        archive.stamp = file_stamp(&metadata);
         // A dictionary keeps its file open, so the first lookup does not open it again (until
         // `OpenFiles` closes it). An .mdd opens on its first record read, as most are never read.
         if !is_mdd {
@@ -186,7 +216,8 @@ impl MdictFile {
     /// checked against the file; `Err` means it does not fit, and the file is read in full.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn open_saved(path: &Path, file: File, table: &[[u64; 4]], total_size: u64, offsets: Vec<u64>) -> Res<Self> {
-        let file_len = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?.len();
+        let metadata = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?;
+        let file_len = metadata.len();
         let mut reader = BufReader::new(file);
         let header = read_header(&mut reader, file_len, false)?;
         let data_start = reader.stream_position().map_err(|e| format!("cannot read file position: {e}"))?;
@@ -225,6 +256,7 @@ impl MdictFile {
             cache: Mutex::new(VecDeque::new()),
             v3: header.decoder,
             file: Arc::new(Mutex::new(Some((reader.into_inner(), file_len)))),
+            stamp: file_stamp(&metadata),
             open_files: &OPEN_FILES,
         };
         archive.open_files.used(&archive.file);
@@ -291,6 +323,9 @@ impl MdictFile {
             v3: decoder,
             #[cfg(not(target_arch = "wasm32"))]
             file: FileSlot::default(),
+            // Set by the caller, which has the file's metadata.
+            #[cfg(not(target_arch = "wasm32"))]
+            stamp: (file_len, None),
             #[cfg(not(target_arch = "wasm32"))]
             open_files: &OPEN_FILES,
         })
@@ -396,8 +431,13 @@ impl MdictFile {
             let mut open = self.file.lock().unwrap_or_else(|e| e.into_inner());
             if open.is_none() {
                 let file = open_source(&self.source).map_err(|e| format!("cannot open file: {e}"))?;
-                let len = file.metadata().map(|m| m.len()).unwrap_or(u64::MAX);
-                *open = Some((file, len));
+                let metadata = file.metadata().map_err(|e| format!("cannot read file metadata: {e}"))?;
+                // Replaced since its index was read: the old block table would read the
+                // wrong bytes, and uncompressed blocks have no checksum to tell.
+                if !same_file(self.stamp, file_stamp(&metadata)) {
+                    return Err("The dictionary file has changed. Open the folder again.".into());
+                }
+                *open = Some((file, metadata.len()));
             }
             let (file, file_len) = open.as_mut().expect("opened above");
             let raw = read_at(file, info.file_offset, info.compressed_size, *file_len);
@@ -1031,6 +1071,26 @@ mod tests {
         });
         assert!(archives.iter().filter(|(archive, _)| is_open(archive)).count() <= 2);
         drop(archives);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_file_replaced_after_its_index_was_read() {
+        let dir = std::env::temp_dir().join(format!(
+            "mdict-rt-changed-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let options = Options { v2: true, utf16: true, encrypt_index: false, compression: 0, title: "Old" };
+        let path = dir.join("changed.mdd");
+        std::fs::write(&path, build(&[("a", b"first".as_slice())], &options)).unwrap();
+        // An .mdd opens its file on the first record read, so that read checks it.
+        let archive = MdictFile::open(&path, true).unwrap();
+        std::fs::write(&path, build(&[("a", b"second, longer".as_slice()), ("b", b"more".as_slice())], &options)).unwrap();
+        let error = archive.record_bytes(0).unwrap_err();
+        assert!(error.contains("has changed"), "{error}");
+        drop(archive);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

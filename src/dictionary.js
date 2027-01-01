@@ -304,14 +304,16 @@
   // Called by the Android back gesture and the iOS left-edge swipe.
   // Returning false leaves the app on Android and does nothing on iOS.
   window.mdictBack = () => {
+    // Any open dialog closes first: Copy, History, the Dictionaries sheet, Settings, and on the
+    // web the install steps. The last one in the page is the one on top.
+    const dialog = [...document.querySelectorAll("dialog[open]")].pop();
     if (!selectionMenu.hidden) closeSelectionMenu();
-    else if (copyDialog.open) copyDialog.close();
-    else if (historyDialog.open) historyDialog.close();
-    else if (sheet.open) sheet.close();
-    else if (settingsDialog.open) settingsDialog.close();
+    else if (dialog) dialog.close();
     else if (showingAbout) {
       const word = wordBeforeAbout();
       if (word) lookup(word, { record: false });
+      // A restored history, with no word shown yet: Back opens the newest, as on the desktop.
+      else if (library && historyStep(-1) >= 0) goHistory(-1);
       else {
         showingAbout = false;
         updateHistoryButtons();
@@ -1606,6 +1608,9 @@
       if (value.trim()) selectionChanged(frame, value);
     } else if (type === "swipe" && (value === 1 || value === -1)) {
       swiped(value);
+    } else if (type === "history" && (value === 1 || value === -1)) {
+      // Alt+Left or Alt+Right with the focus in the entry.
+      if (dictionaryPanel.classList.contains("active")) keyHistory(value);
     } else if (type === "dismiss-menu") {
       closeSelectionMenu();
     } else if (type === "selection-menu" && typeof value?.text === "string" &&
@@ -1878,14 +1883,20 @@
   const apple = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const typingIn = target => target instanceof Element && (target.isContentEditable ||
     target.matches("textarea, input:not([type=checkbox], [type=radio], [type=button], [type=submit], [type=reset], [type=range], [type=color], [type=file])"));
+  // Alt+Left and Alt+Right, here or from an entry frame: Back and Forward, except under a
+  // dialog.
+  function keyHistory(delta) {
+    if (!document.querySelector("dialog[open]")) goHistory(delta);
+  }
   document.addEventListener("keydown", event => {
     if (!dictionaryPanel.classList.contains("active")) return;
     if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
     // Text fields keep the keys for editing. The search box, which has the focus most of the
     // time on the desktop, keeps them only on Apple systems, where Option+arrows move by word.
     if (typingIn(event.target) && (event.target !== input || apple)) return;
+    // Also under a dialog: a browser would go back a page.
     event.preventDefault();
-    goHistory(event.key === "ArrowLeft" ? -1 : 1);
+    keyHistory(event.key === "ArrowLeft" ? -1 : 1);
   });
   // Called directly for Enter: requestSubmit() needs iOS 16.
   function search() {
@@ -1942,6 +1953,8 @@
   });
   chooseButton.addEventListener("click", () => chooseLibrary("choose_folder"));
   chooseFilesButton.addEventListener("click", () => chooseLibrary("choose_files"));
+  // Web: files that arrived after the picker had counted as cancelled (backend.js).
+  if (web) window.addEventListener("mdict-late-choice", () => chooseLibrary("late_choice"));
   aboutButton.addEventListener("click", showAbout);
   // Settings › About: the latest release (Check for updates), the sponsor pages, and what
   // MDict-RT is built with, opened in the browser. The app itself never goes online. The apps

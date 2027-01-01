@@ -254,6 +254,14 @@
       resize();
 
       document.addEventListener("pointerdown", () => send("dismiss-menu"), true);
+      // Alt+Left and Alt+Right are Back and Forward in the app, also with the focus in here;
+      // text fields in an entry keep them for editing.
+      document.addEventListener("keydown", event => {
+        if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        if (event.target.isContentEditable || event.target.closest?.("input, textarea")) return;
+        event.preventDefault();
+        send("history", event.key === "ArrowLeft" ? -1 : 1);
+      });
       // A vertical swipe, for the app to show or hide its search area on a phone when the
       // definition does not scroll. Sent once per touch: 1 down, -1 up.
       let touchStart = null;
@@ -303,9 +311,11 @@
       if (!name) return;
       const url = new URL(location.href);
       url.hash = name;
-      // Preserve the entry query and apply CSS :target rules inside the frame.
+      // Preserve the entry query and apply CSS :target rules inside the frame. Replacing the
+      // address adds no history entry, which the next Back would otherwise step through; it
+      // still fires hashchange. The full address, as <base> would resolve a bare "#name".
       if (url.hash !== location.hash) {
-        location.hash = url.hash;
+        location.replace(url.href);
       } else {
         scrollToEntryAnchor(name);
       }

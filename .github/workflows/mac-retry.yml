@@ -41,14 +41,17 @@ jobs:
           test -n "$apple"
           echo "No Mac was free. Waiting 10 minutes before running the Mac jobs again."
           sleep 600
-          # A newer Build/Release run would be replaced by this older one when its rerun
-          # publishes, so then there is nothing to retry.
+          # A newer publishing Build/Release run would be replaced by this older one when its
+          # rerun publishes, so then there is nothing to retry. Only runs named "Publish
+          # release" (release.yml's run-name) count: tests-only and build-only runs publish
+          # nothing.
           created="$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .created_at)"
           workflow="$(gh api "repos/$GH_REPO/actions/runs/$RUN" --jq .workflow_id)"
-          newer="$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?per_page=20" --jq '.workflow_runs[].created_at' \
+          newer="$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?per_page=50" \
+            --jq '.workflow_runs[] | select(.display_title == "Publish release") | .created_at' \
             | awk -v created="$created" '$0 > created' | wc -l)"
           if (( newer > 0 )); then
-            echo "A newer Build/Release run has started since run $RUN; not retried."
+            echo "A newer publishing Build/Release run has started since run $RUN; not retried."
             exit 0
           fi
           # Runs this job again with every job that depends on it; the finished ones are kept.

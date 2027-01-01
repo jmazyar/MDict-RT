@@ -85,8 +85,13 @@
     online.hidden = sounds.hidden = links.hidden = true;
     setSoundsStatus("");
     resetCopy(false);
-    if (!/\.mdx$/i.test(source)) return;
     const checking = "Checking the dictionary for online content…";
+    const clearChecking = () => {
+      if (extract.querySelector("[role=status]")?.textContent === checking) showStatus(extract, "");
+    };
+    // An earlier check still running leaves its message to this one, which may not scan at all.
+    clearChecking();
+    if (!/\.mdx$/i.test(source)) return;
     showStatus(extract, checking);
     let scan;
     try {
@@ -94,8 +99,7 @@
     } catch {
       return;
     } finally {
-      const status = extract.querySelector("[role=status]");
-      if (request === scanRequest && status.textContent === checking) showStatus(extract, "");
+      if (request === scanRequest) clearChecking();
     }
     if (request !== scanRequest) return;
     showLinks(scan.links);

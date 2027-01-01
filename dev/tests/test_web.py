@@ -107,51 +107,56 @@ def main():
             check("a missing .mdd is pointed out", placeholder_has("No .mdd files were selected for Fruit"))
             entry = look_up()
             page.wait_for_timeout(500)  # Time for a picture that should not load.
-            check("pictures are missing without it", not loaded(entry, "plain"))
+            check("pictures are missing without it", entry is not None and not loaded(entry, "plain"))
             page.fill("#dict-query", "")
             page.click("#open-settings")
             pick("#choose-files", [str(folder / "Fruit.mdd")])
             check("adding the .mdd updates the note", placeholder_has("selected for Second."))
 
             entry = look_up()
-            check("pictures load", until(page, lambda: loaded(entry, "plain")))
-            check("inline and .mdd scripts run",
-                  until(page, lambda: entry.evaluate("window.inline === 1 && typeof toggle === 'function'")))
-            check("stylesheets apply", until(page, lambda: entry.evaluate("getComputedStyle(more).color") == "rgb(1, 2, 3)"))
-            check("embedded fonts load", entry.evaluate(
+            # A missing entry fails the checks that use it, without stopping the other checks.
+            click = lambda selector: entry is not None and entry.click(selector)
+            check("pictures load", entry is not None and until(page, lambda: loaded(entry, "plain")))
+            check("inline and .mdd scripts run", entry is not None
+                  and until(page, lambda: entry.evaluate("window.inline === 1 && typeof toggle === 'function'")))
+            check("stylesheets apply", entry is not None
+                  and until(page, lambda: entry.evaluate("getComputedStyle(more).color") == "rgb(1, 2, 3)"))
+            check("embedded fonts load", entry is not None and entry.evaluate(
                 "document.fonts.load('16px Embedded').then(fonts => fonts.some(font => font.status === 'loaded'))"))
-            entry.click("#more")
-            check("a collapsed part opens", until(page, lambda: entry.is_visible("#part")))
-            entry.click("#more")
-            check("and closes", until(page, lambda: not entry.is_visible("#part")))
-            entry.click("#jslink")
-            check("javascript: links run", until(page, lambda: entry.evaluate("part.title") == "js"))
+            click("#more")
+            check("a collapsed part opens", entry is not None and until(page, lambda: entry.is_visible("#part")))
+            click("#more")
+            check("and closes", entry is not None and until(page, lambda: not entry.is_visible("#part")))
+            click("#jslink")
+            check("javascript: links run", entry is not None and until(page, lambda: entry.evaluate("part.title") == "js"))
             page.wait_for_timeout(300)  # Time for a load error that should not happen.
-            check("no false load errors", entry.evaluate("missing.title") == "")
-            entry.click("#swap")
-            check("a script swaps a picture",
-                  until(page, lambda: entry.evaluate("swap.src").endswith("img/a.png") and loaded(entry, "swap")))
-            entry.click("#swap")
-            check("and swaps it back",
-                  until(page, lambda: entry.evaluate("swap.src").endswith("plus.png") and loaded(entry, "swap")))
-            entry.click("#enlarge")
-            check("a picture added by a script loads", until(page, lambda: loaded(entry, "large")))
-            entry.evaluate("() => { missing.src = 'img/none.png'; }")
-            check("a missing picture still reports an error", until(page, lambda: entry.evaluate("missing.title") == "failed"))
-            check("new Image() loads from the .mdd", entry.evaluate("""new Promise(done => { const image = new Image();
+            check("no false load errors", entry is not None and entry.evaluate("missing.title") == "")
+            click("#swap")
+            check("a script swaps a picture", entry is not None
+                  and until(page, lambda: entry.evaluate("swap.src").endswith("img/a.png") and loaded(entry, "swap")))
+            click("#swap")
+            check("and swaps it back", entry is not None
+                  and until(page, lambda: entry.evaluate("swap.src").endswith("plus.png") and loaded(entry, "swap")))
+            click("#enlarge")
+            check("a picture added by a script loads", entry is not None and until(page, lambda: loaded(entry, "large")))
+            if entry is not None:
+                entry.evaluate("() => { missing.src = 'img/none.png'; }")
+            check("a missing picture still reports an error", entry is not None
+                  and until(page, lambda: entry.evaluate("missing.title") == "failed"))
+            check("new Image() loads from the .mdd", entry is not None and entry.evaluate("""new Promise(done => { const image = new Image();
                 image.onload = () => done(image.naturalWidth); image.onerror = () => done(-1); image.src = 'img/a.png'; })""") == 1)
-            check("forms and details are kept", entry.is_visible("#inform") and entry.is_visible("#details"))
+            check("forms and details are kept", entry is not None and entry.is_visible("#inform") and entry.is_visible("#details"))
             page.click(".dict-title >> nth=1")
             # The first entry's frame stays; the second one is made when its section opens.
             second = entry_frame(page, 1)
-            check("a second dictionary opens", until(page, lambda: second.is_visible("#second")))
+            check("a second dictionary opens", second is not None and until(page, lambda: second.is_visible("#second")))
             page.click(".dict-title >> nth=0")
-            entry.click("#link")
-            check("entry links look up the word", headword_is("pear"))
+            click("#link")
+            check("entry links look up the word", entry is not None and headword_is("pear"))
             entry = look_up()
-            entry.click("#stopped")
+            click("#stopped")
             # Some dictionaries stop clicks inside a part they open, as for an example's sound.
-            check("a link whose click the entry stops still opens", headword_is("pear"))
+            check("a link whose click the entry stops still opens", entry is not None and headword_is("pear"))
             page.fill("#dict-query", "aple")
             page.press("#dict-query", "Enter")
             check("a misspelled word offers similar words",
@@ -176,13 +181,15 @@ def main():
             check("a search can find words inside headwords",
                   suggest("great") == [] and suggest("great", True) == [king])
             entry = look_up("Kamehameha the Great")
-            check("a headword in quotes is looked up without them", entry.is_visible("#king"))
+            check("a headword in quotes is looked up without them", entry is not None and entry.is_visible("#king"))
             entry = look_up("cafe")
-            check("an exact spelling opens only its own entry", entry.is_visible("#no-accent") and not entry.is_visible("#with-accent"))
+            check("an exact spelling opens only its own entry",
+                  entry is not None and entry.is_visible("#no-accent") and not entry.is_visible("#with-accent"))
             entry = look_up("CAF\u00c9")
-            check("and the accented one its own", entry.is_visible("#with-accent") and not entry.is_visible("#no-accent"))
+            check("and the accented one its own",
+                  entry is not None and entry.is_visible("#with-accent") and not entry.is_visible("#no-accent"))
             entry = look_up("bank")
-            check("numbered entries are all shown", entry.is_visible("#bank1") and entry.is_visible("#bank2"))
+            check("numbered entries are all shown", entry is not None and entry.is_visible("#bank1") and entry.is_visible("#bank2"))
             # Off by default: Chinese characters and English base forms.
             page.click("#open-settings")
             page.check("#settings-chinese-variants")
@@ -190,10 +197,11 @@ def main():
             page.click("text=Save settings")
             # These options make the word index again: look the word up until that is done.
             check("Simplified Chinese finds Traditional",
-                  until(page, lambda: look_up("\u6c49\u5b57").is_visible("#hanzi"), timeout=20000))
+                  until(page, lambda: (found := look_up("\u6c49\u5b57")) is not None and found.is_visible("#hanzi"),
+                        timeout=20000))
             entry = look_up("running")
             check("an English word shows the entries of its base form",
-                  page.inner_text(".headword") == "running" and entry.is_visible("#run"))
+                  entry is not None and page.inner_text(".headword") == "running" and entry.is_visible("#run"))
             look_up("pear")
             page.click("#open-settings")
             page.check("#settings-tap-lookup")
@@ -201,15 +209,18 @@ def main():
             wait_for(page, settings_closed)
             # Time for the setting to reach the entry frame as a message.
             page.wait_for_timeout(300)
-            pear = page.locator(".dict-frame").first.element_handle().content_frame()
-            pear.click("#pear", position={"x": 4, "y": 4})
-            check("tapping a word looks it up", headword_is("apple"))
+            frames = page.locator(".dict-frame")
+            pear = frames.first.element_handle().content_frame() if frames.count() else None
+            if pear is not None:
+                pear.click("#pear", position={"x": 4, "y": 4})
+            check("tapping a word looks it up", pear is not None and headword_is("apple"))
 
             entry = entry_frame(page)
-            check("entries cannot reach the page", entry.evaluate(
+            check("entries cannot reach the page", entry is not None and entry.evaluate(
                 "() => { try { parent.document.title; return false; } catch { return true; } }"))
             Outside.hits.clear()
-            entry.evaluate(f"""() => {{ fetch('{outside}fetch').catch(() => {{}});
+            if entry is not None:
+                entry.evaluate(f"""() => {{ fetch('{outside}fetch').catch(() => {{}});
                 new Image().src = '{outside}image';
                 setTimeout(() => {{ location.href = '{outside}leave'; }}, 0); }}""")
             page.wait_for_timeout(1000)
