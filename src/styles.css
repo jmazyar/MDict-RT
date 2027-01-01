@@ -568,7 +568,9 @@ button.primary { color: white; background: var(--accent); border: 0; }
 .jump-folder summary::-webkit-details-marker { display: none; }
 .jump-folder summary::before { content: "▾"; font-size: 10px; color: var(--muted); transition: transform .15s; }
 .jump-folder:not([open]) summary::before { transform: rotate(-90deg); }
-.jump-count { margin-left: auto; font-weight: 400; color: var(--muted); }
+/* Positioned, so its hidden label stays inside it: placed by the page instead, the labels
+   of a long list made the page taller than the window, and it could scroll out of view. */
+.jump-count { position: relative; margin-left: auto; font-weight: 400; color: var(--muted); }
 /* Read by screen readers, not shown. */
 .visually-hidden {
   position: absolute;

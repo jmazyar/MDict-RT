@@ -322,9 +322,9 @@ jobs:
     runs-on: >-
       ${{ fromJSON('{"windows":"windows-latest","windows-arm64":"windows-11-arm","linux":"ubuntu-22.04","linux-arm64":"ubuntu-22.04-arm"}')[matrix.platform] }}
     env:
-      PACKAGE_ARCH: ${{ endsWith(matrix.platform, '-arm64') && 'arm64' || 'x64' }}
+      LINUX_PORTABLE: ${{ matrix.platform == 'linux-arm64' && 'MDict-RT-Linux-ARM64-Portable' || 'MDict-RT-Linux-Portable' }}
       WINDOWS_TARGET: ${{ matrix.platform == 'windows-arm64' && 'aarch64-pc-windows-msvc' || 'x86_64-pc-windows-msvc' }}
-      WINDOWS_PORTABLE: ${{ matrix.platform == 'windows-arm64' && 'MDict-RT-portable-windows-arm64' || 'MDict-RT-portable-win64' }}
+      WINDOWS_PORTABLE: ${{ matrix.platform == 'windows-arm64' && 'MDict-RT-Windows-ARM64-Portable' || 'MDict-RT-Windows-Portable' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -393,14 +393,14 @@ jobs:
 
       - name: Package lightweight Linux executable
         if: runner.os == 'Linux'
-        run: tar -czf "MDict-RT-portable-linux-$PACKAGE_ARCH.tar.gz" -C src-tauri/target/release mdict-rt
+        run: tar -czf "$LINUX_PORTABLE.tar.gz" -C src-tauri/target/release mdict-rt
 
       - name: Upload lightweight Linux build artifact
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v7
         with:
-          name: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}
-          path: MDict-RT-portable-linux-${{ env.PACKAGE_ARCH }}.tar.gz
+          name: ${{ env.LINUX_PORTABLE }}
+          path: ${{ env.LINUX_PORTABLE }}.tar.gz
           if-no-files-found: error
           compression-level: 0
 
@@ -434,7 +434,7 @@ jobs:
             sdkmanager "ndk;$ndk_version"
           fi
           echo "NDK_HOME=$ndk_home" >> "$GITHUB_ENV"
-          rustup target add aarch64-linux-android x86_64-linux-android
+          rustup target add aarch64-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
@@ -451,7 +451,7 @@ jobs:
           for icon in ic_launcher ic_launcher_round; do
             cp src-tauri/icons/android-launcher.xml "$android_res/mipmap-anydpi-v26/$icon.xml"
           done
-          tauri android build --ci --apk --split-per-abi --target aarch64 x86_64
+          tauri android build --ci --apk --split-per-abi --target aarch64
       - name: Sign and verify APKs
         env:
           APK_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -472,8 +472,7 @@ jobs:
           while IFS= read -r -d '' apk; do
             abi="$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && $3 ~ /[.]so$/ {print $2}' | sort -u)"
             case "$abi" in
-              arm64-v8a) output=MDict-RT-Android-arm64.apk ;;
-              x86_64) output=MDict-RT-Android-x86_64.apk ;;
+              arm64-v8a) output=MDict-RT-Android.apk ;;
               *) continue ;;
             esac
             test ! -e "$output"
@@ -484,18 +483,11 @@ jobs:
             "$tools/apksigner" verify "$output"
             du -h "$output"
           done < <(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -type f -print0)
-          test -s MDict-RT-Android-arm64.apk
-          test -s MDict-RT-Android-x86_64.apk
+          test -s MDict-RT-Android.apk
       - uses: actions/upload-artifact@v7
         with:
-          name: MDict-RT-Android-arm64
-          path: MDict-RT-Android-arm64.apk
-          if-no-files-found: error
-          compression-level: 0
-      - uses: actions/upload-artifact@v7
-        with:
-          name: MDict-RT-Android-x86_64
-          path: MDict-RT-Android-x86_64.apk
+          name: MDict-RT-Android
+          path: MDict-RT-Android.apk
           if-no-files-found: error
           compression-level: 0
 
@@ -559,7 +551,7 @@ jobs:
         uses: tauri-apps/tauri-action@v1
         with:
           uploadWorkflowArtifacts: true
-          workflowArtifactNamePattern: MDict-RT-macos-arm64-[bundle]
+          workflowArtifactNamePattern: MDict-RT-macOS-[bundle]
           tauriScript: tauri
           uploadUpdaterJson: false
           args: --target aarch64-apple-darwin --bundles dmg --config tauri.ci.conf.json
@@ -584,7 +576,7 @@ jobs:
           app="$(find src-tauri/gen/apple -type d -name '*.app' ! -path '*.xcarchive/*' -print -quit)"
           test -n "$app"
           test -d "$app/PlugIns/ShareExtension.appex" || { echo "::error::The Share extension is missing from the app."; exit 1; }
-          ditto -c -k --keepParent "$app" MDict-RT-iOS-simulator.zip
+          ditto -c -k --keepParent "$app" MDict-RT-iOS-Simulator.zip
       # An iPhone only runs apps signed with a certificate from Apple, so, unlike the Android
       # APKs, this app is left unsigned: a sideloading tool such as AltStore, SideStore, or
       # Sideloadly signs it with the user's own Apple ID when installing it.
@@ -604,8 +596,8 @@ jobs:
       - if: ${{ !cancelled() && env.IOS == 'true' && runner.arch == 'ARM64' }}
         uses: actions/upload-artifact@v7
         with:
-          name: MDict-RT-iOS-simulator
-          path: MDict-RT-iOS-simulator.zip
+          name: MDict-RT-iOS-Simulator
+          path: MDict-RT-iOS-Simulator.zip
           if-no-files-found: error
           compression-level: 0
       - if: ${{ !cancelled() && env.IOS == 'true' }}
@@ -722,13 +714,13 @@ jobs:
           while IFS= read -r -d '' file; do
             name="${file##*/}"
             case "$name" in
-              *_x64-setup.exe) name=MDict-RT-windows-x64-setup.exe ;;
-              *_arm64-setup.exe) name=MDict-RT-windows-arm64-setup.exe ;;
-              *_x64_*.msi) name=MDict-RT-windows-x64.msi ;;
-              mdict-rt.exe) name=MDict-RT-windows-x64.exe ;;
-              *_amd64.AppImage) name=MDict-RT-linux-x64.AppImage ;;
-              *_aarch64.AppImage) name=MDict-RT-linux-arm64.AppImage ;;
-              *_aarch64.dmg) name=MDict-RT-macos-arm64.dmg ;;
+              *_x64-setup.exe) name=MDict-RT-Windows-Setup.exe ;;
+              *_arm64-setup.exe) name=MDict-RT-Windows-ARM64-Setup.exe ;;
+              *_x64_*.msi) name=MDict-RT-Windows.msi ;;
+              mdict-rt.exe) name=MDict-RT.exe ;;
+              *_amd64.AppImage) name=MDict-RT-Linux.AppImage ;;
+              *_aarch64.AppImage) name=MDict-RT-Linux-ARM64.AppImage ;;
+              *_aarch64.dmg) name=MDict-RT-macOS.dmg ;;
             esac
             if [[ "$name" =~ _[0-9]+\.[0-9]+\.[0-9]+ ]]; then
               echo "::error::$name still has a version in its name: add it to the list above."
@@ -742,13 +734,13 @@ jobs:
           # publishing some platforms does not take the others' downloads away.
           platform() {
             case "$1" in
-              *windows-arm64*) echo windows-arm64 ;;
-              *windows-x64*|*portable-win64*) echo windows ;;
-              *linux-arm64*) echo linux-arm64 ;;
-              *linux-x64*) echo linux ;;
-              *macos-arm64*) echo macos ;;
-              *Android*) echo android ;;
-              *iOS*) echo ios ;;
+              *Windows-ARM64*) echo windows-arm64 ;;
+              MDict-RT.exe|*Windows*) echo windows ;;
+              *Linux-ARM64*) echo linux-arm64 ;;
+              *Linux*) echo linux ;;
+              *macOS*) echo macos ;;
+              MDict-RT-Android.apk) echo android ;;
+              MDict-RT-iOS.ipa|MDict-RT-iOS-Simulator.zip) echo ios ;;
             esac
           }
           # Only "no release yet" (HTTP 404) counts as no files to keep: any other error stops
@@ -844,7 +836,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release upload latest MDict-RT-iOS-simulator.zip --clobber
+          gh release upload latest MDict-RT-iOS-Simulator.zip --clobber
           id="$(gh api "repos/$GH_REPO/releases/tags/latest" --jq .id)"
           gh api "repos/$GH_REPO/releases/$id/assets?per_page=100" > "$RUNNER_TEMP/release-assets.json"
           gh release view latest --json body --jq '.body // ""' > "$RUNNER_TEMP/release-body.md"
