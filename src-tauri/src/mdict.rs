@@ -1084,10 +1084,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let options = Options { v2: true, utf16: true, encrypt_index: false, compression: 0, title: "Old" };
         let path = dir.join("changed.mdd");
-        std::fs::write(&path, build(&[("a", b"first".as_slice())], &options)).unwrap();
+        // The test writer needs at least two entries.
+        std::fs::write(&path, build(&[("a", b"first".as_slice()), ("b", b"next".as_slice())], &options)).unwrap();
         // An .mdd opens its file on the first record read, so that read checks it.
         let archive = MdictFile::open(&path, true).unwrap();
-        std::fs::write(&path, build(&[("a", b"second, longer".as_slice()), ("b", b"more".as_slice())], &options)).unwrap();
+        std::fs::write(&path, build(&[("a", b"second, longer".as_slice()), ("b", b"more".as_slice()), ("c", b"added".as_slice())], &options)).unwrap();
         let error = archive.record_bytes(0).unwrap_err();
         assert!(error.contains("has changed"), "{error}");
         drop(archive);
